@@ -8,7 +8,7 @@ import sys
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from almond_mcp import paths
-from almond_mcp.modeling_guidance import BASIC_GUIDE, read_guide, startup_instructions
+from almond_mcp.modeling_guidance import BASIC_GUIDE, read_policy, startup_instructions
 from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,7 +53,7 @@ async def collect(params, *, bound):
             initialized = await client.initialize()
             tools = {t.name: t.model_dump(mode="json", by_alias=True, exclude_none=True)
                      for t in (await client.list_tools()).tools}
-            basic_result = await client.call_tool("get_modeling_guide", {})
+            basic_result = await client.call_tool("get_policy", {})
             assert not basic_result.is_error
             basic = json.loads(basic_result.content[0].text)
             assert "list_project_files" not in tools and "list_project_files" not in basic["tools"]
@@ -65,17 +65,16 @@ async def collect(params, *, bound):
             assert initialized.server_info.description is None
             for name, item in tools.items():
                 assert_documented_schema(item["inputSchema"], name)
-                for heading in ("When to use:", "Before calling:", "Inputs from earlier results:",
-                                "Interpretation:", "Limits:"):
-                    assert heading in item["description"], (name, heading)
+                Draft202012Validator.check_schema(item["outputSchema"])
+                assert item["description"].strip(), name
                 assert "Almond inspects and edits Rhino" not in item["description"], name
                 assert "guide_version=" not in item["description"], name
-            scripting_result = await client.call_tool("get_modeling_guide", {"include_scripting": True})
+            scripting_result = await client.call_tool("get_policy", {"policy": "rhino_scripting"})
             assert not scripting_result.is_error
             scripting = json.loads(scripting_result.content[0].text)
-            assert scripting == read_guide(include_scripting=True)
+            assert scripting == read_policy("rhino_scripting")
             assert scripting["guide_version"] == basic["guide_version"]
-            rejected = await client.call_tool("get_modeling_guide", {"tool": "get_rhino_context"})
+            rejected = await client.call_tool("get_policy", {"tool": "get_rhino_context"})
             assert rejected.is_error
             detail_name = "get_phase_plan_step"
             assert detail_name in tools and detail_name in basic["tools"]
@@ -86,29 +85,34 @@ async def collect(params, *, bound):
             async def call(name, arguments):
                 response = await client.call_tool(name, arguments)
                 assert not response.is_error
-                return json.loads(response.content[0].text)
+                value = json.loads(response.content[0].text)
+                output = tools[name]["outputSchema"]
+                if output.get("x-fastmcp-wrap-result"):
+                    output = output["properties"]["result"]["contentSchema"]
+                Draft202012Validator(output).validate(value)
+                return value
 
             phase = (await call("create_phase", {"name": "Stdio discovery", "depends_on": ["phase_future"]}))["phase"]
             plan = (await call("create_plan", {"title": "Entrance review", "goal": "Inspect entrance", "phase_id": phase["phase_id"]}))["plan"]
             rows = await call("list_plans", {"phase_id": phase["phase_id"]})
             assert rows["plans"][0]["title"] == "Entrance review"
-            assert "goal" not in rows["plans"][0] and detail_name in rows["next_step"]
-            detail = await call(detail_name, {"plan_id": plan["plan_id"]})
+            assert "goal" not in rows["plans"][0] and detail_name in rows["next_step_guide"]
+            detail = await call(detail_name, {"include_details": True, "plan_id": plan["plan_id"]})
             assert detail["id"] == plan["plan_id"] and detail["status"] == "pending"
             assert detail["plan"]["phase"] == {"phase_id": phase["phase_id"], "name": "Stdio discovery"}
             sid = detail["plan"]["steps"][0]["step_id"]
-            assert "set_working_plan" in detail["next_step"]
+            assert "set_working_plan" in detail["next_step_guide"]
             partial = await call("update_step", {"plan_id": plan["plan_id"], "step_id": sid,
                 "output_refs": {"add": ["survey.md", "survey.md"], "remove": ["absent.md"]}})
             assert partial["status"] == "partial_success" and partial["changed"] is True
             assert {issue["reason"] for issue in partial["issues"]} == {"duplicate_input", "not_found"}
-            step = await call(detail_name, {"plan_id": plan["plan_id"], "step_id": sid})
+            step = await call(detail_name, {"include_details": True, "plan_id": plan["plan_id"], "step_id": sid})
             assert step["step"]["output_refs"] == ["survey.md"]
-            assert step["status"] == "pending" and "set_working_plan" in step["next_step"]
-            assert step["step"]["revision"] == plan["revision"] + 1
-            historic = await call(detail_name, {"plan_id": plan["plan_id"], "step_id": sid, "revision": plan["revision"]})
+            assert step["status"] == "pending" and "set_working_plan" in step["next_step_guide"]
+            assert step["revision"] == plan["revision"] + 1
+            historic = await call(detail_name, {"include_details": True, "plan_id": plan["plan_id"], "step_id": sid, "revision": plan["revision"]})
             assert historic["step"]["output_refs"] == []
-            assert "without revision" in historic["next_step"]
+            assert "revision을 생략" in historic["next_step_guide"]
             if bound:
                 result = await client.call_tool("project_info", {})
                 assert not result.is_error
@@ -126,7 +130,7 @@ async def collect(params, *, bound):
                 rejected = await client.call_tool("list_project_files", {})
                 assert rejected.is_error
                 selected = await call("set_working_plan", {"plan_id": plan["plan_id"], "step_id": sid})
-                assert selected["revision"] == step["step"]["revision"] + 1
+                assert selected["revision"] == step["revision"] + 1
                 updated = await call("update_step", {"plan_id": plan["plan_id"], "step_id": sid,
                     "output_refs": {"add": ["selected-survey.md"], "remove": ["survey.md"]}, "expected_revision": selected["revision"]})
                 assert updated["status"] == "success" and updated["plan"]["revision"] == selected["revision"] + 1
@@ -139,7 +143,7 @@ def test_cold_direct_full_descriptions_and_basic_scripting_guide(tmp_path):
     instructions, tools = asyncio.run(collect(params, bound=False))
     assert "get_rhino_context" in tools
     assert not instructions
-    assert "get_modeling_guide" in tools
+    assert "get_policy" in tools
 
 
 def test_bound_serve_and_external_catalog_identity(tmp_path):
@@ -213,7 +217,7 @@ def test_plan_section_bound_schema_and_external_argument_routing(tmp_path):
 
     async def route():
         broker = SimpleNamespace(mapping={"plan_section": "plan_section"}, connections={"fixture": "bound"},
-                                 invoke=invoke, spawn=asyncio.create_task)
+                                 invoke=invoke, spawn=asyncio.create_task, selected_connection_id=None)
         response = await Broker.call(broker, "plan_section", arguments)
         assert not response.is_error
 
