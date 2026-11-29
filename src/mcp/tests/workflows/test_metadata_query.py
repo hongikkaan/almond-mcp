@@ -51,6 +51,38 @@ def test_metadata_query_arguments(tmp_path, monkeypatch, call_tool, filters, ver
         assert evidence["objects"] == [{"id": MATCH}]
 
 
+def test_document_group_query_guides_public_arguments(tmp_path, monkeypatch, call_tool):
+    monkeypatch.setenv("ALMOND_MODEL_PATH", str(tmp_path / "Walls.3dm"))
+    group = str(UUID(int=2))
+
+    def bridge(raw):
+        request = json.loads(raw)
+        if request["type"] == "get_rhino_context":
+            return json.dumps({"status": "success", "capabilities": {"object_observation": 9}})
+        assert request["scope"] == "document"
+        assert request["group_ids"] == [group]
+        return json.dumps({
+            "status": "success",
+            "objects": [{"id": MATCH}],
+            "limitations": [
+                "Top-level model objects only. scope=groups uses the distinct model-space members of the requested "
+                "groups; other group relations do not expand the set. Block contents require result_mode=hierarchy.",
+                "Filters describe metadata.",
+            ],
+        })
+
+    server = FastMCP("Group query")
+    tools.register(server, SimpleNamespace(_send_and_receive=bridge))
+    result, evidence = call_tool(server, "inspect_02-get_objects", scope="document", group_ids=[group],
+                                 include_ids=True)
+
+    assert not result.is_error
+    assert evidence["objects"] == [{"id": MATCH}]
+    group_hint, metadata_hint = evidence["limitations"]
+    assert "scope=document" in group_hint and "group_ids" in group_hint
+    assert "result_mode=hierarchy" in group_hint
+    assert metadata_hint == "Filters describe metadata."
+
 
 def test_intersection_review_preserves_legacy_metadata(tmp_path, monkeypatch, call_tool):
     monkeypatch.setenv("ALMOND_MODEL_PATH", str(tmp_path / "Walls.3dm"))
@@ -64,10 +96,11 @@ def test_intersection_review_preserves_legacy_metadata(tmp_path, monkeypatch, ca
         request = json.loads(raw)
         if request["type"] == "get_rhino_context":
             return json.dumps({"status": "success", "capabilities": {
-                "intersection_review": 2, "intersection_user_text": 1, "intersection_user_dictionary": 1}})
+                "intersection_review": 3, "intersection_user_text": 1, "intersection_user_dictionary": 1}})
         if request["type"] == "get_object_intersections":
             return json.dumps({"status": "success", "pagination_complete": True, "unsupported_objects": [],
-                               "pairs": [{"a": {"handle": {"object_id": ids[0]}},
+                               "scope_state": "scope", "offset": 0,
+                               "pairs": [{"pair_index": 0, "a": {"handle": {"object_id": ids[0]}},
                                           "b": {"handle": {"object_id": ids[1]}},
                                           "overlap": {"status": "positive_volume"},
                                           "pair_state": pair_state}]})

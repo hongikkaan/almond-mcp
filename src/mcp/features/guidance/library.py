@@ -50,12 +50,18 @@ class ConstructionLibrary:
         return self.MATERIAL_ALIASES.get(material.strip().lower(), material.strip())
 
     def list(self, category: str = "", query: str = "", material: str = "",
-             structure_type: str = "") -> list[dict]:
+             structure_type: str = "", *, system_id: str = "") -> list[dict]:
         needle = query.strip().lower()
         wanted_material = self.normalize_material(material) if material else ""
         wanted_type = structure_type.strip().lower()
         results = []
-        for system in self.systems.values():
+        candidates = self.systems.values()
+        if system_id:
+            exact = self.get(system_id)
+            if exact is None:
+                return []
+            candidates = (exact,)
+        for system in candidates:
             if category and system["category"] != category:
                 continue
             if wanted_material and system["structural_material"] != wanted_material:

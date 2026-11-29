@@ -14,11 +14,9 @@ namespace RhinoAlmondBridge
     // The caller owns the Undo record.
     public static class ModelingMaterials
     {
+        internal const int AssignmentMetadataVersion = 4;
         private const string MaterialIdKey = "material_id";
         private const string FloorKey = "Floor";
-        private const string RoleKey = "structural_role";
-        private const string DetailKey = "construction_detail";
-        private const string ReferenceKey = "construction_reference";
 
         private static Color ColorFor(JToken rgb) => Color.FromArgb((int)rgb[0], (int)rgb[1], (int)rgb[2]);
 
@@ -113,72 +111,18 @@ namespace RhinoAlmondBridge
                 throw new ArgumentException("construction_reference requires kind=construction_system and a nonempty id.");
         }
 
-        private sealed record AssignmentFields(string Floor, string Role, string Detail, string Reference)
-        {
-            internal static AssignmentFields Read(IDictionary<string, string> metadata)
-            {
-                if (metadata == null || !metadata.TryGetValue(FloorKey, out var floor) || floor == null ||
-                    !metadata.TryGetValue(RoleKey, out var role) || role == null)
-                {
-                    throw new ArgumentException("Floor and structural_role are required.");
-                }
-                foreach (var pair in metadata)
-                {
-                    if (pair.Value == null || pair.Key != FloorKey && pair.Key != RoleKey &&
-                        pair.Key != DetailKey && pair.Key != ReferenceKey)
-                    {
-                        throw new ArgumentException("Unexpected assignment field: " + pair.Key);
-                    }
-                }
-                metadata.TryGetValue(DetailKey, out var detail);
-                metadata.TryGetValue(ReferenceKey, out var reference);
-                if (!String.IsNullOrEmpty(reference))
-                {
-                    ValidateReference(reference);
-                }
-                return new AssignmentFields(floor, role, detail, reference);
-            }
-
-            internal Dictionary<string, string> TextWrites(IDictionary<string, string> existing)
-            {
-                var writes = new Dictionary<string, string>();
-                if (Role.Length != 0 || !existing.ContainsKey(RoleKey))
-                {
-                    writes.Add(RoleKey, Role);
-                }
-                if (Detail != null)
-                {
-                    writes.Add(DetailKey, Detail);
-                }
-                if (Reference != null)
-                {
-                    writes.Add(ReferenceKey, Reference);
-                }
-                return writes;
-            }
-        }
-
         private sealed record PreparedAssignment(Guid Id, ObjectAttributes Attributes,
             IDictionary<string, string> Text, string ExpectedFloor, bool Changed);
 
-        private static PreparedAssignment Prepare(RhinoObject obj, AssignmentFields fields, string materialId)
+        private static PreparedAssignment Prepare(RhinoObject obj, MaterialAssignmentMetadata fields, string materialId)
         {
             var previous = obj.Attributes;
             var attributes = previous.Duplicate();
             try
             {
                 var text = AttributeUserText.Read(previous);
-                var writes = fields.TextWrites(text);
-                if (materialId != null)
-                {
-                    writes.Add(MaterialIdKey, materialId);
-                }
                 bool floorChanged = MaterialFloor.Write(attributes, fields.Floor);
-                bool textChanged = AttributeUserText.Write(attributes, writes);
-                foreach (var pair in writes)
-                {
-                    text[pair.Key] = pair.Value;
-                }
+                bool textChanged = fields.WriteText(attributes, materialId, text);
                 if (!AttributeUserText.Matches(AttributeUserText.Read(attributes), text))
                 {
                     throw new InvalidOperationException("Cannot prepare assignment User Text for " + obj.Id);
@@ -293,8 +237,13 @@ namespace RhinoAlmondBridge
             return created;
         }
 
+        // Stale callers must fail before touching layers or objects.
         public static object Apply(RhinoDoc doc, string recipeJson, IEnumerable<Guid> ids,
-            IDictionary<string, string> metadata, bool attachMetadata = false)
+            IDictionary<string, string> metadata, bool attachMetadata = false) =>
+            throw new NotSupportedException("Update the material assignment client before using this Bridge.");
+
+        public static object ApplyAssignment(RhinoDoc doc, string recipeJson, IEnumerable<Guid> ids,
+            IDictionary<string, string> metadata)
         {
             if (doc == null)
             {
@@ -305,7 +254,7 @@ namespace RhinoAlmondBridge
             {
                 throw new ArgumentException("At least one object GUID is required.");
             }
-            var fields = AssignmentFields.Read(metadata);
+            var fields = MaterialAssignmentMetadata.Read(metadata);
             var recipe = JObject.Parse(recipeJson);
             var objects = requested.Select(doc.Objects.FindId).ToArray();
             if (objects.Any(o => o == null || o.IsDeleted || o.IsReference || o.IsInstanceDefinitionGeometry))
@@ -327,7 +276,7 @@ namespace RhinoAlmondBridge
                 // Validate all detached metadata before changing a material layer or document object.
                 foreach (var obj in objects)
                 {
-                    prepared.Add(Prepare(obj, fields, attachMetadata ? materialId : null));
+                    prepared.Add(Prepare(obj, fields, materialId));
                 }
 
                 var layer = AssignmentLayer(doc, recipe, out string layerAction);

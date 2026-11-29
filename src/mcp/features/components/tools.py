@@ -1,6 +1,7 @@
 """Component MCP tools; register explicitly with the current server context."""
 from almond_mcp.tool_response import error_payload
 from almond_mcp.features.components.public_contract import holon_output
+from almond_mcp.features.components.store import CHANGE_MEMBERSHIP, MEANING_OMITTED, MEMBERSHIP_MISMATCH
 from almond_mcp.features.context.object_inputs import DictionaryFilter
 from almond_mcp.query_output import query_output, validate_field_groups
 from almond_mcp.features.components.output import GROUPS, project
@@ -27,6 +28,9 @@ def send_component_request(send, request: dict) -> dict:
             raise ValueError('Load a Bridge with design_components=1 before registering Holons.')
         if rhino_context.get("capabilities", {}).get("component_registry") != 2:
             raise ValueError("Load a Bridge with component_registry=2 before using object-free Component registration.")
+        if (request.get('action') in {'upsert', CHANGE_MEMBERSHIP}
+                and rhino_context.get('capabilities', {}).get('component_scene_membership') != 1):
+            raise ValueError('Load a Bridge with component_scene_membership=1 before registering Holons or editing Scene membership.')
         if (request.get("action") == "upsert" and request.get("object_ids") is None
                 and rhino_context.get("capabilities", {}).get("component_group_inference") != 1):
             raise ValueError("Load a Bridge with component_group_inference=1 before omitting object_ids.")
@@ -50,9 +54,14 @@ def component_error(exc: Exception) -> str:
     return json.dumps(result, ensure_ascii=False)
 
 
+def _related_sync_hint(exc, holon_id):
+    related = sorted(set(getattr(exc, 'related_component_ids', ())) - {holon_id})
+    return ' Also synchronize the affected Holons: ' + ', '.join(related) + '.' if related else ''
+
+
 def register(mcp, context):
     from almond_mcp.features.components.intersection_workflow import Workflow
-    intersection_workflow = Workflow(context._send_and_receive)
+    intersection_workflow = Workflow(context._send_and_receive, lambda: context.retrieval_store)
 
     def observe(request):
         return send_component_request(context._send_and_receive, request)
@@ -65,23 +74,26 @@ def register(mcp, context):
     @public_tool(mcp)
     @holon_output
     def upsert_ontological_holon(
-        name: str,
+        name: str | None = None,
         object_ids: list[str] | None = None,
         expected_model_path: str = "",
-        scene_ids: list[str] | None = None,
         holon_id: str = "",
         rhino_group_id: str = "",
         child_holon_ids: list[str] | None = None,
+        meaning: str | None = MEANING_OMITTED,
     ) -> str:
         try:
             component = context.retrieval_store.upsert_component(
                 model_path=bound_model_path(expected_model_path), name=name, object_ids=object_ids,
-                scene_ids=scene_ids, component_id=holon_id, rhino_group_id=rhino_group_id,
-                native_apply=observe, child_component_ids=child_holon_ids,
+                component_id=holon_id, rhino_group_id=rhino_group_id,
+                native_apply=observe, child_component_ids=child_holon_ids, meaning=meaning,
             )
             return json.dumps({"status": "success", "component": _component_ack(component)}, ensure_ascii=False)
         except Exception as exc:
-            return component_error(exc)
+            result = json.loads(component_error(exc))
+            if result.get('error_code') == MEMBERSHIP_MISMATCH:
+                result['message'] += _related_sync_hint(exc, holon_id)
+            return json.dumps(result, ensure_ascii=False)
 
     @public_tool(mcp, annotations={'readOnlyHint': True, 'destructiveHint': False}, errors=True)
     @query_output
@@ -98,7 +110,9 @@ def register(mcp, context):
             if not recursive:
                 component = {key: value for key, value in component.items()
                              if key not in {"effective_objects", "effective_object_ids"}}
-            return json.dumps(project({"status": "success", "component": component}, field_groups), ensure_ascii=False)
+            result = project({"status": "success", "component": component}, field_groups)
+            result["component"]["meaning"] = component["meaning"]
+            return json.dumps(result, ensure_ascii=False)
         except Exception as exc:
             return json.dumps(project(json.loads(component_error(exc)), field_groups))
 
@@ -154,6 +168,30 @@ def register(mcp, context):
         except Exception as exc:
             return component_error(exc)
 
+    @public_tool(mcp)
+    @holon_output
+    def change_ontological_holon_membership(scene_id: str, holon_id: str,
+                                            operation: Literal['add', 'remove'], expected_model_path: str = '') -> str:
+        try:
+            result = context.retrieval_store.change_component_membership(
+                bound_model_path(expected_model_path), holon_id, scene_id, operation, native_apply=observe,
+            )
+        except Exception as exc:
+            result = json.loads(component_error(exc))
+            if isinstance(exc, ComponentReconciliationError):
+                result['mutation_applied'] = None
+            if result.get('requires_reconciliation') or result.get('error_code') == MEMBERSHIP_MISMATCH:
+                result.update(component_id=holon_id, next_step_guide={
+                    'tool': 'scene_11-sync_holon', 'arguments': {'holon_id': holon_id},
+                    'reason': 'Check this document registration before editing Scene membership again.'
+                              + _related_sync_hint(exc, holon_id),
+                })
+            return json.dumps(result, ensure_ascii=False)
+        return json.dumps(dict(status='success', **result, next_step_guide={
+            'tool': 'scene_04-get', 'arguments': {'scene_id': result['scene_id']},
+            'reason': 'Read the updated Scene and its direct Holon links.',
+        }), ensure_ascii=False)
+
     def _component_operation_bridge(action: str, expected_model_path: str,
                                     component_ids: list[str], max_pairs: int = 64,
                                     include_blocks: bool = False, cursor: str = "") -> str:
@@ -188,7 +226,7 @@ def register(mcp, context):
                 raise ValueError("Could not inspect the bound Rhino document.")
             if rhino_context.get("capabilities", {}).get("component_operations") != 1:
                 raise ValueError('Load a Bridge with component_operations=1 before using Holon helpers.')
-            if action == "intersections" and rhino_context.get("capabilities", {}).get("intersection_queries") != 1:
+            if action == "intersections" and rhino_context.get("capabilities", {}).get("intersection_queries") not in (1, 2):
                 raise ValueError("Load a Bridge with intersection_queries=1 before inspecting Meshes or block occurrences.")
         except Exception as exc:
             return json.dumps({"status": "error", "error_code": "unsupported_component_operations",
@@ -226,6 +264,7 @@ def register(mcp, context):
         "list_ontological_holons": list_ontological_holons,
         "sync_ontological_holon": sync_ontological_holon,
         "remove_ontological_holon": remove_ontological_holon,
+        'change_ontological_holon_membership': change_ontological_holon_membership,
         "_component_operation_bridge": _component_operation_bridge,
         "resolve_object_intersection": resolve_object_intersection,
         "focus_holons": focus_holons,

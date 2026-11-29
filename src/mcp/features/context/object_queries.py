@@ -13,6 +13,14 @@ OBJECT_FIELDS = frozenset({
     "visible", "selected", "hidden", "locked", "bounds", "groups", "user_dictionary", "user_text",
     "geometry_valid", "solid", "manifold", "volume", "faces", "face_count",
 })
+LEGACY_GROUP_HINT = (
+    "Top-level model objects only. scope=groups uses the distinct model-space members of the requested groups; "
+    "other group relations do not expand the set. Block contents require result_mode=hierarchy."
+)
+GROUP_HINT = (
+    "Top-level model objects only. Use scope=document with group_ids to include hidden and locked group members. "
+    "Other group relations do not expand the set. Block contents require result_mode=hierarchy."
+)
 
 
 def object_ids(value, maximum, *, required=False):
@@ -166,6 +174,10 @@ def query(send, *, scope, ids, filters, include_geometry, offset, limit, expecte
         if isinstance(value, dict):
             if value.get("status") == "error":
                 return wrapped_json_result(value)
+            # Keep the public arguments visible when an older Bridge is still loaded.
+            limitations = value.get("limitations")
+            if isinstance(limitations, list) and LEGACY_GROUP_HINT in limitations:
+                limitations[limitations.index(LEGACY_GROUP_HINT)] = GROUP_HINT
             if viewport_scope:
                 value["scope"] = "inside_viewport"
             for key in ("schema", "model_path", "document_units", "tolerance_model_units"):
@@ -203,41 +215,46 @@ def incomplete_intersection(error, page=None):
             "document_units": units if isinstance(units, str) and units.strip() else None}
 
 
-def _intersection_rows(value):
-    if not isinstance(value, list):
-        return [], False
-    rows = [row for row in value if isinstance(row, dict)]
-    return rows, len(rows) == len(value)
+INTERSECTION_VERSION = 2
+IDENTICAL_GEOMETRY = "identical_geometry"
 
 
-def intersection_page_error(page, include_block, *, review=False):
+def validate_intersection_page(page):
     if not isinstance(page, dict):
         raise ValueError("Native intersection query returned a non-object response.")
     if page.get("status") == "error":
         return incomplete_intersection(page)
-    if page.get("status") != "success":
-        raise ValueError("Native intersection query omitted its pair or unsupported-object evidence.")
-    pairs, pairs_complete = _intersection_rows(page.get("pairs"))
-    unsupported, objects_complete = _intersection_rows(page.get("unsupported_objects"))
-    failures = [item for item in unsupported if include_block or item.get("reason") != "block_excluded"]
-    unknown = [pair for pair in pairs if not isinstance(pair.get("overlap"), dict)
-               or pair["overlap"].get("status") not in ("positive_volume", "zero_volume")]
-    if not pairs_complete or not objects_complete:
-        error = error_payload("Native intersection query returned missing or invalid pair or unsupported-object rows.",
-                              error_code="intersection_review_failed" if review else "invalid_intersection_response")
-    elif failures or unknown:
-        error = error_payload("간섭 미판정. 검사하지 못한 객체나 쌍의 원인을 확인하세요.",
-                              error_code="intersection_count_incomplete")
-    else:
-        return None
-    if unknown and not review:
-        unknown = [{"objects": [pair.get("a"), pair.get("b")], "reason": pair.get("overlap")} for pair in unknown]
-    error["unsupported_objects"] = failures if objects_complete or failures else None
-    error["failed_pairs"] = unknown if pairs_complete or unknown else None
-    return incomplete_intersection(error, page)
+    pairs = page.get("pairs")
+    unsupported = page.get("unsupported_objects")
+    if (page.get("status") != "success" or not isinstance(pairs, list) or not isinstance(unsupported, list)
+            or any(not isinstance(pair, dict) or not isinstance(pair.get("overlap"), dict)
+                   or pair["overlap"].get("status") not in ("positive_volume", "zero_volume", "unknown", IDENTICAL_GEOMETRY)
+                   for pair in pairs)
+            or any(not isinstance(item, dict) or not isinstance(item.get("reason"), str) for item in unsupported)):
+        raise ValueError("Native intersection query returned missing or invalid pair or unsupported-object rows.")
+    return None
 
 
-def intersection_next_cursor(page, seen):
+def intersection_unsupported(page, include_block):
+    return [item for item in page["unsupported_objects"] if include_block or item["reason"] != "block_excluded"]
+
+
+def partial_intersection(result, page, unassessed, unsupported):
+    if unassessed or unsupported:
+        result = incomplete_intersection({**result, "unassessed_pairs": unassessed,
+                                          "unsupported_objects": unsupported}, page)
+        result.pop("failed_pairs", None)
+    return result
+
+
+def intersection_next_cursor(page, seen, offset, scope_state):
+    state = page.get("scope_state")
+    if not isinstance(state, str) or not state or (scope_state is not None and state != scope_state):
+        raise ValueError("Native intersection pagination changed scope.")
+    if (type(page.get("offset")) is not int or page["offset"] != offset
+            or any(type(pair.get("pair_index")) is not int or pair["pair_index"] != index
+                   for index, pair in enumerate(page["pairs"], offset))):
+        raise ValueError("Native intersection pagination returned out-of-order pairs.")
     cursor = page.get("next_cursor")
     if page.get("pagination_complete") is True:
         if cursor not in (None, ""):
@@ -262,25 +279,33 @@ def intersections(send, *, ids, include_block=False):
         path = bound_model_path()
     except (TypeError, ValueError, AttributeError) as exc:
         return wrapped_json_error(json.dumps(error_payload(str(exc), error_code="invalid_arguments")))
-    cursor, seen, count, evaluated = "", set(), 0, 0
+    cursor, seen, count, duplicates, evaluated = "", set(), 0, 0, 0
+    scope_state, unassessed, unsupported = None, 0, []
     try:
         while True:
             page = None  # This request can fail before returning any current-page evidence.
             payload = dict(type="get_object_intersections", object_ids=ids, max_pairs=64,
                            include_blocks=include_block, cursor=cursor)
-            raw = dispatch(send, payload, path, capability_name="intersection_queries")
+            raw = dispatch(send, payload, path, required_version=INTERSECTION_VERSION,
+                           capability_name="intersection_queries")
             page = json.loads(raw)
-            error = intersection_page_error(page, include_block)
+            error = validate_intersection_page(page)
             if error:
                 return wrapped_json_result(error)
+            next_cursor = intersection_next_cursor(page, seen, evaluated, scope_state)
+            if scope_state is None:
+                scope_state = page["scope_state"]
+                unsupported = intersection_unsupported(page, include_block)
             pairs = page["pairs"]
             count += sum(pair["overlap"]["status"] == "positive_volume" for pair in pairs)
+            duplicates += sum(pair["overlap"]["status"] == IDENTICAL_GEOMETRY for pair in pairs)
+            unassessed += sum(pair["overlap"]["status"] == "unknown" for pair in pairs)
             evaluated += len(pairs)
             if evaluated > 20000:
                 raise ValueError("Native intersection query exceeded its 20000-candidate bound.")
-            next_cursor = intersection_next_cursor(page, seen)
             if next_cursor is None:
-                return wrapped_json_result({"intersections": {"number": count}})
+                counts = {"intersections": {"number": count}, "duplicates": {"number": duplicates}}
+                return wrapped_json_result(partial_intersection(counts, page, unassessed, unsupported))
             seen.add(next_cursor)
             cursor = next_cursor
     except (TypeError, ValueError, AttributeError, KeyError) as exc:

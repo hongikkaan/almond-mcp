@@ -51,7 +51,8 @@ namespace RhinoAlmondBridge
             => QueryForPreview(doc, ids, maxPairs, includeBlocks, cursor, null);
 
         internal static JObject QueryForPreview(RhinoDoc doc, Guid[] ids, int maxPairs,
-            bool includeBlocks, string cursor, Action<Observation> accept, bool stopAtFirstPositive = false)
+            bool includeBlocks, string cursor, Action<Observation> accept, bool stopAtFirstPositive = false,
+            bool identifyDuplicates = false)
         {
             if (doc == null) throw new ArgumentException("No Rhino document is available.");
             if (ids == null || ids.Length < 1 || ids.Length > 512 || ids.Any(id => id == Guid.Empty))
@@ -99,7 +100,7 @@ namespace RhinoAlmondBridge
                 };
                 for (int i = offset; i < candidates.Count && rows.Count < maxPairs; i++)
                 {
-                    using (var observation = Observe(doc, candidates[i].Item1, candidates[i].Item2))
+                    using (var observation = Observe(doc, candidates[i].Item1, candidates[i].Item2, identifyDuplicates))
                     {
                         observation.Report["pair_index"] = i;
                         rows.Add(observation.Report);
@@ -110,16 +111,18 @@ namespace RhinoAlmondBridge
                             break;
                         }
                         accept?.Invoke(observation);
-                        if (stopAtFirstPositive && (string)observation.Report["overlap"]?["status"] == "positive_volume") break;
+                        string decision = (string)observation.Report["overlap"]?["status"];
+                        if (stopAtFirstPositive && (decision == "positive_volume" || decision == SolidIntersections.IdenticalGeometry)) { break; }
                     }
                 }
                 int next = offset + rows.Count;
                 int positives = rows.Count(p => (string)p["overlap"]?["status"] == "positive_volume");
-                int unknown = rows.Count(p => (string)p["overlap"]?["status"] != "positive_volume" &&
-                    (string)p["overlap"]?["status"] != "zero_volume");
+                int duplicates = rows.Count(p => (string)p["overlap"]?["status"] == SolidIntersections.IdenticalGeometry);
+                int unknown = rows.Count(p => (string)p["overlap"]?["status"] == "unknown");
                 bool complete = offset == 0 && next == candidates.Count && scope.Unsupported.Count == 0 && unknown == 0;
                 answer["evaluated_pairs"] = rows.Count;
                 answer["positive_pair_count"] = positives;
+                if (identifyDuplicates) answer["duplicate_pair_count"] = duplicates;
                 answer["unknown_pair_count"] = unknown;
                 answer["remaining_candidate_pairs"] = candidates.Count - next;
                 answer["next_cursor"] = next < candidates.Count ? fingerprint + ":" + next.ToString(CultureInfo.InvariantCulture) : null;
@@ -227,7 +230,50 @@ namespace RhinoAlmondBridge
         internal static string PairState(RhinoDoc doc, Member a, Member b) => Hash(DocumentIdentity(doc) + ":" +
             String.Join(":", new[] { a.Fingerprint, b.Fingerprint }.OrderBy(v => v, StringComparer.Ordinal)));
 
-        internal static Observation Observe(RhinoDoc doc, Member a, Member b)
+        internal static JObject DirectReferences(RhinoDoc doc, Member member, JObject scenes, JObject records)
+        {
+            if (member.Path.Length != 0)
+            {
+                return new JObject { ["scenes"] = new JArray(), ["holons"] = new JArray() };
+            }
+
+            const int MaxHolonNameLength = 160;
+            var holons = ComponentRegistry.DirectHolons(doc, records, doc.Objects.FindId(member.RootId));
+            foreach (var holon in holons.OfType<JObject>())
+            {
+                holon["name"] = Short((string)holon["name"], MaxHolonNameLength);
+            }
+
+            return new JObject {
+                ["scenes"] = scenes?[member.RootId.ToString("D")]?.DeepClone() ?? new JArray(),
+                ["holons"] = holons
+            };
+        }
+
+        internal static string DuplicateState(RhinoDoc doc, Member a, Member b, JObject refsA, JObject refsB)
+        {
+            var metadata = new JArray();
+            var members = new[] { (member: a, references: refsA), (member: b, references: refsB) };
+            foreach (var (member, references) in members.OrderBy(item => item.member.Key, StringComparer.Ordinal))
+            {
+                var obj = doc.Objects.FindId(member.RootId);
+                foreach (Guid id in member.Path)
+                {
+                    obj = ((InstanceObject)obj).InstanceDefinition.GetObjects().Single(item => item.Id == id);
+                }
+                var detail = ObjectObservation.IntersectionMetadata(obj);
+                // Bind both displayed objects to their metadata and affiliations.
+                detail["groups"] = new JArray((obj.Attributes.GetGroupList() ?? Array.Empty<int>())
+                    .Select(index => doc.Groups[index]).Where(group => group != null && !group.IsDeleted)
+                    .OrderBy(group => group.Id).Select(group => new JArray(group.Id, Short(group.Name, 160))));
+                detail["scenes"] = new JArray(references["scenes"].OrderBy(item => (string)item["scene_id"], StringComparer.Ordinal));
+                detail["holons"] = new JArray(references["holons"].OrderBy(item => (string)item["holon_id"], StringComparer.Ordinal));
+                metadata.Add(detail);
+            }
+            return Hash(PairState(doc, a, b) + ":" + metadata.ToString(Formatting.None));
+        }
+
+        internal static Observation Observe(RhinoDoc doc, Member a, Member b, bool identifyDuplicates = false)
         {
             var value = new Observation();
             value.Report = new JObject {
@@ -243,7 +289,12 @@ namespace RhinoAlmondBridge
                 double distance = BoxDistance(a.Bounds, b.Bounds);
                 value.Report["bbox_distance_lower_bound"] = distance;
                 value.Report["surface_gap_status"] = "not_measured";
-                if (distance > Tolerance(doc))
+                var duplicate = identifyDuplicates && distance <= Tolerance(doc) ? SolidIntersections.Duplicate(a.Geometry, b.Geometry) : null;
+                if (duplicate != null)
+                {
+                    value.Report["overlap"] = duplicate;
+                }
+                else if (distance > Tolerance(doc))
                     value.Report["overlap"] = new JObject { ["status"] = "zero_volume", ["volume_model_units3"] = 0.0,
                         ["method"] = "disjoint_bounding_boxes", ["boolean_intersection_performed"] = false };
                 else if (!(a.Geometry is Mesh) && !(b.Geometry is Mesh))

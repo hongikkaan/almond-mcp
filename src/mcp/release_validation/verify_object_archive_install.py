@@ -49,9 +49,11 @@ async def main():
         assert "analysis_02-validate_structure" in {t.name for t in tools}
         assert not any("ikea" in t.name.lower() for t in tools)
         result = await client.call_tool("asset_00-search_list", {"query": "gen-office-chair-1"})
-        payload = json.loads(result.structured_content["result"])
+        payload = result.structured_content
         assert payload["total"] == 1, payload
-        asset, = payload["assets"]
+        row, = payload["assets"]
+        result = await client.call_tool("asset_01-get", {"name": row["name"]})
+        asset = result.structured_content["asset"]
         assert asset["asset_dimension"] == "3d" and asset["source_only"]
         record = json.loads((await client.read_resource(f"almond://repository/{asset['asset_id']}"))[0].text)
         assert record["source_only"] and not record["drawing_ready"]
@@ -59,9 +61,11 @@ async def main():
         assert record["provenance"]["recorded_generation"]["mesh_task_id"]
         assert all(Path(p).is_file() for p in record["local_files"].values())
         result = await client.call_tool("asset_00-search_list", {"query": "organic-2026-09"})
-        organic = json.loads(result.structured_content["result"])
+        organic = result.structured_content
         assert organic["total"] == 3
-        for asset in organic["assets"]:
+        for row in organic["assets"]:
+            result = await client.call_tool("asset_01-get", {"name": row["name"]})
+            asset = result.structured_content["asset"]
             detail = json.loads((await client.read_resource(f"almond://repository/{asset['asset_id']}"))[0].text)
             assert detail["generation_image"] in detail["local_files"]
             assert detail["metadata"]["triangle_count"] >= 70000

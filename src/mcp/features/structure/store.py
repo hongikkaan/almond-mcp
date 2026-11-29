@@ -18,6 +18,22 @@ _VALIDATION_COLUMNS = """
 """
 
 
+def validation_counts(run):
+    """Read confirmed historical counts; the old member_count counts requested objects."""
+    payload = run.get("result") or {}
+    metrics = payload.get("results") or {}
+    counts = {"input_objects": run["member_count"], **(payload.get("counts") or {})}
+    if "supports" not in counts and isinstance(metrics.get("support_points_m"), list):
+        counts["supports"] = len(metrics["support_points_m"])
+    if "solver_elements" not in counts and isinstance(metrics.get("elements"), int):
+        counts["solver_elements"] = metrics["elements"]
+    if "members" not in counts:
+        lineage = {guid for item in metrics.get("per_element_utilization") or [] for guid in item.get("source_guids") or []}
+        if lineage:
+            counts["members"] = len(lineage)
+    return counts
+
+
 class StructureStore:
     @staticmethod
     def _initialize_validation_runs(connection):

@@ -1,49 +1,41 @@
-"""Drawing/repository shortlist fields and explicit detail groups."""
-from almond_mcp.public_names import public_tool_name
-from almond_mcp.query_output import select_fields, select_records, requires_full_evidence
+"""Public projections shared by the asset shortlist and details."""
+
+import math
+
+from almond_mcp.features.assets.model_index import display_category, display_name
 
 
-CORE = {"asset_id", "name", "product", "variant", "category", "file_available",
-        "drawing_ready", "drawing_status", "format", "match_status", "asset_dimension",
-        "model_status", "source_only", "source_available", "next_tool", "conversion_target", "verification_issue"}
-GROUPS = {
-    "dimensions": {"dimensions_mm", "dimension_basis", "bounds_mm", "spatial", "clearance_mm"},
-    "source": {"source", "source_url", "warehouse_url", "license", "provenance", "sha256"},
-    "paths": {"file", "model_path", "source_path"},
-    "drawing": {"drawing_roles", "lod", "drawing_package"},
-    "metadata": {"metadata", "description", "tags", "series", "material_id", "render_material_id", "passport"},
-    "audit": {"created_at", "updated_at", "generated_at", "refreshed_at", "verification_basis"},
-}
-_SEARCH_FIELDS = ("asset_id", "name", "product", "asset_dimension", "model_status", "drawing_status",
-                  "drawing_ready", "source_only", "source_available", "next_tool",
-                  "conversion_target", "verification_issue")
+_DETAIL_FIELDS = (
+    "asset_id", "product", "variant", "asset_dimension", "match_status", "source_only",
+    "model_status", "verification_issue", "conversion_target", "drawing_roles", "description",
+)
 
 
-def _public_next_tool(record: dict) -> dict:
-    if "next_tool" not in record:
-        return record
-    return {**record, "next_tool": public_tool_name(record["next_tool"])}
+def _finite_number(value) -> bool:
+    return type(value) is int or type(value) is float and math.isfinite(value)
 
 
 def search_record(asset: dict) -> dict:
-    record = {key: asset[key] for key in _SEARCH_FIELDS if key in asset}
-    if not (record.get("name") or record.get("product")):
-        record["name"] = asset["asset_id"]
-    record["category"] = asset.get("category") or "other"
-    if asset["dimensions_mm"]:
-        record["dimensions_mm"] = asset["dimensions_mm"]
-    return _public_next_tool(record)
+    volume = asset.get("volume_m3")
+    return {"name": display_name(asset), "category": display_category(asset),
+            "volume_m3": volume if _finite_number(volume) else None}
 
 
-def project(payload: dict, groups: list[str] | None) -> dict:
-    if requires_full_evidence(payload):
-        return payload
-    result = dict(payload)
-    for key in ("asset", "assets"):
-        if key in result:
-            records = result[key]
-            records = [_public_next_tool(item) for item in records] if isinstance(records, list) else _public_next_tool(records)
-            result[key] = select_records(records, groups, CORE, GROUPS)
-    return select_fields(result, groups,
-        {"status", "library_id", "purpose", "asset", "assets", "total", "limit", "offset",
-         "next_offset", "truncated", "has_more", "asset_id", "hint"}, GROUPS)
+def name_candidate(asset: dict) -> dict:
+    return {"asset_id": asset["asset_id"], "name": display_name(asset), "category": display_category(asset)}
+
+
+def detail_record(asset: dict, *, drawing_present: bool, model_present: bool) -> dict:
+    record = {key: asset[key] for key in _DETAIL_FIELDS if key in asset}
+    record.update(search_record(asset))
+    record["2d_ready"] = drawing_present
+    record["3d_ready"] = model_present
+    dimensions = asset.get("dimensions_mm")
+    if isinstance(dimensions, dict):
+        measured = {key: value for key, value in dimensions.items() if _finite_number(value)}
+        if measured:
+            record["dimensions_mm"] = measured
+    tags = asset.get("tags")
+    if isinstance(tags, list):
+        record["tag"] = [tag for tag in tags if isinstance(tag, str)]
+    return record

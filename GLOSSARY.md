@@ -15,7 +15,7 @@ Rhino 작업의 설계 단위와 사용자가 선택하는 연결 경로를 구�
 _Avoid_: 모델 파일 전체를 뜻하는 Scene
 
 **Ontological_Holon (홀론)**:
-Scene을 가능하게 하는 건축 요소와 의미의 묶음. 등록하는 Scene 맥락에 귀속되며 여러 Scene에 참여할 수 있다.
+Rhino 그룹으로 묶인 건축 요소와 그 요소들이 함께 가능하게 하는 일. `meaning`을 수정할 수 있고, Scene 연결이 없어도 등록이 유지된다. 여러 Scene에 연결되면 같은 의미를 공유한다.
 호출 이름은 `ontological_holon`, DB 등록 테이블은 `ontological_holons`를 사용한다. 공개 입력·출력은 `holon_id`·`holon_ids` 계열로 통일한다. 기존 ID 값과 Rhino 내부 저장 형식은 유지한다.
 _Avoid_: Design-Component, 설명 없는 Component, 일반 group과 동의어인 Component
 

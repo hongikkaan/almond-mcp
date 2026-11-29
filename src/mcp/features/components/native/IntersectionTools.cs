@@ -13,6 +13,7 @@ namespace RhinoAlmondBridge
     public static class IntersectionTools
     {
         static readonly Dictionary<uint, Preview> Previews = new Dictionary<uint, Preview>();
+        private const string RemoveDuplicateOperation = "remove_duplicate";
 
         // The existing duu alias can call this through an IronPython entry script. The
         // same analysis, geometry ownership and viewport-scoped conduit serve MCP.
@@ -148,6 +149,10 @@ namespace RhinoAlmondBridge
 
         public static JObject ResolveHandle(RhinoDoc doc, JObject request)
         {
+            if ((string)request["operation"] == RemoveDuplicateOperation)
+            {
+                return RemoveDuplicate(doc, request);
+            }
             bool started = false;
             try
             {
@@ -252,6 +257,115 @@ namespace RhinoAlmondBridge
             catch (Exception ex) { return Error("intersection_resolution_failed", ex, started); }
         }
 
+        private static JObject RemoveDuplicate(RhinoDoc doc, JObject request)
+        {
+            bool started = false;
+            try
+            {
+                ObjectObservation.ValidateDocument(doc, request);
+                var editor = EditingContext.Observe(doc);
+                if (doc.IsReadOnly || (bool?)editor["stable"] != true || (string)editor["mode"] != "model")
+                {
+                    throw new ArgumentException("Removal requires a writable document in stable model mode.");
+                }
+                if (!(request["scene_references"] is JObject scenes) || !(request["registrations"] is JArray registrations))
+                {
+                    throw new ArgumentException("Check current Scene and Holon references before removing a duplicate.");
+                }
+                var keepHandle = request["keep"] as JObject;
+                var removeHandle = request["trim"] as JObject;
+                var keep = IntersectionAnalysis.ResolveHandle(doc, keepHandle, out var keepScope);
+                using (keepScope)
+                {
+                    var remove = IntersectionAnalysis.ResolveHandle(doc, removeHandle, out var removeScope);
+                    using (removeScope)
+                    {
+                        string state = (string)request["pair_state"];
+                        if (String.IsNullOrEmpty(state)) { throw new ArgumentException("A current pair_state is required."); }
+                        ValidatePair(doc, keep, remove, state);
+                        if (keep.Path.Length != 0 || remove.Path.Length != 0 || !keep.Supported || !remove.Supported ||
+                            (bool?)keep.Info["is_reference"] == true || (bool?)remove.Info["is_reference"] == true ||
+                            SolidIntersections.Duplicate(keep.Geometry, remove.Geometry) == null)
+                        {
+                            throw new ArgumentException("Both current objects must be ordinary, identical document solids.");
+                        }
+
+                        if (!(scenes[keep.RootId.ToString("D")] is JArray) || !(scenes[remove.RootId.ToString("D")] is JArray))
+                        {
+                            throw new ArgumentException("Check current Scene references for both duplicates before removing one.");
+                        }
+
+                        string duplicateState = (string)request["duplicate_state"];
+                        var refusal = CheckDuplicateState(doc, keep, remove, scenes, registrations, duplicateState);
+                        if (refusal != null) { return refusal; }
+
+                        var target = doc.Objects.FindId(remove.RootId);
+                        try { RequireEditable(doc, target); }
+                        catch (ArgumentException ex) { return Error("duplicate_target_protected", ex, false); }
+
+                        started = true;
+                        var response = JObject.FromObject(new ScriptExecutor().ExecuteAction(doc, () =>
+                        {
+                            // Recheck both geometry and direct references at the Undo mutation boundary.
+                            CheckCurrentPair(doc, keepHandle, removeHandle, keep, remove);
+                            var current = doc.Objects.FindId(remove.RootId);
+                            refusal = CheckDuplicateState(doc, keep, remove, scenes, registrations, duplicateState);
+                            if (refusal != null) { return null; }
+                            RequireEditable(doc, current);
+                            if (!doc.Objects.Delete(current, true, false))
+                            {
+                                CheckCurrentPair(doc, keepHandle, removeHandle, keep, remove);
+                                refusal = Error("duplicate_target_protected", new ArgumentException("Rhino prevented removal of the selected object."), false);
+                                return null;
+                            }
+                            var retained = IntersectionAnalysis.ResolveHandle(doc, keepHandle, out var retainedScope);
+                            using (retainedScope)
+                            {
+                                if (doc.Objects.FindId(remove.RootId) != null || retained.Fingerprint != keep.Fingerprint)
+                                {
+                                    throw new InvalidOperationException("The removal and unchanged peer could not both be confirmed.");
+                                }
+                            }
+                            return new Dictionary<string, object> { ["edited"] = true, ["removed_id"] = remove.RootId.ToString("D"),
+                                ["keep_id"] = keep.RootId.ToString("D") };
+                        }));
+                        if (refusal != null && (string)response["status"] == "success" && (string)response["result_error"] == null)
+                        {
+                            return refusal;
+                        }
+                        return response;
+                    }
+                }
+            }
+            catch (Exception ex) { return Error("duplicate_removal_failed", ex, started); }
+        }
+
+        private static JObject CheckDuplicateState(RhinoDoc doc, IntersectionAnalysis.Member keep,
+            IntersectionAnalysis.Member remove, JObject scenes, JArray registrations, string state)
+        {
+            var snapshot = ComponentSemanticRegistry.Snapshot(doc, registrations, out bool complete);
+            if (!complete) { throw new InvalidOperationException("Direct Holon references could not be verified."); }
+
+            // Report direct protection first so the selected object's references remain visible.
+            var removeRefs = IntersectionAnalysis.DirectReferences(doc, remove, scenes, snapshot);
+            if (HasReferences(removeRefs)) { return ReferencedDuplicate(removeRefs); }
+
+            var keepRefs = IntersectionAnalysis.DirectReferences(doc, keep, scenes, snapshot);
+            if (state != IntersectionAnalysis.DuplicateState(doc, keep, remove, keepRefs, removeRefs))
+            {
+                return Error("stale_duplicate_metadata",
+                    new ArgumentException("Duplicate metadata or affiliations changed. Compare these objects again."), false);
+            }
+            return null;
+        }
+
+        private static bool HasReferences(JObject references) => references.Properties().Any(item => item.Value.HasValues);
+
+        private static JObject ReferencedDuplicate(JObject references) => new JObject {
+            ["status"] = "error", ["error_code"] = "duplicate_referenced", ["mutation_state"] = "not_started",
+            ["message"] = "The selected object is directly referenced by a Scene or Holon.", ["direct_references"] = references
+        };
+
         private static void CheckCurrentPair(RhinoDoc doc, JObject keepHandle, JObject trimHandle,
             IntersectionAnalysis.Member keep, IntersectionAnalysis.Member trim)
         {
@@ -262,7 +376,7 @@ namespace RhinoAlmondBridge
                 var currentTrim = IntersectionAnalysis.ResolveHandle(doc, trimHandle, out st);
                 if (currentKeep.Fingerprint != keep.Fingerprint || currentTrim.Fingerprint != trim.Fingerprint)
                 {
-                    throw new InvalidOperationException("An operand changed before subtraction was applied.");
+                    throw new InvalidOperationException("An operand changed before the edit was applied.");
                 }
             }
             finally { sk?.Dispose(); st?.Dispose(); }

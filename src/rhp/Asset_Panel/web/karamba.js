@@ -1,4 +1,4 @@
-import {finite,metricState,utilizationFor,utilizationColour,projectPoint,engineLabel,stabilityState} from './analysis-view.mjs';
+import {finite,metricState,utilizationFor,utilizationColour,projectPoint,engineLabel,stabilityState,deflectionText,reviewDisplay} from './analysis-view.mjs';
 const el=id=>document.getElementById(id);
 const token=new URLSearchParams(location.search).get('bridge')||'';
 const native=/^[a-f0-9]{32}$/.test(token) && new URLSearchParams(location.search).get('panel')==='1';
@@ -258,25 +258,26 @@ function nativeFacts(r,nat){
 // The run's outcome in the status line: green within the checks, amber indicative, red exceeded or unstable.
 function resultStatus(){
   const r=report.result||{},nat=report.native||{},s=metricState(r);
-  const figures=[s.deflection!=null?s.deflection.toFixed(1)+' mm':null,s.utilization!=null?(s.utilization*100).toFixed(0)+'%':null].filter(Boolean).join(' · ');
+  const review=reviewDisplay(r);
+  const figures=[s.deflection!=null?deflectionText(s.deflection):null,s.utilization!=null?(s.utilization*100).toFixed(0)+'%':null].filter(Boolean).join(' · ');
   const outcome=el('analysis-outcome').textContent+(figures?' · '+figures:'');
   if(nat.draw_error)return message(outcome+'. The viewport overlay could not be drawn: '+nat.draw_error,'warn');
-  if(r.status==='pass')return message(outcome,'ok');
-  if(r.status==='indicative')return message(outcome,'warn','Concrete, timber and aluminium are not capacity-checked yet: read the forces and deflection, and have the members designed to their code.');
+  if(review.state==='pass')return message(outcome,'ok');
+  if(review.state==='indicative')return message(outcome+'. '+review.note,'warn');
   if(!s.complete)return message(outcome,'error',/unstable/i.test(outcome)?hintFor('unstable'):undefined);
   return message(outcome,'error','The Results tab lists the governing member and check: try a larger section (Model tab), stiffer joints (Supports tab), or the real span (Code tab).');
 }
 function renderResult(){
   const r=report.result,m=r.results||{},s=metricState(r),nat=report.native,st=stabilityState(r,nat);
+  const review=reviewDisplay(r);
   el('analysis-results').hidden=false;
-  el('analysis-outcome').textContent=s.complete?(r.status==='indicative'?'Indicative only · no capacity check for '+(r.material||'this material'):
-    r.status==='pass'?'Within configured checks':'Configured checks exceeded'):
+  el('analysis-outcome').textContent=s.complete?review.label:
     nat&&r.status==='fail'?'Unstable · see the verdict':r.status==='unavailable'?'Analysis unavailable':'Results incomplete';
-  el('analysis-outcome').dataset.state=s.complete||(nat&&r.status==='fail')?r.status:'incomplete';
+  el('analysis-outcome').dataset.state=s.complete||(nat&&r.status==='fail')?review.state:'incomplete';
   el('analysis-method').textContent=engineLabel(r,report.settings);
-  el('deflection-value').textContent=s.deflection==null?'Unavailable':s.deflection.toFixed(2)+' mm';
+  el('deflection-value').textContent=s.deflection==null?'Unavailable':deflectionText(s.deflection);
   el('utilization-value').textContent=s.utilization==null?'Unavailable':(s.utilization*100).toFixed(1)+'%';
-  el('deflection-basis').textContent=s.limit==null?'No limit returned':'L/'+(m.span_m?Math.round(m.span_m*1000/s.limit):250)+' limit: '+s.limit.toFixed(2)+' mm'+
+  el('deflection-basis').textContent=s.limit==null?'No limit returned':'L/'+(m.span_m?Math.round(m.span_m*1000/s.limit):250)+' limit: '+deflectionText(s.limit)+
     (m.span_m?' · span '+m.span_m+' m ('+m.span_basis+')':'');
   el('utilization-basis').textContent=m.utilization_combination?'Governing: '+m.utilization_combination+'. 100% is the threshold.':'100% is the configured utilization threshold.';
   el('deflection-meter').value=s.deflection!=null&&s.limit?Math.min(s.deflection/s.limit,2):0;

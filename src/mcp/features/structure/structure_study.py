@@ -75,17 +75,28 @@ def _asset_spec(placements: list[dict]) -> dict:
     return {"placements": placements, "table": table, "catalogue": asset_catalogue(placements, records.get)}
 
 
-def draw_message(request: dict, result: dict, span: float) -> tuple[dict, dict]:
+def draw_message(request: dict, result: dict, span: float, validation: dict) -> tuple[dict, dict]:
     """The bridge ``structure_draw`` message for a native view result, and the reports taken out of it.
 
     ``request`` carries the display options (load_kn, material, self_weight, fixed_rotations, title,
     color_by, scale, ...); keys that only steer the analysis are not forwarded."""
+    result = dict(result)
     reports = {k: result.pop(k, None) for k in
                ("asset_loads", "floor_loads", "combinations", "connections", "stability", "buckling",
                 "design_code", "deflection_limit_ratio", "indicative")}
     draw = {k: v for k, v in request.items() if k not in ("guids", "reanalyze", "clear")}
     draw.update({"type": "structure_draw", "engine": "native", "span_m": span, "result": result})
     buckling, combos = reports["buckling"], reports["combinations"]
+    metrics = validation.get("results") or {}
+    for key in ("execution_status", "review_status"):
+        if validation.get(key):
+            draw[key] = validation[key]
+    if validation.get("counts"):
+        result["counts"] = validation["counts"]
+    if "deflection_limit_mm" in metrics:
+        result["deflection_limit_mm"] = metrics["deflection_limit_mm"]
+    if not buckling and "max_deflection_mm" in metrics:
+        result["max_displacement_mm"] = metrics["max_deflection_mm"]
     if buckling:
         draw["buckling_alpha"] = buckling["alpha_cr"]
         draw["color_by"] = "displacement"
@@ -163,7 +174,7 @@ def run(request: dict) -> dict:
     display = {"load_kn": s["load_kn"], "material": s["material"], "self_weight": s["self_weight"],
                "fixed_rotations": s["fixed_rotations"], "color_by": "utilization",
                "deflection_limit_ratio": limit_ratio}
-    draw, reports = draw_message(display, result, span)
+    draw, reports = draw_message(display, result, span, validation)
     out["draw"] = draw
     if reports["buckling"]:
         out["buckling"] = reports["buckling"]

@@ -1,7 +1,13 @@
 {
   "reference_status": {
+    "current": {
+      "object.tectonic.construction_system": "Object attribute UserText stores the exact system_id from the construction system library as one string.",
+      "object.tectonic.category": "Object attribute UserText stores a construction system library category: floor, wall, roof, or foundation."
+    },
+    "legacy": {
+      "object.legacy_migration.construction_reference": "Existing object attribute UserText stores JSON with kind and id. The key can be read and filtered directly."
+    },
     "planned": {
-      "object.tectonic.construction_reference": "Current material assignment stores one construction_reference UserText value as JSON with kind and id.",
       "asset.asset_type": "Current UserText key is almond.asset_type.",
       "asset.metadata": "Current UserText key is almond.metadata.",
       "asset.asset_source": "Current UserText key is almond.asset_source.",
@@ -19,18 +25,16 @@
     },
     "tectonic": {
       "construction_detail": { "UserText": "string" },
-      "construction_reference": {
-        "system_id": { "UserText": "string" },
-        "system_name": { "UserText": "string" },
-        "scope": { "UserText": "string" }
-      }
+      "construction_system": { "UserText": "string" },
+      "category": { "UserText": "string" }
     },
     "structural_analysis": {
       "section": { "UserText": "string" },
       "release": { "UserText": "string" }
     },
     "legacy_migration": {
-      "component_record": { "UserText": "object" }
+      "component_record": { "UserText": "object" },
+      "construction_reference": { "UserText": "string" }
     }
   },
   "group": {

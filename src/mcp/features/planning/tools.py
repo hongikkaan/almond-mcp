@@ -1,12 +1,11 @@
 """Register Phase, Plan and Step tools without owning server state."""
 from almond_mcp.tool_response import error_payload
 from almond_mcp.features.components.public_contract import holon_output
-from almond_mcp.features.components.tools import send_component_request
 from almond_mcp.query_output import compact_ack
 from almond_mcp.query_output import validate_field_groups, InvalidFieldGroups
 from almond_mcp.features.planning.completion import update_step
 from almond_mcp.features.planning.output import (
-    GROUPS, PHASE_GROUPS, REVISION_GROUPS, TARGET_GROUPS, project,
+    PHASE_GROUPS, REVISION_GROUPS, project,
     encode, phase_detail, plan_detail, step_detail, update_ack,
 )
 from almond_mcp.features.planning.requests import CreateRequest, GetRequest, ListRequest, UpdateRequest
@@ -127,53 +126,10 @@ def register(mcp, context):
             return json.dumps(project(error_payload(str(exc)), field_groups))
 
 
-    @public_tool(mcp, annotations={'readOnlyHint': True, 'destructiveHint': False})
-    @holon_output
-    def resolve_targets(plan_id: str, step_id: str = "", field_groups: list[str] | None = None) -> str:
-        try:
-            validate_field_groups(field_groups, TARGET_GROUPS)
-            return encode(project({"status": "success", **context.retrieval_store.resolve_targets(plan_id, step_id)}, field_groups))
-        except InvalidFieldGroups as exc:
-            return json.dumps(error_payload(str(exc), error_code="invalid_arguments"))
-        except Exception as exc:
-            return json.dumps(project(error_payload(str(exc)), field_groups))
-
-    @public_tool(mcp, annotations={'readOnlyHint': True, 'destructiveHint': False}, errors=True)
-    @holon_output
-    def get_selection_references(selection_limit: StrictInt = 50, limit: StrictInt = 50,
-                                 field_groups: list[str] | None = None) -> str:
-        try:
-            validate_field_groups(field_groups, GROUPS)
-            if type(selection_limit) is not int or not 1 <= selection_limit <= 200:
-                raise ValueError("selection_limit must be an integer from 1 to 200.")
-            context.retrieval_store._generation_limit(limit)
-            live = json.loads(context._send_and_receive(json.dumps({
-                "type": "get_rhino_context", "sections": ["document", "selection"],
-                "selection_limit": selection_limit,
-            }).encode("utf-8")))
-            if live.get("status") != "success":
-                return json.dumps(live)
-            document, selection = live.get("document"), live.get("selection")
-            if not isinstance(document, dict) or not isinstance(selection, dict):
-                raise ValueError("Live document/selection observation is incomplete.")
-            result = context.retrieval_store.selection_references(
-                document["path"], [obj["id"] for obj in selection["objects"]], limit,
-                native_observe=lambda req: send_component_request(context._send_and_receive, req),
-            )
-            result["selection_total"] = selection["total"]
-            result["selection_truncated"] = selection["truncated"]
-            return encode(project({"status": "success", **result}, field_groups))
-        except InvalidFieldGroups as exc:
-            return json.dumps(error_payload(str(exc), error_code="invalid_arguments"))
-        except Exception as exc:
-            return json.dumps({**error_payload(str(exc)), **getattr(exc, "native_result", {})}, ensure_ascii=False)
-
     return {
         "create_planning": create_planning,
         "get_planning": get_planning,
         "list_planning": list_planning,
         "update_planning": update_planning,
         "list_plan_revisions": list_plan_revisions,
-        "resolve_targets": resolve_targets,
-        "get_selection_references": get_selection_references,
     }

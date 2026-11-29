@@ -2,8 +2,8 @@
 
 beyond와 RhinoTerminal의 `tools/list`에서 읽은 설명과 입출력 스키마다. 공통 값은 한 번만 표시한다. 각 해시는 도구를 이름순으로 정렬하고 객체 키를 정렬한 뒤, 공백과 유니코드 이스케이프 없이 UTF-8 JSON으로 직렬화한 전체 배열에서 계산한다.
 
-- beyond 도구 74개, 선언 SHA-256 `4ea0284acae62b8a4b6869485ea2a4cf41e06ecc9b53b629ecab5648e6db26fc`
-- RhinoTerminal 도구 69개, 선언 SHA-256 `d5525ec2dabd8a7ad2a2ae4d4af1462bcfea994b2f58161a7f9c3a7ed9fd7d4a`
+- beyond 도구 72개, 선언 SHA-256 `f7650c77c4d408ac490b2fb8dcf554278fe980f023da7685a97ae7e23c6b751b`
+- RhinoTerminal 도구 67개, 선언 SHA-256 `284d1765cc0e44f24878adc3fe3e4abbe686157b5bdb3f9301aab72c1ff0a48d`
 
 ### 1. analysis_01-list_design_codes
 
@@ -184,7 +184,7 @@ beyond와 RhinoTerminal의 `tools/list`에서 읽은 설명과 입출력 스키�
 **beyond · RhinoTerminal**
 
 ```txt
-Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진과 적용 입력은 실행 이력에 기록한다. 엔진·경고·가정과 미검증 설계기준 값을 함께 확인한다.
+Rhino 구조 형상을 해석하고 설계기준을 검토한다. Native 해석은 요청한 GUID 중 누락되거나 처리할 수 없는 객체가 있으면 계산 전에 GUID와 사유를 반환한다. 완료 결과는 처짐·내력 등의 항목별 판정과 근거를 구분한다. 실제 엔진과 적용 입력은 실행 이력에 기록한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -220,7 +220,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "type": "boolean"
     },
     "engine": {
-      "description": "기본 auto는 native 프레임 해석 우선. 셸·그리드셸·막 구조 또는 지원 불가 형상은 Karamba.\nkaramba는 api → template → rule_based 순. 실제 경로는 analysis_method와 warnings에서 확인.",
+      "description": "기본 auto는 native 프레임 해석 우선. 셸 검증 또는 셸 형상으로만 native 입력이 거절된 경우 Karamba 경로를 사용한다.\nkaramba는 api → template → rule_based 순. 실제 경로는 analysis_method와 warnings에서 확인.",
       "type": "string"
     },
     "fabrication": {
@@ -329,7 +329,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "type": "boolean"
     },
     "engine": {
-      "description": "기본 auto는 native 프레임 해석 우선. 셸·그리드셸·막 구조 또는 지원 불가 형상은 Karamba.\nkaramba는 api → template → rule_based 순. 실제 경로는 analysis_method와 warnings에서 확인.",
+      "description": "기본 auto는 native 프레임 해석 우선. 셸 검증 또는 셸 형상으로만 native 입력이 거절된 경우 Karamba 경로를 사용한다.\nkaramba는 api → template → rule_based 순. 실제 경로는 analysis_method와 warnings에서 확인.",
       "type": "string"
     },
     "fabrication": {
@@ -425,8 +425,63 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
             },
             "type": "array"
           },
+          "checks": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "limit": {
+                  "type": "number"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "pass",
+                    "fail",
+                    "unreviewed",
+                    "not_applicable"
+                  ],
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "status",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "confidence": {
             "type": "string"
+          },
+          "counts": {
+            "properties": {
+              "input_objects": {
+                "description": "요청 객체, 해석 부재, 지점, 분할된 solver 요소를 따로 집계한다.",
+                "type": "integer"
+              },
+              "members": {
+                "type": "integer"
+              },
+              "solver_elements": {
+                "type": "integer"
+              },
+              "supports": {
+                "type": "integer"
+              }
+            },
+            "type": "object"
           },
           "design_code": {
             "properties": {
@@ -444,6 +499,35 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
           },
           "error_code": {
             "type": "string"
+          },
+          "execution_status": {
+            "enum": [
+              "completed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "invalid_objects": {
+            "items": {
+              "properties": {
+                "guid": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "guid",
+                "reason",
+                "message"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "members": {
             "description": "native에서 `detail: true`일 때 부재별 상세 검토.",
@@ -800,6 +884,16 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
             },
             "type": "object"
           },
+          "review_status": {
+            "description": "적용 대상인 내력을 확인할 수 있어야 다른 필수 검사와 함께 완전 통과를 부여한다.\n필수 항목 실패가 우선한다. 통과와 미검토가 함께 있으면 일부 통과다. 적용 제외는 집계에서 뺀다.",
+            "enum": [
+              "pass",
+              "fail",
+              "partial_pass",
+              "unreviewed"
+            ],
+            "type": "string"
+          },
           "run_id": {
             "description": "저장에 성공한 실행의 ID. analysis_04-export_structural_report tool에 전달.",
             "type": "integer"
@@ -877,7 +971,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 **beyond · RhinoTerminal**
 
 ```txt
-구조 해석의 임시 뷰포트 오버레이를 표시한다. `clear: true`로 제거한다.
+구조 해석의 임시 뷰포트 오버레이를 표시한다. `guids`로 현재 모델을 해석하거나 `run_id`로 저장된 native 검증 결과를 재현한다. `reanalyze: false`는 현재 오버레이의 표시만 갱신하고 `clear: true`는 제거한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -964,7 +1058,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "description": "오버레이 대상 부재만 지정. 해석에는 `guids` 전체 사용."
     },
     "engine": {
-      "description": "기본 auto는 native 프레임 해석 우선. 셸·그리드셸·막 구조 또는 지원 불가 형상은 Karamba.\nkaramba는 api → template → rule_based 순. 실제 경로는 analysis_method와 warnings에서 확인.",
+      "description": "기본 auto는 native 프레임 해석 우선. 셸 검증 또는 셸 형상으로만 native 입력이 거절된 경우 Karamba 경로를 사용한다.\nkaramba는 api → template → rule_based 순. 실제 경로는 analysis_method와 warnings에서 확인.",
       "type": "string"
     },
     "fabrication": {
@@ -996,7 +1090,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
           "type": "null"
         }
       ],
-      "description": "clear일 때만 생략 가능. 축선 곡선과 지점 점 GUID. 지점 점이 없으면 최하단 절점을 사용한다."
+      "description": "현재 모델을 새로 해석할 때 필수. 축선 곡선과 지점 점 GUID. 지점 점이 없으면 최하단 절점을 사용한다."
     },
     "load_kn": {
       "description": "전체 추가 하중. native는 자유 절점에 하향(-Z) 균등 분배. 기본 10, 바닥·자산 하중으로 충당 시 0.",
@@ -1012,13 +1106,24 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "type": "boolean"
     },
     "reanalyze": {
-      "description": "false면 현재 오버레이의 해석을 재사용해 표시만 갱신. 오버레이가 없으면 오류. 기본값 true.",
+      "description": "false면 이 세션이 표시한 현재 오버레이의 배율·색상 등을 갱신한다. 새 해석과 형상 조회를 생략하며 오버레이가 교체되었으면 오류. 기본값 true.",
       "type": "boolean"
     },
     "reveal": {
       "default": 1,
       "description": "표시할 부재 비율 0..1. 단계별 시공 재생에 사용. · 기본값 1.0",
       "type": "number"
+    },
+    "run_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "analysis_02-validate_structure tool의 native 실행 ID. 보관 형상과 결과를 사용한다. 원본 모델 경로를 기록하지 않은 과거 실행은 경고를 표시한다. guids, clear: true, reanalyze: false와 함께 사용할 수 없다."
     },
     "scale": {
       "anyOf": [
@@ -1029,7 +1134,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
           "type": "null"
         }
       ],
-      "description": "변형 표시 배율. 생략 시 표시 변형을 경간의 약 6%로 조정."
+      "description": "변형 표시 배율. null은 경간의 약 6%로 자동 조정한다. 생략하면 새 표시에서는 자동, 갱신에서는 현재 배율을 유지한다."
     },
     "self_weight": {
       "default": true,
@@ -1066,7 +1171,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "description": "6.10 또는 6.10ab(부재별로 더 불리한 6.10a/b). 프로필 고정식이 우선하며 충돌 시 경고."
     },
     "view": {
-      "description": "deflection은 처짐, buckling은 native 해석의 첫 ULS 조합에 대한 좌굴 모드와 alpha_cr을 표시한다.",
+      "description": "deflection은 처짐, buckling은 native 해석의 첫 ULS 조합에 대한 좌굴 모드와 alpha_cr을 표시한다. 저장 실행의 좌굴 표시에는 해당 조합의 기록된 alpha_cr이 필요하다.",
       "type": "string"
     }
   },
@@ -1157,7 +1262,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "description": "오버레이 대상 부재만 지정. 해석에는 `guids` 전체 사용."
     },
     "engine": {
-      "description": "기본 auto는 native 프레임 해석 우선. 셸·그리드셸·막 구조 또는 지원 불가 형상은 Karamba.\nkaramba는 api → template → rule_based 순. 실제 경로는 analysis_method와 warnings에서 확인.",
+      "description": "기본 auto는 native 프레임 해석 우선. 셸 검증 또는 셸 형상으로만 native 입력이 거절된 경우 Karamba 경로를 사용한다.\nkaramba는 api → template → rule_based 순. 실제 경로는 analysis_method와 warnings에서 확인.",
       "type": "string"
     },
     "fabrication": {
@@ -1189,7 +1294,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
           "type": "null"
         }
       ],
-      "description": "clear일 때만 생략 가능. 축선 곡선과 지점 점 GUID. 지점 점이 없으면 최하단 절점을 사용한다."
+      "description": "현재 모델을 새로 해석할 때 필수. 축선 곡선과 지점 점 GUID. 지점 점이 없으면 최하단 절점을 사용한다."
     },
     "load_kn": {
       "description": "전체 추가 하중. native는 자유 절점에 하향(-Z) 균등 분배. 기본 10, 바닥·자산 하중으로 충당 시 0.",
@@ -1205,13 +1310,24 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "type": "boolean"
     },
     "reanalyze": {
-      "description": "false면 현재 오버레이의 해석을 재사용해 표시만 갱신. 오버레이가 없으면 오류. 기본값 true.",
+      "description": "false면 이 세션이 표시한 현재 오버레이의 배율·색상 등을 갱신한다. 새 해석과 형상 조회를 생략하며 오버레이가 교체되었으면 오류. 기본값 true.",
       "type": "boolean"
     },
     "reveal": {
       "default": 1,
       "description": "표시할 부재 비율 0..1. 단계별 시공 재생에 사용. · 기본값 1.0",
       "type": "number"
+    },
+    "run_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "analysis_02-validate_structure tool의 native 실행 ID. 보관 형상과 결과를 사용한다. 원본 모델 경로를 기록하지 않은 과거 실행은 경고를 표시한다. guids, clear: true, reanalyze: false와 함께 사용할 수 없다."
     },
     "scale": {
       "anyOf": [
@@ -1222,7 +1338,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
           "type": "null"
         }
       ],
-      "description": "변형 표시 배율. 생략 시 표시 변형을 경간의 약 6%로 조정."
+      "description": "변형 표시 배율. null은 경간의 약 6%로 자동 조정한다. 생략하면 새 표시에서는 자동, 갱신에서는 현재 배율을 유지한다."
     },
     "self_weight": {
       "default": true,
@@ -1259,7 +1375,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "description": "6.10 또는 6.10ab(부재별로 더 불리한 6.10a/b). 프로필 고정식이 우선하며 충돌 시 경고."
     },
     "view": {
-      "description": "deflection은 처짐, buckling은 native 해석의 첫 ULS 조합에 대한 좌굴 모드와 alpha_cr을 표시한다.",
+      "description": "deflection은 처짐, buckling은 native 해석의 첫 ULS 조합에 대한 좌굴 모드와 alpha_cr을 표시한다. 저장 실행의 좌굴 표시에는 해당 조합의 기록된 alpha_cr이 필요하다.",
       "type": "string"
     }
   },
@@ -1293,6 +1409,61 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
             "required": [
               "alpha_cr"
             ],
+            "type": "object"
+          },
+          "checks": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "limit": {
+                  "type": "number"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "pass",
+                    "fail",
+                    "unreviewed",
+                    "not_applicable"
+                  ],
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "status",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "counts": {
+            "properties": {
+              "input_objects": {
+                "description": "요청 객체, 해석 부재, 지점, 분할된 solver 요소를 따로 집계한다.",
+                "type": "integer"
+              },
+              "members": {
+                "type": "integer"
+              },
+              "solver_elements": {
+                "type": "integer"
+              },
+              "supports": {
+                "type": "integer"
+              }
+            },
             "type": "object"
           },
           "deflection_limit_mm": {
@@ -1329,6 +1500,35 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
           "error_code": {
             "type": "string"
           },
+          "execution_status": {
+            "enum": [
+              "completed",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "invalid_objects": {
+            "items": {
+              "properties": {
+                "guid": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "guid",
+                "reason",
+                "message"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "max_displacement_mm": {
             "type": "number"
           },
@@ -1358,6 +1558,20 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
               }
             ],
             "description": "null이면 참고 해석 결과로 재료 내력 판정은 생략."
+          },
+          "review_status": {
+            "description": "필수 항목 실패가 우선한다. 통과와 미검토가 함께 있으면 일부 통과다. 적용 제외는 집계에서 뺀다.",
+            "enum": [
+              "pass",
+              "fail",
+              "partial_pass",
+              "unreviewed"
+            ],
+            "type": "string"
+          },
+          "run_id": {
+            "description": "저장된 실행의 오버레이를 표시했을 때 해당 ID.",
+            "type": "integer"
           },
           "scale": {
             "description": "변형을 화면에 그릴 때 적용한 과장 배율.",
@@ -1397,7 +1611,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 **beyond · RhinoTerminal**
 
 ```txt
-구조 검증 이력의 Markdown 보고서를 저장한다. 실제 엔진·입력과 과거 미기록 입력의 상태를 담는다. 이력이 없으면 analysis_02-validate_structure tool을 먼저 호출한다.
+구조 검증 이력의 Markdown 보고서를 저장한다. 실제 엔진·입력, 검토 항목과 근거, 확인할 수 있는 개수를 담는다. 이력이 없으면 analysis_02-validate_structure tool을 먼저 호출한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -1524,7 +1738,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 **beyond · RhinoTerminal**
 
 ```txt
-직접 측정한 층 경계·출구 중심·유효 폭·경로 길이로 피난 조건을 예비 검토한다. 보행거리와 스프링클러 설치 구역의 막다른 복도는 업무용 기준을 적용하므로 `basis`·`source_note`·`warnings`를 적용 법규와 대조한다.
+측정한 층 외곽·문턱·유효 폭·경로 길이로 피난 조건을 예비 검토한다. 실제 다각형을 우선하고 직사각형을 대체 입력으로 받는다. XY 경계와 층 기준 Z에는 각각 1 mm 허용오차를 적용한다. 기존 XY 전용 호출은 층 미확인으로 표시하며 종합 통과를 유보한다. 보행거리와 스프링클러 설치 구역의 막다른 복도는 업무용 기준을 적용하므로 `basis`·`source_note`·`warnings`를 적용 법규와 대조한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -1541,15 +1755,18 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
     },
     "dead_end_m": {
       "default": 0,
-      "description": "가장 긴 막다른 복도 길이. 0이면 검사 생략. · 기본값 0.0",
+      "description": "측정한 막다른 복도의 최대 길이. 양수가 없으면 확인 여부는 no_dead_end로 표시한다. · 기본값 0.0",
       "type": "number"
     },
     "exits": {
-      "description": "문 하나당 한 항목. 중심 좌표와 유효 폭을 mm로 지정.",
+      "description": "출구당 한 항목. 문턱 중심의 World XYZ 및 유효 폭을 mm로 환산해서 입력한다. 층 정보가 없는 기존 호출은 XY를 받는다. GUID를 주면 현재 문서에서 객체를 확인하며 좌표는 직접 측정값을 사용한다.",
       "items": {
         "additionalProperties": false,
         "properties": {
           "name": {
+            "type": "string"
+          },
+          "object_id": {
             "type": "string"
           },
           "width_mm": {
@@ -1560,20 +1777,47 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
           },
           "y_mm": {
             "type": "number"
+          },
+          "z_mm": {
+            "type": "number"
           }
         },
         "required": [
-          "x_mm",
-          "y_mm",
           "width_mm"
         ],
         "type": "object"
       },
       "type": "array"
     },
+    "floor_elevation_mm": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "floor_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "대상 층 이름·기준 Z는 함께 입력한다. 높이는 World 좌표계의 mm 값이다."
+    },
     "net_area_m2": {
-      "description": "실제 재실 면적. 생략 또는 0이면 경계의 직사각형 면적.",
+      "description": "실제 재실 면적. 생략 또는 0이면 외곽 면적을 사용하고, 외곽 면적 초과 시 오류를 반환한다.",
       "type": "number"
+    },
+    "no_dead_end": {
+      "default": false,
+      "description": "조사 결과 막다른 복도가 없음을 확인했을 때 true. 양수 dead_end_m과 함께 지정할 수 없다. · 기본값 false",
+      "type": "boolean"
     },
     "occupancy": {
       "default": "business",
@@ -1581,13 +1825,39 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "type": "string"
     },
     "plate_bounds_mm": {
-      "description": "층 바닥 경계 [min_x, min_y, max_x, max_y].",
-      "items": {
-        "type": "number"
-      },
-      "maxItems": 4,
-      "minItems": 4,
-      "type": "array"
+      "anyOf": [
+        {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "직사각형 층 경계 [min_x, min_y, max_x, max_y]."
+    },
+    "plate_polygon_mm": {
+      "anyOf": [
+        {
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "실제 층 외곽의 순서대로 나열한 World XY [x, y] 정점. mm 단위, 최대 1024개. 닫는 정점은 생략할 수 있으며 단일 단순 다각형을 사용한다."
     },
     "sprinklered": {
       "default": true,
@@ -1599,7 +1869,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "type": "integer"
     },
     "travel_distances_m": {
-      "description": "입력 길이 중 최댓값 검사. 빈 배열이면 검사 생략. · 기본값 []",
+      "description": "입력한 보행거리 중 최댓값을 검사하며, 빈 배열은 미검토다. · 기본값 []",
       "items": {
         "type": "number"
       },
@@ -1608,8 +1878,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
   },
   "required": [
     "connection_id",
-    "exits",
-    "plate_bounds_mm"
+    "exits"
   ],
   "type": "object"
 }
@@ -1625,15 +1894,18 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
   "properties": {
     "dead_end_m": {
       "default": 0,
-      "description": "가장 긴 막다른 복도 길이. 0이면 검사 생략. · 기본값 0.0",
+      "description": "측정한 막다른 복도의 최대 길이. 양수가 없으면 확인 여부는 no_dead_end로 표시한다. · 기본값 0.0",
       "type": "number"
     },
     "exits": {
-      "description": "문 하나당 한 항목. 중심 좌표와 유효 폭을 mm로 지정.",
+      "description": "출구당 한 항목. 문턱 중심의 World XYZ 및 유효 폭을 mm로 환산해서 입력한다. 층 정보가 없는 기존 호출은 XY를 받는다. GUID를 주면 현재 문서에서 객체를 확인하며 좌표는 직접 측정값을 사용한다.",
       "items": {
         "additionalProperties": false,
         "properties": {
           "name": {
+            "type": "string"
+          },
+          "object_id": {
             "type": "string"
           },
           "width_mm": {
@@ -1644,20 +1916,47 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
           },
           "y_mm": {
             "type": "number"
+          },
+          "z_mm": {
+            "type": "number"
           }
         },
         "required": [
-          "x_mm",
-          "y_mm",
           "width_mm"
         ],
         "type": "object"
       },
       "type": "array"
     },
+    "floor_elevation_mm": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "floor_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "대상 층 이름·기준 Z는 함께 입력한다. 높이는 World 좌표계의 mm 값이다."
+    },
     "net_area_m2": {
-      "description": "실제 재실 면적. 생략 또는 0이면 경계의 직사각형 면적.",
+      "description": "실제 재실 면적. 생략 또는 0이면 외곽 면적을 사용하고, 외곽 면적 초과 시 오류를 반환한다.",
       "type": "number"
+    },
+    "no_dead_end": {
+      "default": false,
+      "description": "조사 결과 막다른 복도가 없음을 확인했을 때 true. 양수 dead_end_m과 함께 지정할 수 없다. · 기본값 false",
+      "type": "boolean"
     },
     "occupancy": {
       "default": "business",
@@ -1665,13 +1964,39 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "type": "string"
     },
     "plate_bounds_mm": {
-      "description": "층 바닥 경계 [min_x, min_y, max_x, max_y].",
-      "items": {
-        "type": "number"
-      },
-      "maxItems": 4,
-      "minItems": 4,
-      "type": "array"
+      "anyOf": [
+        {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "직사각형 층 경계 [min_x, min_y, max_x, max_y]."
+    },
+    "plate_polygon_mm": {
+      "anyOf": [
+        {
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "실제 층 외곽의 순서대로 나열한 World XY [x, y] 정점. mm 단위, 최대 1024개. 닫는 정점은 생략할 수 있으며 단일 단순 다각형을 사용한다."
     },
     "sprinklered": {
       "default": true,
@@ -1683,7 +2008,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "type": "integer"
     },
     "travel_distances_m": {
-      "description": "입력 길이 중 최댓값 검사. 빈 배열이면 검사 생략. · 기본값 []",
+      "description": "입력한 보행거리 중 최댓값을 검사하며, 빈 배열은 미검토다. · 기본값 []",
       "items": {
         "type": "number"
       },
@@ -1691,8 +2016,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
     }
   },
   "required": [
-    "exits",
-    "plate_bounds_mm"
+    "exits"
   ],
   "type": "object"
 }
@@ -1727,8 +2051,20 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
                 "provided": {
                   "type": "number"
                 },
+                "reason": {
+                  "type": "string"
+                },
                 "required": {
                   "type": "number"
+                },
+                "status": {
+                  "enum": [
+                    "pass",
+                    "fail",
+                    "unreviewed",
+                    "not_applicable"
+                  ],
+                  "type": "string"
                 }
               },
               "type": "object"
@@ -1738,9 +2074,60 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
           "error_code": {
             "type": "string"
           },
-          "gross_area_m2": {
-            "description": "입력 경계의 직사각형 면적.",
+          "floor_elevation_mm": {
             "type": "number"
+          },
+          "floor_name": {
+            "type": "string"
+          },
+          "footprint_source": {
+            "enum": [
+              "polygon",
+              "bounds"
+            ],
+            "type": "string"
+          },
+          "gross_area_m2": {
+            "description": "다각형 또는 직사각형 층 외곽 면적.",
+            "type": "number"
+          },
+          "invalid_exits": {
+            "description": "index는 exits의 0부터 시작하는 위치. 좌표를 확인할 수 있는 경우 mm로 반환한다.",
+            "items": {
+              "properties": {
+                "index": {
+                  "type": "integer"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "object_id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "reason_code": {
+                  "type": "string"
+                },
+                "x_mm": {
+                  "type": "number"
+                },
+                "y_mm": {
+                  "type": "number"
+                },
+                "z_mm": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "index",
+                "reason_code",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "message": {
             "type": "string"
@@ -1750,10 +2137,27 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
             "type": "integer"
           },
           "passed": {
-            "description": "수행한 검사만의 종합 판정. 길이를 입력하지 않은 경로는 미검사.",
+            "description": "필수 항목을 모두 통과한 경우에만 true다. 미검토·일부 통과·실패는 false다.",
             "type": "boolean"
           },
+          "review_status": {
+            "description": "필수 항목의 통과·실패·일부 통과·미검토. 정상 입력은 출구 수·폭을 항상 검토한다.\n필수 항목 실패가 우선한다. 통과와 미검토가 함께 있으면 일부 통과다. 적용 제외는 집계에서 뺀다.",
+            "enum": [
+              "pass",
+              "fail",
+              "partial_pass",
+              "unreviewed"
+            ],
+            "type": "string"
+          },
           "source_note": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "success",
+              "error"
+            ],
             "type": "string"
           },
           "warnings": {
@@ -1761,6 +2165,12 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
               "type": "string"
             },
             "type": "array"
+          },
+          "xy_tolerance_mm": {
+            "type": "number"
+          },
+          "z_tolerance_mm": {
+            "type": "number"
           }
         },
         "type": "object"
@@ -1784,9 +2194,9 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 **beyond · RhinoTerminal**
 
 ```txt
-2D 자산·3D 모델의 목록과 배치·도면 상태를 조회. 검색어가 비어 있으면 전체 목록을 조회한다. query가 정확한 ID면 해당 자산을 찾고, 일반 검색은 모든 검색어가 일치하는 결과를 반환한다. 최대 치수를 지정한 축에는 확인 가능한 등록 치수가 있어야 한다. next_offset이 있으면 같은 조건으로 다음 페이지를 요청한다. 상세 정보와 원본 경로는 반환된 asset_id를 asset_01-get tool에 전달해 조회한다.
+2D 자산·3D 모델의 이름, 분류, 체적을 조회한다. 검색어가 비어 있으면 전체 목록을 조회한다. `query`가 정확한 ID면 해당 자산을 찾고, 일반 검색은 모든 검색어가 일치하는 결과를 반환한다. 최대 치수를 지정한 축에는 확인 가능한 등록 치수가 있어야 한다. `next_offset`이 있으면 같은 조건으로 다음 페이지를 요청한다. 상세 정보는 목록의 `name`을 asset_01-get tool에 전달해 조회한다.
 
-저장된 도면 파일, 축척, 치수, 출처와 SVG 리소스 주소를 보려면 asset_id만 전달한다. 현재 3DM과 도면의 일치 여부는 asset_01-get tool의 drawing_ready로 확인한다.
+저장된 도면 파일과 SVG 리소스 주소를 보려면 `asset_id`만 전달한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -1794,28 +2204,34 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 ```json
 {
   "additionalProperties": false,
-  "anyOf": [
-    {
-      "properties": {
-        "asset_id": false
-      }
-    },
-    {
-      "properties": {
-        "asset_dimension": false,
-        "category": false,
-        "limit": false,
-        "max_depth_mm": false,
-        "max_height_mm": false,
-        "max_width_mm": false,
-        "offset": false,
-        "query": false
+  "not": {
+    "allOf": [
+      {
+        "not": {
+          "properties": {
+            "asset_id": false
+          }
+        }
       },
-      "required": [
-        "asset_id"
-      ]
-    }
-  ],
+      {
+        "not": {
+          "properties": {
+            "asset_dimension": false,
+            "category": false,
+            "limit": false,
+            "max_depth_mm": false,
+            "max_height_mm": false,
+            "max_width_mm": false,
+            "offset": false,
+            "query": false
+          },
+          "required": [
+            "asset_id"
+          ]
+        }
+      }
+    ]
+  },
   "properties": {
     "asset_dimension": {
       "default": "all",
@@ -1832,7 +2248,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "type": "string"
     },
     "category": {
-      "description": "대소문자를 구분하지 않는 정확 일치. 빈 값은 전체 분류.",
+      "description": "대소문자를 구분하지 않는 정확 일치. 빈 값은 전체 분류. 입력 도움말에 현재 등록된 분류를 표시한다.",
       "type": "string"
     },
     "connection_id": {
@@ -1891,28 +2307,34 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 ```json
 {
   "additionalProperties": false,
-  "anyOf": [
-    {
-      "properties": {
-        "asset_id": false
-      }
-    },
-    {
-      "properties": {
-        "asset_dimension": false,
-        "category": false,
-        "limit": false,
-        "max_depth_mm": false,
-        "max_height_mm": false,
-        "max_width_mm": false,
-        "offset": false,
-        "query": false
+  "not": {
+    "allOf": [
+      {
+        "not": {
+          "properties": {
+            "asset_id": false
+          }
+        }
       },
-      "required": [
-        "asset_id"
-      ]
-    }
-  ],
+      {
+        "not": {
+          "properties": {
+            "asset_dimension": false,
+            "category": false,
+            "limit": false,
+            "max_depth_mm": false,
+            "max_height_mm": false,
+            "max_width_mm": false,
+            "offset": false,
+            "query": false
+          },
+          "required": [
+            "asset_id"
+          ]
+        }
+      }
+    ]
+  },
   "properties": {
     "asset_dimension": {
       "default": "all",
@@ -1929,7 +2351,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "type": "string"
     },
     "category": {
-      "description": "대소문자를 구분하지 않는 정확 일치. 빈 값은 전체 분류.",
+      "description": "대소문자를 구분하지 않는 정확 일치. 빈 값은 전체 분류. 입력 도움말에 현재 등록된 분류를 표시한다.",
       "type": "string"
     },
     "limit": {
@@ -1978,120 +2400,179 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 
 ```json
 {
-  "properties": {
-    "result": {
-      "contentMediaType": "application/json",
-      "contentSchema": {
-        "properties": {
-          "assets": {
-            "items": {
-              "properties": {
-                "asset_dimension": {
-                  "enum": [
-                    "2d",
-                    "3d"
-                  ],
-                  "type": "string"
-                },
-                "asset_id": {
-                  "type": "string"
-                },
-                "category": {
-                  "type": "string"
-                },
-                "conversion_target": {
-                  "type": "string"
-                },
-                "dimensions_mm": {
-                  "additionalProperties": {
+  "anyOf": [
+    {
+      "properties": {
+        "assets": {
+          "items": {
+            "properties": {
+              "category": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "volume_m3": {
+                "anyOf": [
+                  {
                     "type": "number"
                   },
-                  "type": "object"
-                },
-                "drawing_ready": {
-                  "type": "boolean"
-                },
-                "drawing_status": {
-                  "type": "string"
-                },
-                "model_status": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "next_tool": {
-                  "type": "string"
-                },
-                "product": {
-                  "type": "string"
-                },
-                "source_available": {
-                  "type": "boolean"
-                },
-                "source_only": {
-                  "type": "boolean"
-                },
-                "verification_issue": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "asset_id",
-                "category",
-                "asset_dimension",
-                "model_status",
-                "drawing_status",
-                "drawing_ready"
-              ],
-              "type": "object"
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "등록된 폭·깊이·높이를 곱한 외접 체적(m³). 미기록 자산은 null."
+              }
             },
-            "type": "array"
-          },
-          "error_code": {
-            "type": "string"
-          },
-          "manifest": {
-            "additionalProperties": true,
+            "required": [
+              "name",
+              "category",
+              "volume_m3"
+            ],
             "type": "object"
           },
-          "message": {
+          "type": "array"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next_step_guide": {
+          "description": "목록의 name을 asset_01-get tool에 전달해 자산에 맞는 다음 작업을 확인한다.",
+          "type": "string"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "assets",
+        "total",
+        "next_offset",
+        "next_step_guide"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "manifest": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "package_dir": {
+          "description": "관리형은 프로젝트 상대 경로. 다른 드라이브의 라이브러리는 절대 경로.",
+          "type": "string"
+        },
+        "plan_svg_uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "package_dir",
+        "manifest",
+        "plan_svg_uri"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "error_code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next_step_guide": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error_code",
+        "message"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "assets": {
+      "items": {
+        "properties": {
+          "category": {
             "type": "string"
           },
-          "next_offset": {
+          "name": {
+            "type": "string"
+          },
+          "volume_m3": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "number"
               },
               {
                 "type": "null"
               }
-            ]
-          },
-          "package_dir": {
-            "description": "저장된 도면 패키지 경로. 관리형은 프로젝트 상대 경로이며 다른 드라이브의 라이브러리는 절대 경로 유지.",
-            "type": "string"
-          },
-          "plan_svg_uri": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          },
-          "total": {
-            "type": "integer"
+            ],
+            "description": "등록된 폭·깊이·높이를 곱한 외접 체적(m³). 미기록 자산은 null."
           }
         },
+        "required": [
+          "name",
+          "category",
+          "volume_m3"
+        ],
         "type": "object"
       },
+      "type": "array"
+    },
+    "error_code": {
       "type": "string"
+    },
+    "manifest": {
+      "additionalProperties": true,
+      "type": "object"
+    },
+    "message": {
+      "type": "string"
+    },
+    "next_offset": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "next_step_guide": {
+      "anyOf": [
+        {
+          "description": "목록의 name을 asset_01-get tool에 전달해 자산에 맞는 다음 작업을 확인한다.",
+          "type": "string"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "package_dir": {
+      "description": "관리형은 프로젝트 상대 경로. 다른 드라이브의 라이브러리는 절대 경로.",
+      "type": "string"
+    },
+    "plan_svg_uri": {
+      "type": "string"
+    },
+    "total": {
+      "type": "integer"
     }
   },
-  "required": [
-    "result"
-  ],
-  "type": "object",
-  "x-fastmcp-wrap-result": true
+  "type": "object"
 }
 ```
 
@@ -2103,7 +2584,11 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 **beyond · RhinoTerminal**
 
 ```txt
-모델·2D 자산의 등록 정보와 사용 가능 상태 조회. field_groups를 생략하면 요약을 반환한다. paths는 원본·모델 경로, audit는 검증 근거와 기록 시각을 추가한다. 관리형의 원본·모델 경로는 프로젝트 기준이며 다른 드라이브의 라이브러리는 절대 경로로 표시한다.
+모델·2D 자산의 등록 정보와 파일 보유 상태를 조회한다. 해당 자산의 SVG와 DXF 파일이 모두 있으면 `2d_ready`가 `true`이고, 3DM 파일이 있으면 `3d_ready`가 `true`다. 각 조건을 충족하지 않으면 해당 값은 `false`다.
+
+목록에 표시된 전체 이름 또는 정확한 ID로 조회한다. 이름은 앞뒤 공백을 제거한 뒤 대소문자를 구분하지 않고 비교한다. 이름이 여러 자산에 일치하면 후보의 ID를 반환한다.
+
+`next_step_guide`는 반환된 `asset_id`를 어느 도구에 전달할지 안내한다. 배치 가능한 모델·도면은 asset_02-place tool, PAT 해치 패턴은 drawing_04-import_hatches tool을 사용한다. 먼저 원본 변환·등록이나 갱신이 필요하면 그 절차를 안내한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -2111,9 +2596,26 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 ```json
 {
   "additionalProperties": false,
+  "anyOf": [
+    {
+      "properties": {
+        "asset_id": false
+      },
+      "required": [
+        "name"
+      ]
+    },
+    {
+      "properties": {
+        "name": false
+      },
+      "required": [
+        "asset_id"
+      ]
+    }
+  ],
   "properties": {
     "asset_id": {
-      "description": "목록·검색이 반환한 asset_id.",
       "type": "string"
     },
     "connection_id": {
@@ -2122,25 +2624,12 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "pattern": "^[0-9a-f]{32}$",
       "type": "string"
     },
-    "field_groups": {
-      "items": {
-        "enum": [
-          "dimensions",
-          "source",
-          "paths",
-          "drawing",
-          "metadata",
-          "audit",
-          "all"
-        ],
-        "type": "string"
-      },
-      "type": "array"
+    "name": {
+      "type": "string"
     }
   },
   "required": [
-    "connection_id",
-    "asset_id"
+    "connection_id"
   ],
   "type": "object"
 }
@@ -2153,30 +2642,32 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 ```json
 {
   "additionalProperties": false,
+  "anyOf": [
+    {
+      "properties": {
+        "asset_id": false
+      },
+      "required": [
+        "name"
+      ]
+    },
+    {
+      "properties": {
+        "name": false
+      },
+      "required": [
+        "asset_id"
+      ]
+    }
+  ],
   "properties": {
     "asset_id": {
-      "description": "목록·검색이 반환한 asset_id.",
       "type": "string"
     },
-    "field_groups": {
-      "items": {
-        "enum": [
-          "dimensions",
-          "source",
-          "paths",
-          "drawing",
-          "metadata",
-          "audit",
-          "all"
-        ],
-        "type": "string"
-      },
-      "type": "array"
+    "name": {
+      "type": "string"
     }
   },
-  "required": [
-    "asset_id"
-  ],
   "type": "object"
 }
 ```
@@ -2187,202 +2678,328 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 
 ```json
 {
-  "properties": {
-    "result": {
-      "contentMediaType": "application/json",
-      "contentSchema": {
-        "properties": {
-          "asset": {
-            "properties": {
-              "asset_dimension": {
-                "enum": [
-                  "2d",
-                  "3d"
-                ],
+  "anyOf": [
+    {
+      "properties": {
+        "asset": {
+          "properties": {
+            "2d_ready": {
+              "type": "boolean"
+            },
+            "3d_ready": {
+              "type": "boolean"
+            },
+            "asset_dimension": {
+              "enum": [
+                "2d",
+                "3d"
+              ],
+              "type": "string"
+            },
+            "asset_id": {
+              "type": "string"
+            },
+            "category": {
+              "type": "string"
+            },
+            "conversion_target": {
+              "const": "3dm",
+              "type": "string"
+            },
+            "description": {
+              "type": "string"
+            },
+            "dimensions_mm": {
+              "additionalProperties": {
+                "type": "number"
+              },
+              "type": "object"
+            },
+            "drawing_roles": {
+              "items": {
                 "type": "string"
               },
-              "bounds_mm": {
-                "items": {
+              "type": "array"
+            },
+            "match_status": {
+              "description": "자산에 기록된 치수·형상 일치 정보.",
+              "type": "string"
+            },
+            "model_status": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "product": {
+              "type": "string"
+            },
+            "source_only": {
+              "type": "boolean"
+            },
+            "tag": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "variant": {
+              "type": "string"
+            },
+            "verification_issue": {
+              "type": "string"
+            },
+            "volume_m3": {
+              "anyOf": [
+                {
                   "type": "number"
                 },
-                "type": "array"
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "등록된 폭·깊이·높이를 곱한 외접 체적(m³). 미기록 자산은 null."
+            }
+          },
+          "required": [
+            "asset_id",
+            "name",
+            "2d_ready",
+            "3d_ready",
+            "volume_m3"
+          ],
+          "type": "object"
+        },
+        "next_step_guide": {
+          "description": "자산에 맞는 배치, 해치 가져오기, 원본 변환·등록 또는 갱신 절차.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "asset"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "error_code": {
+          "allOf": [
+            {
+              "type": "string"
+            },
+            {
+              "const": "asset_name_ambiguous",
+              "type": "string"
+            }
+          ]
+        },
+        "matches": {
+          "items": {
+            "properties": {
+              "asset_id": {
+                "type": "string"
               },
               "category": {
                 "type": "string"
               },
-              "clearance_mm": {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              "conversion_target": {
-                "const": "3dm",
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "asset_id",
+              "name",
+              "category"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next_step_guide": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error_code",
+        "message",
+        "matches"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "error_code": {
+          "type": "string"
+        },
+        "matches": false,
+        "message": {
+          "type": "string"
+        },
+        "next_step_guide": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error_code",
+        "message"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "asset": {
+      "properties": {
+        "2d_ready": {
+          "type": "boolean"
+        },
+        "3d_ready": {
+          "type": "boolean"
+        },
+        "asset_dimension": {
+          "enum": [
+            "2d",
+            "3d"
+          ],
+          "type": "string"
+        },
+        "asset_id": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "conversion_target": {
+          "const": "3dm",
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "dimensions_mm": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "type": "object"
+        },
+        "drawing_roles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "match_status": {
+          "description": "자산에 기록된 치수·형상 일치 정보.",
+          "type": "string"
+        },
+        "model_status": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "product": {
+          "type": "string"
+        },
+        "source_only": {
+          "type": "boolean"
+        },
+        "tag": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "variant": {
+          "type": "string"
+        },
+        "verification_issue": {
+          "type": "string"
+        },
+        "volume_m3": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "등록된 폭·깊이·높이를 곱한 외접 체적(m³). 미기록 자산은 null."
+        }
+      },
+      "required": [
+        "asset_id",
+        "name",
+        "2d_ready",
+        "3d_ready",
+        "volume_m3"
+      ],
+      "type": "object"
+    },
+    "error_code": {
+      "anyOf": [
+        {
+          "allOf": [
+            {
+              "type": "string"
+            },
+            {
+              "const": "asset_name_ambiguous",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "matches": {
+      "anyOf": [
+        {
+          "items": {
+            "properties": {
+              "asset_id": {
                 "type": "string"
               },
-              "created_at": {
-                "type": "string"
-              },
-              "description": {
-                "type": "string"
-              },
-              "dimension_basis": {
-                "type": "string"
-              },
-              "dimensions_mm": {
-                "additionalProperties": {
-                  "type": "number"
-                },
-                "type": "object"
-              },
-              "drawing_package": {
-                "type": "string"
-              },
-              "drawing_ready": {
-                "type": "boolean"
-              },
-              "drawing_roles": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "drawing_status": {
-                "type": "string"
-              },
-              "file": {
-                "type": "string"
-              },
-              "file_available": {
-                "type": "boolean"
-              },
-              "format": {
-                "type": "string"
-              },
-              "generated_at": {
-                "type": "string"
-              },
-              "license": {
-                "type": "string"
-              },
-              "lod": {
-                "type": "string"
-              },
-              "match_status": {
-                "type": "string"
-              },
-              "material_id": {
-                "type": "string"
-              },
-              "metadata": {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              "model_path": {
-                "type": "string"
-              },
-              "model_status": {
+              "category": {
                 "type": "string"
               },
               "name": {
                 "type": "string"
-              },
-              "next_tool": {
-                "description": "갱신이 필요할 때 호출할 도구.",
-                "type": "string"
-              },
-              "passport": {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              "product": {
-                "type": "string"
-              },
-              "provenance": {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              "refreshed_at": {
-                "type": "string"
-              },
-              "render_material_id": {
-                "type": "string"
-              },
-              "series": {
-                "type": "string"
-              },
-              "sha256": {
-                "type": "string"
-              },
-              "source": {
-                "anyOf": [
-                  {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  {
-                    "type": "string"
-                  }
-                ]
-              },
-              "source_available": {
-                "type": "boolean"
-              },
-              "source_only": {
-                "type": "boolean"
-              },
-              "source_path": {
-                "type": "string"
-              },
-              "source_url": {
-                "type": "string"
-              },
-              "spatial": {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              "tags": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "updated_at": {
-                "type": "string"
-              },
-              "variant": {
-                "type": "string"
-              },
-              "verification_basis": {
-                "type": "string"
-              },
-              "verification_issue": {
-                "type": "string"
-              },
-              "warehouse_url": {
-                "type": "string"
               }
             },
+            "required": [
+              "asset_id",
+              "name",
+              "category"
+            ],
             "type": "object"
           },
-          "error_code": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
+          "type": "array"
         },
-        "type": "object"
-      },
+        false
+      ]
+    },
+    "message": {
       "type": "string"
+    },
+    "next_step_guide": {
+      "anyOf": [
+        {
+          "description": "자산에 맞는 배치, 해치 가져오기, 원본 변환·등록 또는 갱신 절차.",
+          "type": "string"
+        },
+        {
+          "type": "string"
+        }
+      ]
     }
   },
-  "required": [
-    "result"
-  ],
-  "type": "object",
-  "x-fastmcp-wrap-result": true
+  "type": "object"
 }
 ```
 
@@ -2394,7 +3011,11 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 **beyond · RhinoTerminal**
 
 ```txt
-모델·2D 자산을 Rhino 문서에 블록으로 배치. 3DM은 원본에 연결되며 정의를 갱신하면 같은 정의를 사용하는 기존 배치에 반영. 3D 배치의 층은 블록 인스턴스에 저장.
+모델·2D 도면을 Rhino 문서에 블록으로 배치. 3DM은 원본에 연결되며 정의를 갱신하면 같은 정의를 사용하는 기존 배치에 반영. 3D 배치의 층은 블록 인스턴스에 저장.
+
+원본 변환·등록이나 asset_03-refresh tool 실행이 먼저 필요하면 `next_step_guide`에 해당 절차를 반환한다.
+
+PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requires_hatch_import"`를 반환한다. `next_step_guide`는 같은 `asset_id`로 drawing_04-import_hatches tool을 호출하도록 안내한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -2404,7 +3025,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
   "additionalProperties": false,
   "properties": {
     "asset_id": {
-      "description": "목록·검색이 반환한 asset_id.",
+      "description": "asset_01-get tool이 반환한 asset_id.",
       "type": "string"
     },
     "connection_id": {
@@ -2462,7 +3083,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
   "additionalProperties": false,
   "properties": {
     "asset_id": {
-      "description": "목록·검색이 반환한 asset_id.",
+      "description": "asset_01-get tool이 반환한 asset_id.",
       "type": "string"
     },
     "floor": {
@@ -2510,73 +3131,195 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 
 ```json
 {
-  "properties": {
-    "result": {
-      "contentMediaType": "application/json",
-      "contentSchema": {
-        "properties": {
-          "affected_existing_instances": {
-            "type": "integer"
-          },
-          "conversion_target": {
-            "const": "3dm",
-            "description": "배치 전에 원본을 변환해 등록해야 하는 형식.",
-            "type": "string"
-          },
-          "definition_created": {
-            "type": "boolean"
-          },
-          "definition_refreshed": {
-            "type": "boolean"
-          },
-          "error_code": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "mutation_applied": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "null이면 변경 적용 여부 미확인."
-          },
-          "mutation_state": {
-            "description": "unknown·partial이면 문서에 변경이 남아 있을 수 있음.",
-            "type": "string"
-          },
-          "next_tool": {
-            "const": "asset_03-refresh",
-            "description": "등록 3DM에 저장한 변경을 반영한 뒤 배치할 때 호출.",
-            "type": "string"
-          },
-          "object_guid": {
-            "description": "삽입한 최상위 블록 GUID. inspect_02-get_objects tool 또는 Scene 구성원 입력에 재사용.",
-            "type": "string"
-          },
-          "requires_reconciliation": {
-            "description": "true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지.",
-            "type": "boolean"
-          },
-          "status": {
-            "type": "string"
-          }
+  "anyOf": [
+    {
+      "properties": {
+        "affected_existing_instances": {
+          "type": "integer"
         },
-        "type": "object"
+        "conversion_target": {
+          "const": "3dm",
+          "description": "배치 전에 원본을 변환해 등록해야 하는 형식.",
+          "type": "string"
+        },
+        "definition_refreshed": {
+          "type": "boolean"
+        },
+        "imported_guids": {
+          "description": "부분 적용 확인에 사용하는 Rhino 객체 GUID.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mutation_applied": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null이면 변경 적용 여부 미확인."
+        },
+        "mutation_state": {
+          "description": "unknown·partial이면 문서에 변경이 남아 있을 수 있음.",
+          "type": "string"
+        },
+        "requires_reconciliation": {
+          "description": "true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지.",
+          "type": "boolean"
+        },
+        "rhino_guid": {
+          "description": "삽입한 블록 GUID. inspect_02-get_objects tool에서 재사용한다.",
+          "type": "string"
+        },
+        "status": {
+          "const": "executed",
+          "type": "string"
+        }
       },
+      "required": [
+        "status",
+        "rhino_guid"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "affected_existing_instances": {
+          "type": "integer"
+        },
+        "conversion_target": {
+          "const": "3dm",
+          "description": "배치 전에 원본을 변환해 등록해야 하는 형식.",
+          "type": "string"
+        },
+        "definition_refreshed": {
+          "type": "boolean"
+        },
+        "error_code": {
+          "type": "string"
+        },
+        "imported_guids": {
+          "description": "부분 적용 확인에 사용하는 Rhino 객체 GUID.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "message": {
+          "type": "string"
+        },
+        "mutation_applied": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null이면 변경 적용 여부 미확인."
+        },
+        "mutation_state": {
+          "description": "unknown·partial이면 문서에 변경이 남아 있을 수 있음.",
+          "type": "string"
+        },
+        "next_step_guide": {
+          "type": "string"
+        },
+        "requires_reconciliation": {
+          "description": "true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지.",
+          "type": "boolean"
+        },
+        "rhino_guid": {
+          "type": "string"
+        },
+        "status": {
+          "const": "error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "error_code",
+        "message"
+      ],
+      "type": "object"
+    }
+  ],
+  "properties": {
+    "affected_existing_instances": {
+      "type": "integer"
+    },
+    "conversion_target": {
+      "const": "3dm",
+      "description": "배치 전에 원본을 변환해 등록해야 하는 형식.",
+      "type": "string"
+    },
+    "definition_refreshed": {
+      "type": "boolean"
+    },
+    "error_code": {
+      "type": "string"
+    },
+    "imported_guids": {
+      "description": "부분 적용 확인에 사용하는 Rhino 객체 GUID.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "message": {
+      "type": "string"
+    },
+    "mutation_applied": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "null이면 변경 적용 여부 미확인."
+    },
+    "mutation_state": {
+      "description": "unknown·partial이면 문서에 변경이 남아 있을 수 있음.",
+      "type": "string"
+    },
+    "next_step_guide": {
+      "type": "string"
+    },
+    "requires_reconciliation": {
+      "description": "true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지.",
+      "type": "boolean"
+    },
+    "rhino_guid": {
+      "anyOf": [
+        {
+          "description": "삽입한 블록 GUID. inspect_02-get_objects tool에서 재사용한다.",
+          "type": "string"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "status": {
+      "enum": [
+        "executed",
+        "error"
+      ],
       "type": "string"
     }
   },
   "required": [
-    "result"
+    "status"
   ],
-  "type": "object",
-  "x-fastmcp-wrap-result": true
+  "type": "object"
 }
 ```
 
@@ -2588,9 +3331,11 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 **beyond · RhinoTerminal**
 
 ```txt
-편집을 마치고 저장한 등록 3DM을 갱신한다. 재질과 객체·블록의 표시 상태를 보존해 기존 경로에 저장하고, 전체 형상에서 Top 평면 실루엣을 추출한다. 등록 3DM과 같은 이름의 실물 크기 mm DXF와 1:50 SVG를 각각 1개 발행하며 이전 도면을 보존한다. 내부 가시선과 은선은 그리지 않는다.
+등록된 3DM을 편집한 뒤 저장하면, 이 도구가 그 파일을 기준으로 라이브러리의 치수와 도면을 다시 발행한다. 재질과 객체·블록의 표시 상태를 보존해 기존 등록 경로에 저장하고, 전체 형상에서 Top 평면 실루엣을 추출한다. 등록 3DM과 같은 이름의 실물 크기 mm DXF와 1:50 SVG를 각각 1개 발행하며 이전 도면을 보존한다. 내부 가시선과 은선은 그리지 않는다.
 
-열린 Rhino 문서의 연결 블록 갱신·저장은 별도. 공유 정의를 갱신하면 기존 인스턴스에 반영되며 배치 당시 메타데이터는 유지.
+갱신할 때 계측한 폭·깊이·높이(mm)를 곱하고 10억으로 나눠 `volume_m3`를 다시 계산한다.
+
+열린 Rhino 문서에 이미 배치된 블록은 그 문서의 연결 정의를 갱신할 때 새 형상을 표시한다. 각 인스턴스의 위치·회전·축척과 배치 당시 메타데이터는 유지된다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -2652,16 +3397,138 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 
 ```json
 {
+  "anyOf": [
+    {
+      "properties": {
+        "model_path": {
+          "type": "string"
+        },
+        "package_dir": {
+          "type": "string"
+        },
+        "status": {
+          "const": "executed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "model_path",
+        "package_dir"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "error_code": {
+          "type": "string"
+        },
+        "live_index_refreshed": false,
+        "message": {
+          "type": "string"
+        },
+        "next_step_guide": {
+          "type": "string"
+        },
+        "registration_applied": {
+          "const": false,
+          "type": "boolean"
+        },
+        "requires_reconciliation": false,
+        "status": {
+          "const": "error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "error_code",
+        "message"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "error_code": {
+          "type": "string"
+        },
+        "live_index_refreshed": {
+          "const": false,
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next_step_guide": {
+          "type": "string"
+        },
+        "registration_applied": {
+          "const": true,
+          "type": "boolean"
+        },
+        "requires_reconciliation": false,
+        "status": {
+          "const": "error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "error_code",
+        "message",
+        "registration_applied",
+        "live_index_refreshed",
+        "next_step_guide"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "error_code": {
+          "type": "string"
+        },
+        "live_index_refreshed": false,
+        "message": {
+          "type": "string"
+        },
+        "next_step_guide": {
+          "type": "string"
+        },
+        "registration_applied": {
+          "type": "null"
+        },
+        "requires_reconciliation": {
+          "const": true,
+          "type": "boolean"
+        },
+        "status": {
+          "const": "error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "error_code",
+        "message",
+        "registration_applied",
+        "requires_reconciliation",
+        "next_step_guide"
+      ],
+      "type": "object"
+    }
+  ],
   "properties": {
     "error_code": {
       "type": "string"
     },
     "live_index_refreshed": {
-      "description": "게시됐지만 인덱스 갱신에 실패하면 false. 다시 게시하지 말고 재연결한다.",
-      "type": "boolean"
-    },
-    "manifest_path": {
-      "type": "string"
+      "anyOf": [
+        false,
+        {
+          "const": false,
+          "type": "boolean"
+        }
+      ]
     },
     "message": {
       "type": "string"
@@ -2669,15 +3536,20 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
     "model_path": {
       "type": "string"
     },
-    "package_dir": {
+    "next_step_guide": {
       "type": "string"
     },
-    "previous_files_retained": {
-      "type": "boolean"
+    "package_dir": {
+      "type": "string"
     },
     "registration_applied": {
       "anyOf": [
         {
+          "const": false,
+          "type": "boolean"
+        },
+        {
+          "const": true,
           "type": "boolean"
         },
         {
@@ -2686,19 +3558,25 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       ]
     },
     "requires_reconciliation": {
-      "description": "발행이 미확정이면 true. 재시도 전에 메시지의 리비전 경로와 연결된 3DM을 대조한다.",
-      "type": "boolean"
-    },
-    "rhino_linked_instances_updated": {
-      "type": "boolean"
-    },
-    "source_path_preserved": {
-      "type": "boolean"
+      "anyOf": [
+        false,
+        {
+          "const": true,
+          "type": "boolean"
+        }
+      ]
     },
     "status": {
+      "enum": [
+        "executed",
+        "error"
+      ],
       "type": "string"
     }
   },
+  "required": [
+    "status"
+  ],
   "type": "object"
 }
 ```
@@ -2711,7 +3589,13 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 **beyond · RhinoTerminal**
 
 ```txt
-완성한 3DM을 이름과 ID로 등록한다. 분류·태그·설명은 아는 값만 입력한다. 재질과 객체·블록의 표시 상태를 보존하고 전체 형상에서 치수와 Top 평면 실루엣을 추출한다. 등록 3DM과 같은 기본 이름으로 실물 크기 mm DXF와 1:50 SVG를 각각 1개 저장한다. 내부 가시선과 은선은 그리지 않는다. 3DM은 최대 100 MB, 파생 메시는 최대 250,000개 삼각형이다. 등록 결과는 asset_01-get tool에서 확인한다.
+완성한 3DM을 이름, ID, 분류와 함께 등록한다. 입력 도움말은 현재 등록된 분류를 추천한다. 분류는 자유롭게 입력하고, 대소문자만 다른 기존 분류가 있으면 기존 표기를 사용한다. 새 분류는 등록이 발행되면 목록에 추가된다.
+
+입력 파일을 준비할 때 Python `rhino3dm`으로 포함할 부재를 표시한 3DM을 저장하고 다시 열어 검토할 수 있다. 이 도구는 입력한 3DM의 표시 상태를 보존한다.
+
+재질과 객체·블록의 표시 상태를 보존하고 전체 형상에서 치수와 Top 평면 실루엣을 추출한다. 계측한 폭·깊이·높이(mm)를 곱하고 10억으로 나눠 외접 체적 `volume_m3`를 기록한다. 등록 3DM과 같은 기본 이름으로 실물 크기 mm DXF와 1:50 SVG를 각각 1개 저장한다. 내부 가시선과 은선은 그리지 않는다. 3DM은 최대 100 MB, 파생 메시는 최대 250,000개 삼각형이다. 등록 결과는 asset_01-get tool에서 확인한다.
+
+같은 ID가 이미 등록되어 있고 `replace_existing`이 `false`면 `error_code: "asset_id_already_exists"`를 반환한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -2730,8 +3614,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "type": "string"
     },
     "category": {
-      "default": "other",
-      "description": "기본값 \"other\"",
+      "description": "비어 있지 않은 분류명. 입력 도움말에 현재 등록된 분류를 표시한다.",
       "maxLength": 100,
       "pattern": "\\S",
       "type": "string"
@@ -2789,7 +3672,8 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
     "connection_id",
     "asset_id",
     "name",
-    "source_3dm"
+    "source_3dm",
+    "category"
   ],
   "type": "object"
 }
@@ -2813,8 +3697,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       "type": "string"
     },
     "category": {
-      "default": "other",
-      "description": "기본값 \"other\"",
+      "description": "비어 있지 않은 분류명. 입력 도움말에 현재 등록된 분류를 표시한다.",
       "maxLength": 100,
       "pattern": "\\S",
       "type": "string"
@@ -2865,7 +3748,8 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
   "required": [
     "asset_id",
     "name",
-    "source_3dm"
+    "source_3dm",
+    "category"
   ],
   "type": "object"
 }
@@ -2877,20 +3761,138 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 
 ```json
 {
+  "anyOf": [
+    {
+      "properties": {
+        "model_path": {
+          "type": "string"
+        },
+        "package_dir": {
+          "type": "string"
+        },
+        "status": {
+          "const": "executed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "model_path",
+        "package_dir"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "error_code": {
+          "type": "string"
+        },
+        "live_index_refreshed": false,
+        "message": {
+          "type": "string"
+        },
+        "next_step_guide": {
+          "type": "string"
+        },
+        "registration_applied": {
+          "const": false,
+          "type": "boolean"
+        },
+        "requires_reconciliation": false,
+        "status": {
+          "const": "error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "error_code",
+        "message"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "error_code": {
+          "type": "string"
+        },
+        "live_index_refreshed": {
+          "const": false,
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "next_step_guide": {
+          "type": "string"
+        },
+        "registration_applied": {
+          "const": true,
+          "type": "boolean"
+        },
+        "requires_reconciliation": false,
+        "status": {
+          "const": "error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "error_code",
+        "message",
+        "registration_applied",
+        "live_index_refreshed",
+        "next_step_guide"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "error_code": {
+          "type": "string"
+        },
+        "live_index_refreshed": false,
+        "message": {
+          "type": "string"
+        },
+        "next_step_guide": {
+          "type": "string"
+        },
+        "registration_applied": {
+          "type": "null"
+        },
+        "requires_reconciliation": {
+          "const": true,
+          "type": "boolean"
+        },
+        "status": {
+          "const": "error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "error_code",
+        "message",
+        "registration_applied",
+        "requires_reconciliation",
+        "next_step_guide"
+      ],
+      "type": "object"
+    }
+  ],
   "properties": {
     "error_code": {
       "type": "string"
     },
-    "linked_instances_may_update": {
-      "description": "기존 원본을 교체하면 해당 원본에 연결된 인스턴스에 영향 가능.",
-      "type": "boolean"
-    },
     "live_index_refreshed": {
-      "description": "게시됐지만 인덱스 갱신에 실패하면 false. 다시 게시하지 말고 재연결한다.",
-      "type": "boolean"
-    },
-    "manifest_path": {
-      "type": "string"
+      "anyOf": [
+        false,
+        {
+          "const": false,
+          "type": "boolean"
+        }
+      ]
     },
     "message": {
       "type": "string"
@@ -2898,27 +3900,20 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
     "model_path": {
       "type": "string"
     },
-    "package_dir": {
-      "description": "DXF와 치수는 mm 단위.",
+    "next_step_guide": {
       "type": "string"
     },
-    "previous_files_retained": {
-      "description": "교체 전 원본과 도면 보존 여부.",
-      "type": "boolean"
-    },
-    "previous_source_sha256": {
-      "anyOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ]
+    "package_dir": {
+      "type": "string"
     },
     "registration_applied": {
       "anyOf": [
         {
+          "const": false,
+          "type": "boolean"
+        },
+        {
+          "const": true,
           "type": "boolean"
         },
         {
@@ -2927,92 +3922,24 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
       ]
     },
     "requires_reconciliation": {
-      "description": "발행이 미확정이면 true. 재시도 전에 메시지의 리비전 경로와 연결된 3DM을 대조한다.",
-      "type": "boolean"
-    },
-    "source_path_preserved": {
-      "type": "boolean"
+      "anyOf": [
+        false,
+        {
+          "const": true,
+          "type": "boolean"
+        }
+      ]
     },
     "status": {
+      "enum": [
+        "executed",
+        "error"
+      ],
       "type": "string"
-    }
-  },
-  "type": "object"
-}
-```
-
-</details>
-
-
-### 11. capture_01-conditioning_pass
-
-**beyond · RhinoTerminal**
-
-```txt
-활성 Rhino 뷰의 카메라 경로를 따라 RGB·에지·깊이 PNG와 카메라 기록을 저장한다. 뷰가 변경되고 복원이 일부만 적용될 수 있다. 출력 폴더를 재사용하면 기존 파일을 덮어쓰거나 이전 프레임이 남을 수 있다. PNG와 대상 가시성은 파일에서 확인한다.
-```
-
-<details><summary>beyond 입력 스키마</summary>
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "chunk": {
-      "default": 16,
-      "description": "청크당 프레임 수. 양의 정수 · 기본값 16",
-      "type": "integer"
-    },
-    "connection_id": {
-      "maxLength": 32,
-      "minLength": 32,
-      "pattern": "^[0-9a-f]{32}$",
-      "type": "string"
-    },
-    "edge_mode": {
-      "description": "기본 Technical\ninspect_03-get_document_context tool의 display_modes[].id",
-      "type": "string"
-    },
-    "fps": {
-      "default": 16,
-      "description": "초당 프레임 수. 양의 정수 · 기본값 16",
-      "type": "integer"
-    },
-    "height": {
-      "default": 480,
-      "description": "양의 짝수 픽셀 · 기본값 480",
-      "type": "integer"
-    },
-    "invert_depth": {
-      "description": "false이면 가까울수록 밝게 표현.",
-      "type": "boolean"
-    },
-    "out_dir": {
-      "description": "선택한 Plan의 산출물 폴더 기준 상대 경로. 기본 conditioning.",
-      "type": "string"
-    },
-    "passes": {
-      "default": "rgb,edge,depth",
-      "description": "쉼표로 구분한 rgb, edge, depth. · 기본값 \"rgb,edge,depth\"",
-      "type": "string"
-    },
-    "rgb_mode": {
-      "description": "기본 Rendered\ninspect_03-get_document_context tool의 display_modes[].id",
-      "type": "string"
-    },
-    "shot": {
-      "description": "카메라 경로 JSON 문자열. 좌표는 문서 단위, lens는 mm, frames 기본 81.\ntype=orbit: center, radius, height, 선택 start_deg·end_deg·lens·target_height.\ntype=track: cam0, cam1, target0, target1, 선택 lens.\ntype=keyframes: keyframes 배열의 각 항목에 camera, target, 선택 lens.",
-      "type": "string"
-    },
-    "width": {
-      "default": 832,
-      "description": "양의 짝수 픽셀 · 기본값 832",
-      "type": "integer"
     }
   },
   "required": [
-    "connection_id",
-    "shot"
+    "status"
   ],
   "type": "object"
 }
@@ -3020,169 +3947,8 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 
 </details>
 
-<details><summary>RhinoTerminal 입력 스키마</summary>
 
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "chunk": {
-      "default": 16,
-      "description": "청크당 프레임 수. 양의 정수 · 기본값 16",
-      "type": "integer"
-    },
-    "edge_mode": {
-      "description": "기본 Technical\ninspect_03-get_document_context tool의 display_modes[].id",
-      "type": "string"
-    },
-    "fps": {
-      "default": 16,
-      "description": "초당 프레임 수. 양의 정수 · 기본값 16",
-      "type": "integer"
-    },
-    "height": {
-      "default": 480,
-      "description": "양의 짝수 픽셀 · 기본값 480",
-      "type": "integer"
-    },
-    "invert_depth": {
-      "description": "false이면 가까울수록 밝게 표현.",
-      "type": "boolean"
-    },
-    "out_dir": {
-      "description": "선택한 Plan의 산출물 폴더 기준 상대 경로. 기본 conditioning.",
-      "type": "string"
-    },
-    "passes": {
-      "default": "rgb,edge,depth",
-      "description": "쉼표로 구분한 rgb, edge, depth. · 기본값 \"rgb,edge,depth\"",
-      "type": "string"
-    },
-    "rgb_mode": {
-      "description": "기본 Rendered\ninspect_03-get_document_context tool의 display_modes[].id",
-      "type": "string"
-    },
-    "shot": {
-      "description": "카메라 경로 JSON 문자열. 좌표는 문서 단위, lens는 mm, frames 기본 81.\ntype=orbit: center, radius, height, 선택 start_deg·end_deg·lens·target_height.\ntype=track: cam0, cam1, target0, target1, 선택 lens.\ntype=keyframes: keyframes 배열의 각 항목에 camera, target, 선택 lens.",
-      "type": "string"
-    },
-    "width": {
-      "default": 832,
-      "description": "양의 짝수 픽셀 · 기본값 832",
-      "type": "integer"
-    }
-  },
-  "required": [
-    "shot"
-  ],
-  "type": "object"
-}
-```
-
-</details>
-
-<details><summary>beyond · RhinoTerminal 출력 스키마</summary>
-
-```json
-{
-  "properties": {
-    "result": {
-      "contentMediaType": "application/json",
-      "contentSchema": {
-        "properties": {
-          "camera_json": {
-            "description": "촬영 성공 범위와 무관하게 계획한 전체 경로를 기록한 파일.",
-            "type": "string"
-          },
-          "document": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "error_code": {
-            "type": "string"
-          },
-          "errors": {
-            "description": "실패 청크의 프레임 범위와 메시지. 일부 출력 파일이 남을 수 있음.",
-            "items": {},
-            "type": "array"
-          },
-          "frames_captured": {
-            "description": "실행 완료 응답을 받은 청크에 포함된 프레임 수.",
-            "type": "integer"
-          },
-          "frames_requested": {
-            "type": "integer"
-          },
-          "message": {
-            "type": "string"
-          },
-          "out_dir": {
-            "description": "패스별 PNG와 doc.json, camera.json, zrange.csv, summary.json 저장 위치.",
-            "type": "string"
-          },
-          "status": {
-            "description": "executed는 전체 청크 완료. partial은 일부 청크만 완료.",
-            "enum": [
-              "executed",
-              "partial",
-              "error"
-            ],
-            "type": "string"
-          },
-          "videos": {
-            "additionalProperties": false,
-            "properties": {
-              "depth": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "edge": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "rgb": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "type": "object"
-          }
-        },
-        "type": "object"
-      },
-      "type": "string"
-    }
-  },
-  "required": [
-    "result"
-  ],
-  "type": "object",
-  "x-fastmcp-wrap-result": true
-}
-```
-
-</details>
-
-
-### 12. capture_02-inspection
+### 11. capture_02-inspection
 
 **beyond · RhinoTerminal**
 
@@ -3560,7 +4326,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 </details>
 
 
-### 13. capture_03-current_view
+### 12. capture_03-current_view
 
 **beyond · RhinoTerminal**
 
@@ -4035,7 +4801,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. 실제 엔진�
 </details>
 
 
-### 14. capture_04-defined_view
+### 13. capture_04-defined_view
 
 **beyond · RhinoTerminal**
 
@@ -4275,12 +5041,12 @@ Named View는 저장된 카메라로 캡처한다. Layout은 용지와 Detail의
 </details>
 
 
-### 15. capture_05-manipulate_view
+### 14. capture_05-manipulate_view
 
 **beyond · RhinoTerminal**
 
 ```txt
-활성 원근 모델 뷰를 회전하거나 확대한다. 결과는 capture_03-current_view tool에 대상 없이 호출해 확인한다.
+활성 원근 모델 뷰를 회전하거나 확대한다. rotate에는 mode와 0이 아닌 yaw_deg 또는 pitch_deg를, zoom에는 양수 factor를 사용한다. 결과는 capture_03-current_view tool에 대상 없이 호출해 확인한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -4288,34 +5054,40 @@ Named View는 저장된 카메라로 캡처한다. Layout은 용지와 Detail의
 ```json
 {
   "additionalProperties": false,
-  "anyOf": [
-    {
-      "properties": {
-        "factor": false,
-        "operation": {
-          "const": "rotate",
-          "type": "string"
+  "not": {
+    "allOf": [
+      {
+        "not": {
+          "properties": {
+            "factor": false,
+            "operation": {
+              "const": "rotate",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ]
         }
       },
-      "required": [
-        "mode"
-      ]
-    },
-    {
-      "properties": {
-        "mode": false,
-        "operation": {
-          "const": "zoom",
-          "type": "string"
-        },
-        "pitch_deg": false,
-        "yaw_deg": false
-      },
-      "required": [
-        "factor"
-      ]
-    }
-  ],
+      {
+        "not": {
+          "properties": {
+            "mode": false,
+            "operation": {
+              "const": "zoom",
+              "type": "string"
+            },
+            "pitch_deg": false,
+            "yaw_deg": false
+          },
+          "required": [
+            "factor"
+          ]
+        }
+      }
+    ]
+  },
   "properties": {
     "connection_id": {
       "maxLength": 32,
@@ -4375,34 +5147,40 @@ Named View는 저장된 카메라로 캡처한다. Layout은 용지와 Detail의
 ```json
 {
   "additionalProperties": false,
-  "anyOf": [
-    {
-      "properties": {
-        "factor": false,
-        "operation": {
-          "const": "rotate",
-          "type": "string"
+  "not": {
+    "allOf": [
+      {
+        "not": {
+          "properties": {
+            "factor": false,
+            "operation": {
+              "const": "rotate",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ]
         }
       },
-      "required": [
-        "mode"
-      ]
-    },
-    {
-      "properties": {
-        "mode": false,
-        "operation": {
-          "const": "zoom",
-          "type": "string"
-        },
-        "pitch_deg": false,
-        "yaw_deg": false
-      },
-      "required": [
-        "factor"
-      ]
-    }
-  ],
+      {
+        "not": {
+          "properties": {
+            "mode": false,
+            "operation": {
+              "const": "zoom",
+              "type": "string"
+            },
+            "pitch_deg": false,
+            "yaw_deg": false
+          },
+          "required": [
+            "factor"
+          ]
+        }
+      }
+    ]
+  },
   "properties": {
     "expected_model_path": {
       "description": "주면 현재 문서의 모델 경로와 일치해야 한다.",
@@ -4508,7 +5286,7 @@ Named View는 저장된 카메라로 캡처한다. Layout은 용지와 Detail의
 </details>
 
 
-### 16. connect_01-list_up
+### 15. connect_01-list_up
 
 **beyond**
 
@@ -4571,7 +5349,7 @@ Named View는 저장된 카메라로 캡처한다. Layout은 용지와 Detail의
 </details>
 
 
-### 17. connect_02-session
+### 16. connect_02-session
 
 **beyond**
 
@@ -4633,7 +5411,7 @@ connect_01-list_up tool에서 고른 문서의 host_id와 model_path로 연결�
 </details>
 
 
-### 18. connect_03-start_session
+### 17. connect_03-start_session
 
 **beyond**
 
@@ -4699,7 +5477,7 @@ connect_01-list_up tool에서 고른 문서의 host_id와 model_path로 연결�
 </details>
 
 
-### 19. connect_04-disconnect
+### 18. connect_04-disconnect
 
 **beyond**
 
@@ -4753,7 +5531,7 @@ connect_01-list_up tool에서 고른 문서의 host_id와 model_path로 연결�
 </details>
 
 
-### 20. connect_05-close_session
+### 19. connect_05-close_session
 
 **beyond**
 
@@ -4824,7 +5602,7 @@ Rhino 문서를 저장한 뒤 해당 Rhino 창을 닫는다. 같은 connection_i
 </details>
 
 
-### 21. context_01-get_policy
+### 20. context_01-get_policy
 
 **beyond · RhinoTerminal**
 
@@ -5144,7 +5922,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 22. context_04-get_project_info
+### 21. context_04-get_project_info
 
 **beyond · RhinoTerminal**
 
@@ -6175,7 +6953,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 23. context_05-upsert_project_file
+### 22. context_05-upsert_project_file
 
 **beyond · RhinoTerminal**
 
@@ -6336,7 +7114,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 24. diagram_01-get
+### 23. diagram_01-get
 
 **beyond · RhinoTerminal**
 
@@ -6518,7 +7296,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 25. diagram_02-list
+### 24. diagram_02-list
 
 **beyond · RhinoTerminal**
 
@@ -6719,7 +7497,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 26. diagram_03-place
+### 25. diagram_03-place
 
 **beyond · RhinoTerminal**
 
@@ -6920,7 +7698,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 27. diagram_04-search
+### 26. diagram_04-search
 
 **beyond · RhinoTerminal**
 
@@ -7149,7 +7927,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 28. drawing_01-apply_style
+### 27. drawing_01-apply_style
 
 **beyond · RhinoTerminal**
 
@@ -7314,7 +8092,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 29. drawing_02-get_recipe
+### 28. drawing_02-get_recipe
 
 **beyond · RhinoTerminal**
 
@@ -7504,7 +8282,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 30. drawing_04-import_hatches
+### 29. drawing_04-import_hatches
 
 **beyond · RhinoTerminal**
 
@@ -7598,7 +8376,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 31. drawing_05-list_recipes
+### 30. drawing_05-list_recipes
 
 **beyond · RhinoTerminal**
 
@@ -7776,7 +8554,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 32. drawing_06-generate_plan_section
+### 31. drawing_06-generate_plan_section
 
 **beyond · RhinoTerminal**
 
@@ -8267,7 +9045,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 33. grasshopper_01-get_logic
+### 32. grasshopper_01-get_logic
 
 **beyond · RhinoTerminal**
 
@@ -8442,7 +9220,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 34. grasshopper_02-list_capsules
+### 33. grasshopper_02-list_capsules
 
 **beyond · RhinoTerminal**
 
@@ -8659,7 +9437,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 35. grasshopper_03-list_library
+### 34. grasshopper_03-list_library
 
 **beyond · RhinoTerminal**
 
@@ -8790,7 +9568,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 36. grasshopper_04-run_definition
+### 35. grasshopper_04-run_definition
 
 **beyond · RhinoTerminal**
 
@@ -9055,12 +9833,12 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 37. inspect_01-analyze_nested_blocks
+### 36. inspect_01-analyze_nested_blocks
 
 **beyond · RhinoTerminal**
 
 ```txt
-outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 정의의 영향 범위와 참조·링크 제한을 확인한다. 후속 조회에 ID가 필요하면 include_ids=true를 지정한다.
+outline은 중첩 블록 구조를 조회한다. resolve-block은 경로 끝의 블록 인스턴스가 사용하는 공유 정의의 영향 범위와 참조·링크 제한을 조회한다. 후속 조회에 ID가 필요하면 include_ids=true를 지정한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -9091,7 +9869,7 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
     },
     "options": {
       "additionalProperties": true,
-      "description": "outline: ids 또는 path로 지정. 둘 다 생략하면 scope=selected(기본)·viewport·document 중 사용.\ndepth 0..64(기본 64), max_items 1..5000(기본 200), max_bytes 2048..262144(기본 48000).\nfield_groups: summary(기본), objects, annotations, transforms. annotation_layer는 TextDot 레이어 필터. field_groups 생략 시 include_geometry·annotations로 상세 조회.\nresolve-block: options에는 최상위부터 대상까지 GUID 1..65개를 담은 path만 지정.",
+      "description": "outline은 최상위 객체 GUID 목록 ids 또는 최상위부터 이어지는 경로 path를 받는다. 둘 다 생략하면 scope=selected(기본)·viewport·document 중 사용.\ndepth 0..64(기본 64), max_items 1..5000(기본 200), max_bytes 2048..262144(기본 48000).\nfield_groups: summary(기본), objects, annotations, transforms. annotation_layer는 TextDot 레이어 필터. field_groups 생략 시 include_geometry·annotations로 상세 조회.\nresolve-block의 options에는 최상위부터 대상 블록 인스턴스까지 GUID 1..65개를 담은 path만 지정.\n예를 들어 최상위 블록 A 안의 블록 B에 솔리드 C가 있으면 A·B·C는 각 객체 GUID다.\nC의 outline 경로는 [A, B, C]다. field_groups=[\"objects\"], include_ids=true로 경로를 조회한다.\ninspect_02-get_objects tool의 hierarchy에서 C는 root_object_id=A, block_path_ids=[B, C]다.\nintersect_02-resolve tool이 include_block=true 검토에서 C를 반환하면 handle은 {object_id: A, path: [B, C]}다.\nC를 담은 블록 B의 정의 영향을 확인하려면 resolve-block에 path=[A, B]를 전달한다.",
       "type": "object"
     }
   },
@@ -9128,7 +9906,7 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
     },
     "options": {
       "additionalProperties": true,
-      "description": "outline: ids 또는 path로 지정. 둘 다 생략하면 scope=selected(기본)·viewport·document 중 사용.\ndepth 0..64(기본 64), max_items 1..5000(기본 200), max_bytes 2048..262144(기본 48000).\nfield_groups: summary(기본), objects, annotations, transforms. annotation_layer는 TextDot 레이어 필터. field_groups 생략 시 include_geometry·annotations로 상세 조회.\nresolve-block: options에는 최상위부터 대상까지 GUID 1..65개를 담은 path만 지정.",
+      "description": "outline은 최상위 객체 GUID 목록 ids 또는 최상위부터 이어지는 경로 path를 받는다. 둘 다 생략하면 scope=selected(기본)·viewport·document 중 사용.\ndepth 0..64(기본 64), max_items 1..5000(기본 200), max_bytes 2048..262144(기본 48000).\nfield_groups: summary(기본), objects, annotations, transforms. annotation_layer는 TextDot 레이어 필터. field_groups 생략 시 include_geometry·annotations로 상세 조회.\nresolve-block의 options에는 최상위부터 대상 블록 인스턴스까지 GUID 1..65개를 담은 path만 지정.\n예를 들어 최상위 블록 A 안의 블록 B에 솔리드 C가 있으면 A·B·C는 각 객체 GUID다.\nC의 outline 경로는 [A, B, C]다. field_groups=[\"objects\"], include_ids=true로 경로를 조회한다.\ninspect_02-get_objects tool의 hierarchy에서 C는 root_object_id=A, block_path_ids=[B, C]다.\nintersect_02-resolve tool이 include_block=true 검토에서 C를 반환하면 handle은 {object_id: A, path: [B, C]}다.\nC를 담은 블록 B의 정의 영향을 확인하려면 resolve-block에 path=[A, B]를 전달한다.",
       "type": "object"
     }
   },
@@ -9381,7 +10159,7 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
                       "type": "string"
                     },
                     "path": {
-                      "description": "공유 정의 영향을 조회할 때 resolve-block의 options.path에 재사용",
+                      "description": "최상위부터 이 객체까지의 GUID. 끝이 블록 인스턴스인 경로는 resolve-block의 options.path에 재사용.",
                       "items": {
                         "type": "string"
                       },
@@ -9479,12 +10257,12 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
 </details>
 
 
-### 38. inspect_02-get_objects
+### 37. inspect_02-get_objects
 
 **beyond · RhinoTerminal**
 
 ```txt
-현재·전체 문서·뷰포트에서 객체를 필터링한다. hierarchy는 그룹·블록을 펼친다. 다음 행 페이지에는 snapshot과 next_offset, 면 편집에는 최상위 객체 ID·geometry_crc·face_index를 사용한다.
+objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 레이어·객체 유형·형상 유형별 개수를 반환한다. 다음 행 페이지에는 snapshot과 next_offset, 면 편집에는 최상위 객체 ID·geometry_crc·face_index를 사용한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -9549,6 +10327,28 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
       "anyOf": [
         {
           "items": {
+            "enum": [
+              "id",
+              "name",
+              "layer_path",
+              "object_type",
+              "geometry_kind",
+              "geometry_crc",
+              "visible",
+              "selected",
+              "hidden",
+              "locked",
+              "bounds",
+              "groups",
+              "user_dictionary",
+              "user_text",
+              "geometry_valid",
+              "solid",
+              "manifold",
+              "volume",
+              "faces",
+              "face_count"
+            ],
             "type": "string"
           },
           "minItems": 1,
@@ -9559,7 +10359,7 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
           "type": "null"
         }
       ],
-      "description": "1개 이상 선택: id, name, layer_path, object_type, geometry_kind, geometry_crc, visible, selected, hidden, locked, bounds, groups, user_dictionary, user_text, geometry_valid, solid, manifold, volume, faces, face_count. 형상 상세와 faces는 objects 모드에서만 사용. summary에서는 fields 지정 불가."
+      "description": "서로 다른 필드를 1개 이상 선택. geometry_valid, solid, manifold, volume, faces, face_count는 objects 전용. summary에서는 생략."
     },
     "filters": {
       "anyOf": [
@@ -10278,7 +11078,7 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
           "type": "null"
         }
       ],
-      "description": "서로 다른 Rhino 그룹 GUID 1..64개. 모든 scope에서 사용 가능, object_ids와 동시 지정 불가."
+      "description": "서로 다른 Rhino 그룹 GUID 1..64개. 현재 scope를 지정한 그룹의 멤버 합집합으로 제한한다. 숨김·잠금 멤버도 보려면 scope=document. object_ids와 함께 지정할 수 없다."
     },
     "include_geometry": {
       "description": "fields를 생략한 objects 모드에서 형상 상세를 포함. fields를 명시하면 그 목록 우선.",
@@ -10322,12 +11122,12 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
       "type": "integer"
     },
     "recursive": {
-      "description": "블록·그룹 하위를 펼친다.",
+      "description": "true이면 hierarchy로 조회하고 depth까지 블록·그룹 하위를 펼친다. summary와 함께 사용할 수 없다.",
       "type": "boolean"
     },
     "result_mode": {
       "default": "objects",
-      "description": "기본값 \"objects\". summary에서 recursive=true 사용 불가.",
+      "description": "objects는 최상위 객체의 필드와 형상 상세, hierarchy는 계층과 배치 경로, summary는 레이어·객체 유형·형상 유형별 전체·표시 개수. · 기본값 \"objects\"",
       "enum": [
         "objects",
         "hierarchy",
@@ -10415,6 +11215,28 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
       "anyOf": [
         {
           "items": {
+            "enum": [
+              "id",
+              "name",
+              "layer_path",
+              "object_type",
+              "geometry_kind",
+              "geometry_crc",
+              "visible",
+              "selected",
+              "hidden",
+              "locked",
+              "bounds",
+              "groups",
+              "user_dictionary",
+              "user_text",
+              "geometry_valid",
+              "solid",
+              "manifold",
+              "volume",
+              "faces",
+              "face_count"
+            ],
             "type": "string"
           },
           "minItems": 1,
@@ -10425,7 +11247,7 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
           "type": "null"
         }
       ],
-      "description": "1개 이상 선택: id, name, layer_path, object_type, geometry_kind, geometry_crc, visible, selected, hidden, locked, bounds, groups, user_dictionary, user_text, geometry_valid, solid, manifold, volume, faces, face_count. 형상 상세와 faces는 objects 모드에서만 사용. summary에서는 fields 지정 불가."
+      "description": "서로 다른 필드를 1개 이상 선택. geometry_valid, solid, manifold, volume, faces, face_count는 objects 전용. summary에서는 생략."
     },
     "filters": {
       "anyOf": [
@@ -11144,7 +11966,7 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
           "type": "null"
         }
       ],
-      "description": "서로 다른 Rhino 그룹 GUID 1..64개. 모든 scope에서 사용 가능, object_ids와 동시 지정 불가."
+      "description": "서로 다른 Rhino 그룹 GUID 1..64개. 현재 scope를 지정한 그룹의 멤버 합집합으로 제한한다. 숨김·잠금 멤버도 보려면 scope=document. object_ids와 함께 지정할 수 없다."
     },
     "include_geometry": {
       "description": "fields를 생략한 objects 모드에서 형상 상세를 포함. fields를 명시하면 그 목록 우선.",
@@ -11188,12 +12010,12 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
       "type": "integer"
     },
     "recursive": {
-      "description": "블록·그룹 하위를 펼친다.",
+      "description": "true이면 hierarchy로 조회하고 depth까지 블록·그룹 하위를 펼친다. summary와 함께 사용할 수 없다.",
       "type": "boolean"
     },
     "result_mode": {
       "default": "objects",
-      "description": "기본값 \"objects\". summary에서 recursive=true 사용 불가.",
+      "description": "objects는 최상위 객체의 필드와 형상 상세, hierarchy는 계층과 배치 경로, summary는 레이어·객체 유형·형상 유형별 전체·표시 개수. · 기본값 \"objects\"",
       "enum": [
         "objects",
         "hierarchy",
@@ -11301,6 +12123,7 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
                   ]
                 },
                 "block_path_ids": {
+                  "description": "최상위 아래에서 이 객체에 이르는 구성원 GUID. 최상위는 빈 배열.",
                   "items": {
                     "type": "string"
                   },
@@ -11418,6 +12241,7 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
                   ]
                 },
                 "root_object_id": {
+                  "description": "배치 경로의 최상위 객체 GUID. 경로 ID는 include_ids=true로 요청.",
                   "type": "string"
                 },
                 "selected": {
@@ -11793,7 +12617,7 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
 </details>
 
 
-### 39. inspect_03-get_document_context
+### 38. inspect_03-get_document_context
 
 **beyond · RhinoTerminal**
 
@@ -12128,321 +12952,14 @@ outline으로 중첩 블록 구조를 조회하고 resolve-block으로 공유 �
 </details>
 
 
-### 40. inspect_04-get_selection_references
+### 39. intersect_01-find
 
 **beyond · RhinoTerminal**
 
 ```txt
-저장된 Rhino 문서의 일반 모델에서 선택 객체의 소속 Holon과 상위 Holon을 참조하는 Plan을 조회한다. 선택과 일치한 Holon을 반환하며 Plan의 전체 대상은 별도 조회한다.
-```
+닫힌 솔리드에서 양의 부피가 겹치는 쌍과 형상이 완전히 동일한 쌍을 각각 센다. 완전 중복 판정은 레이어와 메타데이터에 관계없다. assessment=incomplete여도 확인된 건수는 표시한다.
 
-<details><summary>beyond 입력 스키마</summary>
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "connection_id": {
-      "maxLength": 32,
-      "minLength": 32,
-      "pattern": "^[0-9a-f]{32}$",
-      "type": "string"
-    },
-    "field_groups": {
-      "anyOf": [
-        {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "steps, references, geometry, artifacts, description, scope, audit, all. 생략·빈 배열이면 요약."
-    },
-    "limit": {
-      "default": 50,
-      "description": "반환할 Plan 수 1..500 · 기본값 50",
-      "type": "integer"
-    },
-    "selection_limit": {
-      "default": 50,
-      "description": "검사할 선택 객체 수 1..200 · 기본값 50",
-      "type": "integer"
-    }
-  },
-  "required": [
-    "connection_id"
-  ],
-  "type": "object"
-}
-```
-
-</details>
-
-<details><summary>RhinoTerminal 입력 스키마</summary>
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "field_groups": {
-      "anyOf": [
-        {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "steps, references, geometry, artifacts, description, scope, audit, all. 생략·빈 배열이면 요약."
-    },
-    "limit": {
-      "default": 50,
-      "description": "반환할 Plan 수 1..500 · 기본값 50",
-      "type": "integer"
-    },
-    "selection_limit": {
-      "default": 50,
-      "description": "검사할 선택 객체 수 1..200 · 기본값 50",
-      "type": "integer"
-    }
-  },
-  "type": "object"
-}
-```
-
-</details>
-
-<details><summary>beyond · RhinoTerminal 출력 스키마</summary>
-
-```json
-{
-  "properties": {
-    "result": {
-      "contentMediaType": "application/json",
-      "contentSchema": {
-        "properties": {
-          "error_code": {
-            "type": "string"
-          },
-          "holons": {
-            "description": "선택 객체를 소유한 Holon과 상위 Holon",
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "message": {
-            "type": "string"
-          },
-          "objects": {
-            "description": "선택 객체의 등록 여부와 소유 Holon 포함",
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "ownership_live_verified": {
-            "description": "현재 Rhino에서 소유 관계를 확인한 결과. 선택이 없으면 false.",
-            "type": "boolean"
-          },
-          "plans": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "selection_total": {
-            "type": "integer"
-          },
-          "selection_truncated": {
-            "type": "boolean"
-          },
-          "status": {
-            "type": "string"
-          },
-          "total_plans": {
-            "type": "integer"
-          },
-          "truncated": {
-            "description": "반환한 Plan 목록의 잘림 여부",
-            "type": "boolean"
-          }
-        },
-        "type": "object"
-      },
-      "type": "string"
-    }
-  },
-  "required": [
-    "result"
-  ],
-  "type": "object",
-  "x-fastmcp-wrap-result": true
-}
-```
-
-</details>
-
-
-### 41. inspect_05-resolve_targets
-
-**beyond · RhinoTerminal**
-
-```txt
-Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소속 Plan을 확인한다. 현재 Rhino 구성원은 별도 조회한다.
-```
-
-<details><summary>beyond 입력 스키마</summary>
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "connection_id": {
-      "maxLength": 32,
-      "minLength": 32,
-      "pattern": "^[0-9a-f]{32}$",
-      "type": "string"
-    },
-    "field_groups": {
-      "anyOf": [
-        {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "references, geometry, scope, audit, all. 생략·빈 배열이면 요약."
-    },
-    "plan_id": {
-      "description": "plan_08-list tool의 request.target=plan 응답에 있는 plans[].plan_id 또는 plan_05-get tool의 plan_id",
-      "type": "string"
-    },
-    "step_id": {
-      "type": "string"
-    }
-  },
-  "required": [
-    "connection_id",
-    "plan_id"
-  ],
-  "type": "object"
-}
-```
-
-</details>
-
-<details><summary>RhinoTerminal 입력 스키마</summary>
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "field_groups": {
-      "anyOf": [
-        {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "references, geometry, scope, audit, all. 생략·빈 배열이면 요약."
-    },
-    "plan_id": {
-      "description": "plan_08-list tool의 request.target=plan 응답에 있는 plans[].plan_id 또는 plan_05-get tool의 plan_id",
-      "type": "string"
-    },
-    "step_id": {
-      "type": "string"
-    }
-  },
-  "required": [
-    "plan_id"
-  ],
-  "type": "object"
-}
-```
-
-</details>
-
-<details><summary>beyond · RhinoTerminal 출력 스키마</summary>
-
-```json
-{
-  "properties": {
-    "result": {
-      "contentMediaType": "application/json",
-      "contentSchema": {
-        "properties": {
-          "error_code": {
-            "type": "string"
-          },
-          "holon_ids": {
-            "items": {},
-            "type": "array"
-          },
-          "holons": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "message": {
-            "type": "string"
-          },
-          "revision": {
-            "description": "변경을 검사할 때 현재 loop_no와 함께 사용",
-            "type": "integer"
-          },
-          "scene_ids": {
-            "items": {},
-            "type": "array"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "type": "string"
-    }
-  },
-  "required": [
-    "result"
-  ],
-  "type": "object",
-  "x-fastmcp-wrap-result": true
-}
-```
-
-</details>
-
-
-### 42. intersect_01-find
-
-**beyond · RhinoTerminal**
-
-```txt
-닫힌 솔리드에서 양의 부피가 겹치는 쌍을 센다. 확인된 완전 포함도 센다. assessment=incomplete이면 전체 건수는 미확정이다.
+블록 내부를 검사하려면 RhinoCode에서 블록 인스턴스를 선택하고 BlockEditNew를 실행한다. inspect_02-get_objects tool을 scope=current, include_ids=true로 호출하고, 현재 편집 레벨의 직속 솔리드 작업 GUID만 object_ids에 전달한다. 하위 블록을 펼치지 않는다. 블록 편집기에서 intersect_02-resolve tool은 사용할 수 없다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -12462,7 +12979,7 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
       "type": "boolean"
     },
     "object_ids": {
-      "description": "서로 다른 최상위 Rhino 객체 GUID 1..512개",
+      "description": "서로 다른 최상위 객체 또는 편집 중인 블록의 직속 솔리드 작업 GUID 1..512개",
       "items": {
         "type": "string"
       },
@@ -12490,7 +13007,7 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
       "type": "boolean"
     },
     "object_ids": {
-      "description": "서로 다른 최상위 Rhino 객체 GUID 1..512개",
+      "description": "서로 다른 최상위 객체 또는 편집 중인 블록의 직속 솔리드 작업 GUID 1..512개",
       "items": {
         "type": "string"
       },
@@ -12530,28 +13047,22 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
             ],
             "description": "미판정 검사에서 확인한 문서 길이 단위"
           },
+          "duplicates": {
+            "properties": {
+              "number": {
+                "description": "형상이 완전히 같은 객체 쌍의 수",
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
           "error_code": {
             "type": "string"
-          },
-          "failed_pairs": {
-            "anyOf": [
-              {
-                "items": {
-                  "additionalProperties": true,
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "미판정 쌍과 사유"
           },
           "intersections": {
             "properties": {
               "number": {
-                "description": "양의 부피가 겹치는 객체 쌍의 수",
+                "description": "완전 중복을 제외하고 양의 부피가 겹치는 객체 쌍의 수",
                 "type": "integer"
               }
             },
@@ -12570,6 +13081,10 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
               }
             ],
             "description": "미판정 검사에서 확인한 모델 길이 공차"
+          },
+          "unassessed_pairs": {
+            "description": "검사했으나 판정할 수 없던 쌍의 수",
+            "type": "integer"
           },
           "unsupported_objects": {
             "anyOf": [
@@ -12603,12 +13118,12 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
 </details>
 
 
-### 43. intersect_02-resolve
+### 40. intersect_02-resolve
 
 **beyond · RhinoTerminal**
 
 ```txt
-겹치는 쌍을 비교해 선택한 일반 솔리드에서 겹친 부분을 제거한다. 비교 시 실제 카메라와 선택이 바뀐다. 절삭 후 같은 쌍의 교집합 계산이 null이면 previous_result에서 적용 결과를 확인하고 next_step_guide에 따라 현재 형상을 확인한다.
+같은 검사 범위의 간섭과 완전 중복을 한 쌍씩 검토한다. 미판정 쌍은 건너뛰고 검토가 끝날 때 건수를 알린다. 간섭은 왼쪽에 주변 상황, 오른쪽에 Isolate 후 두 객체를 다시 선택해 Zoom Selected와 축소 두 번을 적용한 모습을 보여준다. 완전 중복은 왼쪽 위 0, 아래 1의 레이어·메타데이터·소속과 오른쪽 이미지를 함께 보여준다. 잠금이나 숨김으로 격리할 수 없는 경우에는 가능한 범위의 캡처와 객체 정보로 비교한다. 완전 중복의 삭제 대상은 직접 선택한다. Scene이나 Holon이 직접 참조하는 객체는 참조처를 표시하고 삭제를 차단한다. 비교 시 실제 카메라와 선택이 바뀔 수 있다. 절삭 후 같은 쌍의 교집합 계산이 null이면 previous_result와 next_step_guide를 확인한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -12619,6 +13134,10 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
   "properties": {
     "choice": {
       "anyOf": [
+        {
+          "const": 0,
+          "type": "number"
+        },
         {
           "const": 1,
           "type": "number"
@@ -12635,7 +13154,7 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
           "type": "null"
         }
       ],
-      "description": "review_id와 함께 지정. 1·2는 해당 번호의 일반 솔리드에서 겹친 부분 제거, skip은 두 객체 유지."
+      "description": "review_id와 함께 지정. overlap은 1·2에서 겹친 부분 절삭, duplicate는 0·1 중 선택한 객체 제거. skip은 두 객체 유지."
     },
     "connection_id": {
       "maxLength": 32,
@@ -12868,6 +13387,10 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
     "choice": {
       "anyOf": [
         {
+          "const": 0,
+          "type": "number"
+        },
+        {
           "const": 1,
           "type": "number"
         },
@@ -12883,7 +13406,7 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
           "type": "null"
         }
       ],
-      "description": "review_id와 함께 지정. 1·2는 해당 번호의 일반 솔리드에서 겹친 부분 제거, skip은 두 객체 유지."
+      "description": "review_id와 함께 지정. overlap은 1·2에서 겹친 부분 절삭, duplicate는 0·1 중 선택한 객체 제거. skip은 두 객체 유지."
     },
     "include_block": {
       "description": "true이면 중첩 블록 구성원도 비교하고 절삭 기준으로 사용한다. 블록 정의와 배치는 보존한다.",
@@ -13107,6 +13630,45 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
       "const": "incomplete",
       "type": "string"
     },
+    "direct_references": {
+      "properties": {
+        "holons": {
+          "items": {
+            "properties": {
+              "holon_id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "holon_id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "scenes": {
+          "items": {
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "scene_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "scene_id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "document_units": {
       "anyOf": [
         {
@@ -13134,7 +13696,7 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
           "type": "null"
         }
       ],
-      "description": "미판정 쌍과 사유"
+      "description": "비교 또는 절삭 후 같은 쌍을 재검증하지 못했을 때의 근거"
     },
     "geometry_change_possible": {
       "type": "boolean"
@@ -13183,6 +13745,75 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
             },
             "type": "object"
           },
+          "blocks": {
+            "items": {
+              "properties": {
+                "instance_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "instance_id"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "direct_references": {
+            "properties": {
+              "holons": {
+                "items": {
+                  "properties": {
+                    "holon_id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "holon_id"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "scenes": {
+                "items": {
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "scene_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "scene_id"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "groups": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array"
+          },
           "guid": {
             "type": "string"
           },
@@ -13204,7 +13835,20 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
             ],
             "type": "object"
           },
+          "layer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "member_id": {
+            "type": "string"
+          },
+          "name": {
             "type": "string"
           },
           "number": {
@@ -13234,6 +13878,13 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
       },
       "type": "object"
     },
+    "pair_kind": {
+      "enum": [
+        "overlap",
+        "duplicate"
+      ],
+      "type": "string"
+    },
     "previous_result": {
       "properties": {
         "edited": {
@@ -13245,10 +13896,14 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
         "keep_id": {
           "type": "string"
         },
+        "removed_id": {
+          "type": "string"
+        },
         "status": {
           "enum": [
             "resolved",
-            "skipped"
+            "skipped",
+            "removed"
           ],
           "type": "string"
         },
@@ -13331,6 +13986,10 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
       ],
       "description": "미판정 검사에서 확인한 모델 길이 공차"
     },
+    "unassessed_pairs": {
+      "description": "검토 중 판정할 수 없어서 건너뛴 쌍의 수",
+      "type": "integer"
+    },
     "unsupported_objects": {
       "anyOf": [
         {
@@ -13360,12 +14019,12 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
 </details>
 
 
-### 44. model_01-assign_material
+### 41. model_01-assign_material
 
 **beyond · RhinoTerminal**
 
 ```txt
-층·구조 역할을 기록하고 재료를 ByLayer로 적용한다. applied_guids는 처리 성공, changed_guids는 실제 변경 대상이다.
+층·구조 역할·재료 ID를 기록하고 재료를 ByLayer로 적용한다. applied_guids는 처리 성공, changed_guids는 실제 변경 대상이다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -13374,9 +14033,15 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
 {
   "additionalProperties": false,
   "properties": {
-    "attach_metadata": {
-      "description": "User Text에 material_id도 기록.",
-      "type": "boolean"
+    "category": {
+      "description": "구법 라이브러리 분류를 객체 속성 User Text에 기록. 생략 시 기존 상태 보존.",
+      "enum": [
+        "floor",
+        "wall",
+        "roof",
+        "foundation"
+      ],
+      "type": "string"
     },
     "connection_id": {
       "maxLength": 32,
@@ -13385,37 +14050,12 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
       "type": "string"
     },
     "construction_detail": {
-      "description": "생략 시 기존 상태 보존. \"\"를 입력하면 빈값을 기록.",
+      "description": "생략 시 기존 값을 유지하고 키가 없으면 빈값을 기록. \"\"를 입력하면 기존 설명을 비움.",
       "type": "string"
     },
-    "construction_reference": {
-      "anyOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "kind": {
-              "const": "construction_system",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "id"
-          ],
-          "type": "object"
-        },
-        {
-          "const": "",
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "id는 구법 라이브러리의 system_id. 생략 시 기존 상태 보존. \"\"를 입력하면 빈값을 기록."
+    "construction_system": {
+      "description": "research_01-get_construction_guidance tool의 system_id를 User Text에 기록하고 같은 도구의 system_id로 역조회. 생략 또는 \"\"는 기존 상태 보존.",
+      "type": "string"
     },
     "floor": {
       "description": "객체 속성 UserDictionary의 Floor. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.",
@@ -13433,7 +14073,7 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
       "type": "string"
     },
     "structural_role": {
-      "description": "객체 속성 User Text의 모델 분류. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.",
+      "description": "객체 속성 User Text의 부재 역할. 선택한 구법의 elements[].role을 우선 참고하되 다른 값도 허용. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.",
       "type": "string"
     }
   },
@@ -13456,42 +14096,23 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
 {
   "additionalProperties": false,
   "properties": {
-    "attach_metadata": {
-      "description": "User Text에 material_id도 기록.",
-      "type": "boolean"
-    },
-    "construction_detail": {
-      "description": "생략 시 기존 상태 보존. \"\"를 입력하면 빈값을 기록.",
+    "category": {
+      "description": "구법 라이브러리 분류를 객체 속성 User Text에 기록. 생략 시 기존 상태 보존.",
+      "enum": [
+        "floor",
+        "wall",
+        "roof",
+        "foundation"
+      ],
       "type": "string"
     },
-    "construction_reference": {
-      "anyOf": [
-        {
-          "additionalProperties": false,
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "kind": {
-              "const": "construction_system",
-              "type": "string"
-            }
-          },
-          "required": [
-            "kind",
-            "id"
-          ],
-          "type": "object"
-        },
-        {
-          "const": "",
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "id는 구법 라이브러리의 system_id. 생략 시 기존 상태 보존. \"\"를 입력하면 빈값을 기록."
+    "construction_detail": {
+      "description": "생략 시 기존 값을 유지하고 키가 없으면 빈값을 기록. \"\"를 입력하면 기존 설명을 비움.",
+      "type": "string"
+    },
+    "construction_system": {
+      "description": "research_01-get_construction_guidance tool의 system_id를 User Text에 기록하고 같은 도구의 system_id로 역조회. 생략 또는 \"\"는 기존 상태 보존.",
+      "type": "string"
     },
     "floor": {
       "description": "객체 속성 UserDictionary의 Floor. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.",
@@ -13509,7 +14130,7 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
       "type": "string"
     },
     "structural_role": {
-      "description": "객체 속성 User Text의 모델 분류. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.",
+      "description": "객체 속성 User Text의 부재 역할. 선택한 구법의 elements[].role을 우선 참고하되 다른 값도 허용. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.",
       "type": "string"
     }
   },
@@ -13540,11 +14161,17 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
             },
             "type": "array"
           },
+          "category": {
+            "type": "string"
+          },
           "changed_guids": {
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "construction_system": {
+            "type": "string"
           },
           "error_code": {
             "type": "string"
@@ -13609,7 +14236,7 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
 </details>
 
 
-### 45. model_03-edit_planar_faces
+### 42. model_03-edit_planar_faces
 
 **beyond · RhinoTerminal**
 
@@ -13860,7 +14487,7 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
 </details>
 
 
-### 46. model_04-list_materials
+### 43. model_04-list_materials
 
 **beyond · RhinoTerminal**
 
@@ -14056,7 +14683,7 @@ Plan의 Scene 참조와 등록 Holon을 조회한다. Step을 지정하면 소�
 </details>
 
 
-### 47. plan_02-create
+### 44. plan_02-create
 
 **beyond · RhinoTerminal**
 
@@ -14521,7 +15148,7 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
 </details>
 
 
-### 48. plan_03-execute_looping
+### 45. plan_03-execute_looping
 
 **beyond · RhinoTerminal**
 
@@ -14814,7 +15441,7 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
 </details>
 
 
-### 49. plan_05-get
+### 46. plan_05-get
 
 **beyond · RhinoTerminal**
 
@@ -15362,7 +15989,7 @@ Plan·Step 조회에 `revision`을 지정하면 현재 번호여도 읽기 전�
 </details>
 
 
-### 50. plan_07-list_revisions
+### 47. plan_07-list_revisions
 
 **beyond · RhinoTerminal**
 
@@ -15566,7 +16193,7 @@ Plan 리비전 목록을 최신 회차·리비전 순으로 조회. Step 필터�
 </details>
 
 
-### 51. plan_08-list
+### 48. plan_08-list
 
 **beyond · RhinoTerminal**
 
@@ -16041,7 +16668,7 @@ Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset`
 </details>
 
 
-### 52. plan_09-rename_artifact_folder
+### 49. plan_09-rename_artifact_folder
 
 **beyond · RhinoTerminal**
 
@@ -16140,7 +16767,7 @@ Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset`
 </details>
 
 
-### 53. plan_10-set_working
+### 50. plan_10-set_working
 
 **beyond · RhinoTerminal**
 
@@ -16283,7 +16910,7 @@ Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset`
 </details>
 
 
-### 54. plan_12-update
+### 51. plan_12-update
 
 **beyond · RhinoTerminal**
 
@@ -17373,12 +18000,12 @@ Plan 완료는 사용자 확인 후 지정.
 </details>
 
 
-### 55. research_01-get_construction_guidance
+### 52. research_01-get_construction_guidance
 
 **beyond · RhinoTerminal**
 
 ```txt
-구법 후보와 예비 부재 깊이 조회. `field_groups`를 생략하면 요약을 반환한다. 부재 깊이와 재료 참조는 `rules`를 요청한다.
+구법 후보와 예비 부재 깊이를 조회한다. `field_groups`를 생략하면 요약을 반환한다. 구축 상세 이름, 부재 역할, 깊이, 재료 참조는 `rules`를 요청한다. 객체에 기록한 구법은 inspect_02-get_objects tool의 `fields: ["user_text"]`로 읽고 `filters.user_text`의 `construction_system` 값으로 찾는다. 읽어낸 값을 `system_id`에 전달해 같은 라이브러리 항목을 조회한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -17436,6 +18063,10 @@ Plan 완료는 사용자 확인 후 지정.
     },
     "structure_type": {
       "description": "`beam`, `truss`, `shell`, `frame`, `canopy`, `gridshell`, `membrane`, `highrise`.",
+      "type": "string"
+    },
+    "system_id": {
+      "description": "라이브러리 ID와 대소문자까지 일치하는 구법을 조회. 기본값은 전체.",
       "type": "string"
     }
   },
@@ -17497,6 +18128,10 @@ Plan 완료는 사용자 확인 후 지정.
     },
     "structure_type": {
       "description": "`beam`, `truss`, `shell`, `frame`, `canopy`, `gridshell`, `membrane`, `highrise`.",
+      "type": "string"
+    },
+    "system_id": {
+      "description": "라이브러리 ID와 대소문자까지 일치하는 구법을 조회. 기본값은 전체.",
       "type": "string"
     }
   },
@@ -17560,6 +18195,9 @@ Plan 완료는 사용자 확인 후 지정.
                 "category": {
                   "type": "string"
                 },
+                "construction_detail": {
+                  "type": "string"
+                },
                 "depth_guidance": {
                   "items": {
                     "properties": {
@@ -17573,6 +18211,23 @@ Plan 완료는 사용자 확인 후 지정.
                         "type": "number"
                       }
                     },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "elements": {
+                  "items": {
+                    "properties": {
+                      "note": {
+                        "type": "string"
+                      },
+                      "role": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "role"
+                    ],
                     "type": "object"
                   },
                   "type": "array"
@@ -17595,7 +18250,7 @@ Plan 완료는 사용자 확인 후 지정.
                   "type": "string"
                 },
                 "system_id": {
-                  "description": "유형 조회의 construction_system 또는 model_01-assign_material tool의 construction_reference.id로 사용.",
+                  "description": "유형 조회와 model_01-assign_material tool의 construction_system으로 사용.",
                   "type": "string"
                 }
               },
@@ -17626,7 +18281,7 @@ Plan 완료는 사용자 확인 후 지정.
 </details>
 
 
-### 56. research_02-get_typology_narrative
+### 53. research_02-get_typology_narrative
 
 **beyond · RhinoTerminal**
 
@@ -17837,7 +18492,7 @@ Plan 완료는 사용자 확인 후 지정.
 </details>
 
 
-### 57. research_03-search_details
+### 54. research_03-search_details
 
 **beyond · RhinoTerminal**
 
@@ -18012,7 +18667,7 @@ Plan 완료는 사용자 확인 후 지정.
 </details>
 
 
-### 58. scene_01-add_objects
+### 55. scene_01-add_objects
 
 **beyond · RhinoTerminal**
 
@@ -18140,7 +18795,7 @@ Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구�
 </details>
 
 
-### 59. scene_02-create
+### 56. scene_02-create
 
 **beyond · RhinoTerminal**
 
@@ -18158,6 +18813,9 @@ Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구�
       "maxLength": 32,
       "minLength": 32,
       "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "description": {
       "type": "string"
     },
     "file_name": {
@@ -18196,6 +18854,9 @@ Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구�
 {
   "additionalProperties": false,
   "properties": {
+    "description": {
+      "type": "string"
+    },
     "file_name": {
       "description": "context_04-get_project_info tool의 project.files에 등록된 파일명으로, 폴더 제외",
       "type": "string"
@@ -18275,7 +18936,7 @@ Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구�
 </details>
 
 
-### 60. scene_03-focus_holons
+### 57. scene_03-focus_holons
 
 **beyond · RhinoTerminal**
 
@@ -18598,12 +19259,12 @@ Holon의 유효 구성원을 선택·격리·확대한다. 격리 해제는 view
 </details>
 
 
-### 61. scene_04-get
+### 58. scene_04-get
 
 **beyond · RhinoTerminal**
 
 ```txt
-저장된 Scene과 Holon·객체 수를 조회한다. 현재 Rhino 구성원은 scene_06-get_objects tool에서 확인한다.
+저장된 Scene과 Holon·객체 수를 조회한다. `direct_holons`는 이 Scene에 직접 추가한 Holon만 나열한다. 부모 Holon을 통해서만 포함된 자손은 이 목록에 추가하지 않는다. 현재 Rhino 구성원은 scene_06-get_objects tool에서 확인한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -18710,6 +19371,38 @@ Holon의 유효 구성원을 선택·격리·확대한다. 격리 해제는 view
           },
           "scene": {
             "properties": {
+              "description": {
+                "type": "string"
+              },
+              "direct_holons": {
+                "items": {
+                  "properties": {
+                    "holon_id": {
+                      "type": "string"
+                    },
+                    "meaning": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "holon_id",
+                    "name",
+                    "meaning"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "direct_objects": {
                 "type": "integer"
               },
@@ -18717,6 +19410,7 @@ Holon의 유효 구성원을 선택·격리·확대한다. 격리 해제는 view
                 "type": "string"
               },
               "holons": {
+                "description": "조회에 사용하는 Holon 루트 수. 직접 연결 목록과 개수가 다를 수 있다.",
                 "type": "integer"
               },
               "name": {
@@ -18772,7 +19466,7 @@ Holon의 유효 구성원을 선택·격리·확대한다. 격리 해제는 view
 </details>
 
 
-### 62. scene_05-get_holon
+### 59. scene_05-get_holon
 
 **beyond · RhinoTerminal**
 
@@ -18976,6 +19670,16 @@ Holon의 등록 정보와 구성원 조회. live=true로 현재 Rhino 상태를 
               "live_verified": {
                 "type": "boolean"
               },
+              "meaning": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "model_path": {
                 "type": "string"
               },
@@ -19065,7 +19769,7 @@ Holon의 등록 정보와 구성원 조회. live=true로 현재 Rhino 상태를 
 </details>
 
 
-### 63. scene_06-get_objects
+### 60. scene_06-get_objects
 
 **beyond · RhinoTerminal**
 
@@ -19259,7 +19963,7 @@ Holon의 등록 정보와 구성원 조회. live=true로 현재 Rhino 상태를 
 </details>
 
 
-### 64. scene_07-list
+### 61. scene_07-list
 
 **beyond · RhinoTerminal**
 
@@ -19392,6 +20096,9 @@ Holon의 등록 정보와 구성원 조회. live=true로 현재 Rhino 상태를 
                 "created_at": {
                   "type": "string"
                 },
+                "description": {
+                  "type": "string"
+                },
                 "file_name": {
                   "type": "string"
                 },
@@ -19451,7 +20158,7 @@ Holon의 등록 정보와 구성원 조회. live=true로 현재 Rhino 상태를 
 </details>
 
 
-### 65. scene_08-list_holons
+### 62. scene_08-list_holons
 
 **beyond · RhinoTerminal**
 
@@ -19684,7 +20391,7 @@ Holon의 등록 정보와 구성원 조회. live=true로 현재 Rhino 상태를 
 </details>
 
 
-### 66. scene_09-remove_holon
+### 63. scene_09-remove_holon
 
 **beyond · RhinoTerminal**
 
@@ -19783,7 +20490,7 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존. 변경 여부가 불확�
 </details>
 
 
-### 67. scene_10-remove_objects
+### 64. scene_10-remove_objects
 
 **beyond · RhinoTerminal**
 
@@ -19910,7 +20617,7 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존. 변경 여부가 불확�
 </details>
 
 
-### 68. scene_11-sync_holon
+### 65. scene_11-sync_holon
 
 **beyond · RhinoTerminal**
 
@@ -20133,12 +20840,12 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존. 변경 여부가 불확�
 </details>
 
 
-### 69. scene_12-update
+### 66. scene_12-update
 
 **beyond · RhinoTerminal**
 
 ```txt
-Scene의 프로젝트 파일 연결 변경 또는 해제
+Scene의 이름, 설명, 프로젝트 파일 연결 수정. 생략하거나 null인 항목은 기존 값을 유지한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -20153,6 +20860,17 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
       "pattern": "^[0-9a-f]{32}$",
       "type": "string"
     },
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "빈 문자열은 설명 삭제."
+    },
     "file_name": {
       "anyOf": [
         {
@@ -20162,7 +20880,18 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
           "type": "null"
         }
       ],
-      "description": "빈 문자열은 연결 해제. 생략하거나 null이면 기존 파일 연결을 유지한다."
+      "description": "빈 문자열은 파일 연결 해제."
+    },
+    "name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "빈 이름은 Untitled scene으로 저장."
     },
     "scene_id": {
       "description": "scene_07-list tool에서 조회하거나 이전에 기록한 Scene ID",
@@ -20185,6 +20914,17 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
 {
   "additionalProperties": false,
   "properties": {
+    "description": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "빈 문자열은 설명 삭제."
+    },
     "file_name": {
       "anyOf": [
         {
@@ -20194,7 +20934,18 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
           "type": "null"
         }
       ],
-      "description": "빈 문자열은 연결 해제. 생략하거나 null이면 기존 파일 연결을 유지한다."
+      "description": "빈 문자열은 파일 연결 해제."
+    },
+    "name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "빈 이름은 Untitled scene으로 저장."
     },
     "scene_id": {
       "description": "scene_07-list tool에서 조회하거나 이전에 기록한 Scene ID",
@@ -20226,10 +20977,13 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
             "type": "string"
           },
           "scene": {
-            "description": "파일 연결이 바뀌면 증가",
+            "description": "저장된 값이 바뀌면 증가",
             "properties": {
               "revision": {
                 "type": "integer"
+              },
+              "scene_id": {
+                "type": "string"
               }
             },
             "required": [
@@ -20257,12 +21011,12 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
 </details>
 
 
-### 70. scene_13-upsert_holon
+### 67. scene_13-upsert_holon
 
 **beyond · RhinoTerminal**
 
 ```txt
-물리적 요소와 관계를 Holon으로 등록하거나 갱신한다. 변경 여부가 불확실하면 scene_11-sync_holon tool로 확인한다.
+건축 요소의 묶음을 Holon으로 등록하거나 갱신한다. 기존 Rhino 그룹의 이름은 Rhino에서 읽는다. 새 Holon은 Scene 연결 없이 등록하며, 기존 Holon을 갱신해도 Scene 연결은 유지된다. Scene 연결은 scene_14-change_holon_membership tool에서 변경한다. 등록 변경 여부가 불확실하면 scene_11-sync_holon tool로 확인한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -20299,8 +21053,19 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
       "description": "생략하면 새 Holon 등록",
       "type": "string"
     },
+    "meaning": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Holon 의미를 설정하거나 수정한다. 생략하면 기존 값을 유지하고 null은 값을 지운다."
+    },
     "name": {
-      "description": "기존 Rhino 그룹을 연결할 때는 그룹의 정확한 이름과 일치해야 함",
+      "description": "새 Rhino 그룹을 만들 때 필수. 기존 그룹을 등록할 때는 생략할 수 있으며 Rhino 그룹 이름을 사용한다.",
       "type": "string"
     },
     "object_ids": {
@@ -20315,30 +21080,15 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
           "type": "null"
         }
       ],
-      "description": "최상위 Rhino 객체만 지정 가능하며 객체당 Holon 한 개. 생략하면 name과 일치하는 기존 그룹을 사용하고 빈 배열은 child_holon_ids가 있는 부모에만 허용"
+      "description": "최상위 Rhino 객체만 지정 가능하며 객체당 Holon 한 개. 생략하면 rhino_group_id 또는 기존 Holon에 연결된 그룹의 구성원을 사용한다. 빈 배열은 child_holon_ids가 있는 부모에만 허용한다."
     },
     "rhino_group_id": {
-      "description": "동명 Rhino 그룹을 구분할 때 사용",
+      "description": "기존 Rhino 그룹을 새 Holon으로 등록하면서 이름을 생략할 때 이 GUID가 필요하다.",
       "type": "string"
-    },
-    "scene_ids": {
-      "anyOf": [
-        {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "새 Holon은 필수. 수정 시 생략하면 기존 Scene 연결 유지"
     }
   },
   "required": [
-    "connection_id",
-    "name"
+    "connection_id"
   ],
   "type": "object"
 }
@@ -20374,8 +21124,19 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
       "description": "생략하면 새 Holon 등록",
       "type": "string"
     },
+    "meaning": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Holon 의미를 설정하거나 수정한다. 생략하면 기존 값을 유지하고 null은 값을 지운다."
+    },
     "name": {
-      "description": "기존 Rhino 그룹을 연결할 때는 그룹의 정확한 이름과 일치해야 함",
+      "description": "새 Rhino 그룹을 만들 때 필수. 기존 그룹을 등록할 때는 생략할 수 있으며 Rhino 그룹 이름을 사용한다.",
       "type": "string"
     },
     "object_ids": {
@@ -20390,30 +21151,13 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
           "type": "null"
         }
       ],
-      "description": "최상위 Rhino 객체만 지정 가능하며 객체당 Holon 한 개. 생략하면 name과 일치하는 기존 그룹을 사용하고 빈 배열은 child_holon_ids가 있는 부모에만 허용"
+      "description": "최상위 Rhino 객체만 지정 가능하며 객체당 Holon 한 개. 생략하면 rhino_group_id 또는 기존 Holon에 연결된 그룹의 구성원을 사용한다. 빈 배열은 child_holon_ids가 있는 부모에만 허용한다."
     },
     "rhino_group_id": {
-      "description": "동명 Rhino 그룹을 구분할 때 사용",
+      "description": "기존 Rhino 그룹을 새 Holon으로 등록하면서 이름을 생략할 때 이 GUID가 필요하다.",
       "type": "string"
-    },
-    "scene_ids": {
-      "anyOf": [
-        {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "새 Holon은 필수. 수정 시 생략하면 기존 Scene 연결 유지"
     }
   },
-  "required": [
-    "name"
-  ],
   "type": "object"
 }
 ```
@@ -20484,7 +21228,236 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
 </details>
 
 
-### 71. script_01-run_project_python
+### 68. scene_14-change_holon_membership
+
+**beyond · RhinoTerminal**
+
+```txt
+연결된 문서의 기존 Holon을 Scene 하나에 연결하거나 해제한다. 마지막 Scene 연결도 해제할 수 있으며 Holon 자체와 저장된 정보는 프로젝트에서 계속 조회할 수 있다. 부모 Holon을 통한 Scene 포함은 유지된다. 성공하면 Scene 상세 조회를 안내한다. 변경 여부가 불확실하거나 등록 정보가 다르고 Holon을 식별할 수 있으면 같은 쓰기를 반복하기 전에 동기화를 안내한다.
+```
+
+<details><summary>beyond 입력 스키마</summary>
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "connection_id": {
+      "maxLength": 32,
+      "minLength": 32,
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "expected_model_path": {
+      "description": "생략 시 연결된 문서를 사용한다. 지정 시 그 문서 경로와 일치해야 한다.",
+      "type": "string"
+    },
+    "holon_id": {
+      "description": "scene_04-get tool의 direct_holons 또는 Holon 등록 응답에서 받은 ID.",
+      "type": "string"
+    },
+    "operation": {
+      "enum": [
+        "add",
+        "remove"
+      ],
+      "type": "string"
+    },
+    "scene_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "connection_id",
+    "scene_id",
+    "holon_id",
+    "operation"
+  ],
+  "type": "object"
+}
+```
+
+</details>
+
+<details><summary>RhinoTerminal 입력 스키마</summary>
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "expected_model_path": {
+      "description": "생략 시 연결된 문서를 사용한다. 지정 시 그 문서 경로와 일치해야 한다.",
+      "type": "string"
+    },
+    "holon_id": {
+      "description": "scene_04-get tool의 direct_holons 또는 Holon 등록 응답에서 받은 ID.",
+      "type": "string"
+    },
+    "operation": {
+      "enum": [
+        "add",
+        "remove"
+      ],
+      "type": "string"
+    },
+    "scene_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "scene_id",
+    "holon_id",
+    "operation"
+  ],
+  "type": "object"
+}
+```
+
+</details>
+
+<details><summary>beyond · RhinoTerminal 출력 스키마</summary>
+
+```json
+{
+  "properties": {
+    "result": {
+      "contentMediaType": "application/json",
+      "contentSchema": {
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "error_code": {
+            "type": "string"
+          },
+          "expected_model_path": {
+            "type": "string"
+          },
+          "holon_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "mutation_applied": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_step_guide": {
+            "anyOf": [
+              {
+                "properties": {
+                  "arguments": {
+                    "properties": {
+                      "connection_id": {
+                        "type": "string"
+                      },
+                      "scene_id": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "scene_id"
+                    ],
+                    "type": "object"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "const": "scene_04-get",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tool",
+                  "arguments",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "properties": {
+                      "connection_id": {
+                        "type": "string"
+                      },
+                      "holon_id": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "holon_id"
+                    ],
+                    "type": "object"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "const": "scene_11-sync_holon",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tool",
+                  "arguments",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            ],
+            "description": "beyond에서 기존 연결을 사용할 수 있으면 connection_id를 포함한다."
+          },
+          "operation": {
+            "enum": [
+              "add",
+              "remove"
+            ],
+            "type": "string"
+          },
+          "requires_reconciliation": {
+            "type": "boolean"
+          },
+          "requires_reconnect": {
+            "description": "새 연결의 connection_id를 후속 호출에 사용해야 한다.",
+            "type": "boolean"
+          },
+          "revision": {
+            "description": "실제 변경 시 증가한 해당 Scene의 revision.",
+            "type": "integer"
+          },
+          "scene_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "type": "string"
+    }
+  },
+  "required": [
+    "result"
+  ],
+  "type": "object",
+  "x-fastmcp-wrap-result": true
+}
+```
+
+</details>
+
+
+### 69. script_01-run_project_python
 
 **beyond · RhinoTerminal**
 
@@ -20684,7 +21657,7 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
 </details>
 
 
-### 72. script_02-run_rhino
+### 70. script_02-run_rhino
 
 **beyond · RhinoTerminal**
 
@@ -20911,7 +21884,7 @@ RhinoCode에서 스크립트나 명령을 실행한다. 완료가 불확실하�
 </details>
 
 
-### 73. script_03-get_execution
+### 71. script_03-get_execution
 
 **beyond · RhinoTerminal**
 
@@ -21293,7 +22266,7 @@ RhinoCode에서 스크립트나 명령을 실행한다. 완료가 불확실하�
 </details>
 
 
-### 74. script_04-save_document
+### 72. script_04-save_document
 
 **beyond · RhinoTerminal**
 

@@ -27,7 +27,8 @@ namespace RhinoAlmondBridge
             if (doc == null)
                 return JsonConvert.SerializeObject(new { status = "error", message = "No active Rhino document." });
 
-            var cond = new ModelConditioner().Condition(doc, guids);
+            bool strictNative = jobj.Value<bool?>("strict_native") ?? false;
+            var cond = new ModelConditioner().Condition(doc, guids, strictNative);
             try
             {
                 double s = cond.UnitScaleToMeters;
@@ -42,15 +43,30 @@ namespace RhinoAlmondBridge
                         pts = new List<Point3d> { beam.Axis.PointAtStart, beam.Axis.PointAtEnd };
                     else
                     {
-                        var poly = beam.Axis.ToPolyline(cond.Tolerance, 0.1, 0, beam.Axis.GetLength())?.ToPolyline();
+                        using var approximation = beam.Axis.ToPolyline(cond.Tolerance, 0.1, 0, beam.Axis.GetLength());
+                        var poly = approximation?.ToPolyline();
                         if (poly == null)
                         {
-                            warnings.Add("A curved beam axis could not be polygonized; skipped. GUIDs: " +
-                                string.Join(",", beam.SourceGuids));
+                            const string message = "A curved beam axis could not be polygonized.";
+                            if (strictNative)
+                            {
+                                RejectAxis(cond, beam, message);
+                            }
+                            else
+                            {
+                                warnings.Add("A curved beam axis could not be polygonized; skipped. GUIDs: " +
+                                    string.Join(",", beam.SourceGuids));
+                            }
                             continue;
                         }
                         pts = poly.ToList();
                     }
+                    if (strictNative && !UsableAxis(pts, cond.Tolerance))
+                    {
+                        RejectAxis(cond, beam, "The member axis has no usable segments at the model tolerance.");
+                        continue;
+                    }
+
                     var sec = beam.Section ?? SectionSpec.DefaultBeam(s);
                     // Split members share the source's connection intent and original curve ends.
                     SourceInfo source = default;
@@ -77,7 +93,26 @@ namespace RhinoAlmondBridge
                         },
                     });
                 }
-                return JsonConvert.SerializeObject(new
+                if (cond.InputIssues.Count > 0)
+                {
+                    var error = JObject.FromObject(new
+                    {
+                        status = "error",
+                        error_code = "invalid_structure_inputs",
+                        message = "The selected objects cannot all be included in the native frame model.",
+                        invalid_objects = cond.InputIssues.Distinct().Select(i => new
+                        {
+                            guid = i.ObjectId, reason = i.Reason, message = i.Message,
+                        }),
+                    });
+                    if (cond.InputIssues.All(i => i.CanFallbackToKaramba))
+                    {
+                        error["can_fallback_to_karamba"] = true;
+                    }
+                    return error.ToString(Formatting.None);
+                }
+
+                var exported = JObject.FromObject(new
                 {
                     status = "ok",
                     members,
@@ -89,11 +124,33 @@ namespace RhinoAlmondBridge
                     unit_scale_to_m = s,
                     warnings,
                 });
+                if (strictNative)
+                {
+                    exported["strict_native"] = true;
+                    exported["input_object_count"] = cond.InputObjectCount;
+                    exported["member_count"] = cond.Beams.SelectMany(b => b.SourceGuids).Distinct().Count();
+                    exported["anchor_guids"] = new JArray(cond.AnchorGuids);
+                }
+                return exported.ToString(Formatting.None);
             }
             finally
             {
                 foreach (var b in cond.Beams) b.Axis.Dispose();
                 foreach (var sh in cond.Shells) sh.Mesh.Dispose();
+            }
+        }
+
+        private static bool UsableAxis(List<Point3d> points, double tolerance)
+        {
+            return points.All(p => p.IsValid)
+                && points.Zip(points.Skip(1), (a, b) => a.DistanceTo(b)).Any(length => length > tolerance);
+        }
+
+        private static void RejectAxis(ConditionedModel model, ConditionedBeam beam, string message)
+        {
+            foreach (var guid in beam.SourceGuids)
+            {
+                model.InputIssues.Add(new StructureInputIssue(guid, StructureInputIssue.Unconvertible, message));
             }
         }
 

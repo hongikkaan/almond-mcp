@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+from math import prod
 import os
 from pathlib import Path
 import re
@@ -16,12 +17,22 @@ import numpy as np
 from almond_mcp.features.assets import drafting, preparation
 from almond_mcp.features.assets._file_lock import asset_file_lock
 from almond_mcp.features.assets._source_publication import PENDING_MANIFEST, PublicationUnconfirmed, publish_revision
+from almond_mcp.features.assets.library_index import asset_categories
 
 
 MANIFEST_LOCK = ".register.lock"
 MODEL_FILENAME = "model.3dm"
 INPUT_FILENAME = "input.3dm"
 MAX_MODEL_BYTES = 100_000_000
+MM3_PER_M3 = 1_000_000_000
+
+
+class AssetIdAlreadyExists(ValueError):
+    """A registered asset can be replaced only when explicitly requested."""
+
+
+def _volume_m3(dimensions_mm):
+    return prod(dimensions_mm[axis] for axis in ("width", "depth", "height")) / MM3_PER_M3
 
 
 def _text(value, label, maximum=300):
@@ -75,7 +86,8 @@ def _native_triangles(source: Path, model: Path, output: Path, extract):
 def register_prepared_3dm(root: Path, *, source_3dm: str, asset_id: str, name: str,
                           category: str, tags: list[str] | None, description: str,
                           source_url: str, replace_existing: bool, extract,
-                          preparation_job: str = "", legacy_source: dict | None = None) -> dict:
+                          preparation_job: str = "", legacy_source: dict | None = None,
+                          fallback_categories: tuple[str, ...] = ()) -> dict:
     """Stage all files, then atomically publish one manifest revision under an OS lock."""
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", asset_id) or asset_id in {".", ".."}:
         raise ValueError("asset_id must be a stable 1-100 character identifier")
@@ -109,7 +121,9 @@ def register_prepared_3dm(root: Path, *, source_3dm: str, asset_id: str, name: s
         if len(matches) > 1:
             raise ValueError('The manifest contains duplicate asset IDs; reconcile it first')
         if matches and not replace_existing:
-            raise ValueError('Asset ID already exists; use replace_existing=true for an explicit new revision')
+            raise AssetIdAlreadyExists('Asset ID already exists; use replace_existing=true for an explicit new revision')
+        categories = (*asset_categories(entries), *fallback_categories)
+        category = next((existing for existing in categories if existing.casefold() == category.casefold()), category)
         canonical = None
         canonical_file = Path(MODEL_FILENAME)
         previous_source = None
@@ -159,9 +173,10 @@ def register_prepared_3dm(root: Path, *, source_3dm: str, asset_id: str, name: s
             (stage / "triangles.json").unlink()
             record = dict(entries[matches[0]]) if matches else {}
             prefix = final.relative_to(root).as_posix()
-            record.update(asset_id=asset_id, product=name, category=category, description=description,
+            dimensions_mm = package["manifest"]["source"]["dimensions_mm"]
+            record.update(asset_id=asset_id, name=name, product=name, category=category, description=description,
                 file=record["file"] if canonical else f"{prefix}/{MODEL_FILENAME}", sha256=source_hash, format="3dm",
-                dimensions_mm=package["manifest"]["source"]["dimensions_mm"],
+                dimensions_mm=dimensions_mm, volume_m3=_volume_m3(dimensions_mm),
                 drawing_package=prefix + "/drawing", drawing_roles=["plan"],
                 match_status="measured_geometry", schema="almond-drawing-asset/v1",
                 source={"path": str(source.resolve()), "sha256": input_hash,
@@ -205,11 +220,8 @@ def register_prepared_3dm(root: Path, *, source_3dm: str, asset_id: str, name: s
                 os.fsync(handle.fileno())
             publish_revision(stage, final, manifest_path, original, source=canonical,
                               input_bytes=previous_source, published_bytes=published_bytes)
-            return {"status": "success", "asset": record, "library_dir": str(root),
-                    "model_path": str(canonical or final / MODEL_FILENAME), "package_dir": str(final / "drawing"),
-                    "manifest_path": str(manifest_path), "previous_files_retained": bool(matches),
-                    "source_path_preserved": bool(canonical), "previous_source_sha256": previous_hash,
-                    "linked_instances_may_update": bool(canonical)}
+            return {"status": "executed", "model_path": str(canonical or final / MODEL_FILENAME),
+                    "package_dir": str(final / "drawing")}
         finally:
             if stage.exists():
                 shutil.rmtree(stage)
@@ -258,7 +270,8 @@ def refresh_registered_asset(root: Path, asset_id: str, *, extract) -> dict:
                 raise ValueError("Refreshed drawing package did not verify")
             (stage / "triangles.json").unlink()
             prefix = final.relative_to(root).as_posix()
-            record.update(sha256=measured_hash, dimensions_mm=package["manifest"]["source"]["dimensions_mm"],
+            dimensions_mm = package["manifest"]["source"]["dimensions_mm"]
+            record.update(sha256=measured_hash, dimensions_mm=dimensions_mm, volume_m3=_volume_m3(dimensions_mm),
                           drawing_package=prefix + "/drawing", drawing_roles=["plan"],
                           revision_source=prefix + "/source.3dm", match_status="measured_geometry",
                           spatial={"bounds_source": "measured_native_mesh", "bounds_mm": bounds,
@@ -278,10 +291,7 @@ def refresh_registered_asset(root: Path, asset_id: str, *, extract) -> dict:
                 os.fsync(handle.fileno())
             publish_revision(stage, final, manifest_path, original, source=source,
                               input_bytes=source_bytes, published_bytes=published_bytes)
-            return {"status": "success", "registration_applied": True, "asset": record,
-                    "model_path": str(source), "package_dir": str(final / "drawing"), "manifest_path": str(manifest_path),
-                    "source_path_preserved": True, "previous_files_retained": True,
-                    "rhino_linked_instances_updated": False}
+            return {"status": "executed", "model_path": str(source), "package_dir": str(final / "drawing")}
         finally:
             if stage.exists():
                 shutil.rmtree(stage)

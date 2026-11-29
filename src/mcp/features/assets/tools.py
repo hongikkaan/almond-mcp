@@ -1,7 +1,6 @@
 """Register asset tools and resources against the calling server's live context."""
 from almond_mcp.tool_response import error_payload
-from almond_mcp.query_output import query_output, validate_field_groups
-from almond_mcp.features.assets.output import GROUPS, project, search_record
+from almond_mcp.features.assets.output import detail_record, name_candidate, search_record
 from almond_mcp.tool_declarations import public_tool
 from almond_mcp.public_names import public_tool_name
 
@@ -16,14 +15,90 @@ from almond_mcp.features.structure import asset_loads
 from almond_mcp import managed_paths
 from almond_mcp.features.assets import asset_passport
 from almond_mcp.features.assets import drawing_assets, drafting, model_index
-from almond_mcp.features.assets.mutation import send_placement
+from almond_mcp.features.assets.library_index import asset_categories
+from almond_mcp.features.assets.mutation import send_placement, unresolved
 from almond_mcp.features.exchange import exchange
 from almond_mcp.features.exchange.tools import Exchange
 
 
-EXPORT_FAILURE = 'Asset files and manifest were published. Reconnect to refresh the index; do not repeat registration: {0}'
+RECONNECT_INDEX = "Reconnect to load the published asset before making another change."
+RECONCILE_PUBLICATION = "Compare the revision paths in the message with the registered 3DM and library manifest before retrying."
 MISSING_DRAWING = 'No stored drawing for this asset'
 MIN_DRAWING_ASSET_EXTRACT = 4
+
+
+def _is_hatch(asset: dict) -> bool:
+    return Path(asset.get("file") or "").suffix.lower() == ".pat"
+
+
+def _hatch_guide(asset_id: str) -> str:
+    return f"Call {public_tool_name('import_drawing_hatch_patterns')} tool with asset_id={asset_id!r}."
+
+
+def _conversion_guide(asset_id: str, *, replace_existing: bool) -> str:
+    replacement = ", and replace_existing=true" if replace_existing else ""
+    return (f"Convert the source to 3DM, then call {public_tool_name('register_drawing_asset')} tool "
+            f"with asset_id={asset_id!r}, source_3dm, name, category{replacement} before placement.")
+
+
+def _refresh_guide(asset_id: str) -> str:
+    return f"Call {public_tool_name('refresh_asset')} tool with asset_id={asset_id!r} before placement."
+
+
+def _asset_guide(asset: dict, *, registered: bool) -> str | None:
+    asset_id = asset["asset_id"]
+    if _is_hatch(asset):
+        return _hatch_guide(asset_id)
+    if asset.get("source_only"):
+        return _conversion_guide(asset_id, replace_existing=registered)
+    if not asset.get("file_available"):
+        return None
+    place = f"Call {public_tool_name('place_drawing_asset')} tool with asset_id={asset_id!r}"
+    if asset["asset_dimension"] == "3d":
+        if asset["model_status"] == "needs_refresh" or not asset.get("sha256"):
+            return _refresh_guide(asset_id)
+        if asset["model_status"] != "ready":
+            return None
+        return f'{place} and the floor. Use floor="" if the floor is unset.'
+    return f"{place} to place this asset."
+
+
+def _placement_rejected(error_code: str, message: str, **fields) -> dict:
+    return {**error_payload(message, error_code=error_code),
+            "mutation_state": "not_started", "mutation_applied": False, **fields}
+
+
+def _placement_result(asset_id: str, reply: dict) -> dict:
+    guid = reply.get("object_guid")
+    known_guid = isinstance(guid, str) and bool(guid)
+    if reply["status"] == "success" and not known_guid:
+        reply = unresolved("Rhino acknowledged placement without an instance GUID.", reply=reply)
+
+    result = {key: reply[key] for key in (
+        "definition_refreshed", "affected_existing_instances", "mutation_state", "mutation_applied",
+        "requires_reconciliation", "imported_guids",
+    ) if key in reply}
+    if known_guid:
+        result["rhino_guid"] = guid
+    if reply["status"] == "success":
+        return {**result, "status": "executed"}
+
+    state = reply.get("mutation_state")
+    error_code = reply.get("error_code")
+    message = reply.get("message") or "Rhino could not confirm asset placement."
+    if state == "not_started":
+        result["mutation_applied"] = False
+        error_code = error_code or "asset_placement_not_started"
+        if error_code == "asset_needs_refresh":
+            result["next_step_guide"] = _refresh_guide(asset_id)
+            # Older Bridges used the private handler name in this message.
+            message = message.replace("refresh_asset(asset_id)", public_tool_name("refresh_asset") + " tool")
+    else:
+        error_code = error_code or "asset_placement_unconfirmed"
+        inspection = (f"Use {public_tool_name('get_objects')} tool to inspect Rhino object {guid}."
+                      if known_guid else "Inspect the Rhino document for any inserted instance or updated block definition.")
+        result["next_step_guide"] = f"{inspection} Verify the placement before retrying."
+    return {**result, **error_payload(message, error_code=error_code)}
 
 
 def register(mcp, context):
@@ -40,9 +115,9 @@ def register(mcp, context):
         limit: int = 10,
         offset: int = 0,
         asset_id: str | None = None,
-    ) -> str:
+    ) -> dict:
         if asset_id is not None:
-            return json.dumps(_drawing_details(asset_id))
+            return _drawing_details(asset_id)
 
         try:
             page = model_index.for_context(context).search_page(
@@ -56,20 +131,39 @@ def register(mcp, context):
                 offset=offset,
             )
         except ValueError as exc:
-            return json.dumps(error_payload(str(exc), error_code="invalid_arguments"))
+            return error_payload(str(exc), error_code="invalid_arguments")
         page["assets"] = [search_record(asset) for asset in page["assets"]]
-        return json.dumps(page)
+        page["next_step_guide"] = (
+            f"Pass the full name to {public_tool_name('get_drawing_asset')} tool. "
+            f"Use its asset_id with {public_tool_name('place_drawing_asset')} tool when the detail permits placement."
+        )
+        return page
 
 
     @public_tool(mcp, annotations={'readOnlyHint': True, 'openWorldHint': False})
-    @query_output(preserve_cross_drive_fields=managed_paths.ASSET_LIBRARY_PATHS)
-    def get_drawing_asset(asset_id: str, field_groups: list[str] | None = None) -> str:
-        validate_field_groups(field_groups, GROUPS)
+    def get_drawing_asset(asset_id: str | None = None, name: str | None = None) -> dict:
+        if (asset_id is None) == (name is None) or not (asset_id or name or "").strip():
+            return error_payload("Provide either an asset ID or the full asset name.", error_code="invalid_arguments")
         index = model_index.for_context(context)
+        if name is not None:
+            matches = index.matching_names(name)
+            if not matches:
+                return error_payload(f"Unknown asset name: {name}", error_code="asset_not_found")
+            if len(matches) > 1:
+                return {**error_payload("Several assets match this name. Choose an asset ID.",
+                                        error_code="asset_name_ambiguous"),
+                        "matches": [name_candidate(match) for match in matches]}
+            asset_id = matches[0]["asset_id"]
         asset = index.get(asset_id)
         if not asset:
-            return json.dumps(project(error_payload(f"Unknown drawing asset_id: {asset_id}"), field_groups))
-        return json.dumps(project({"status": "success", "asset": index.public_record(asset)}, field_groups))
+            return error_payload(f"Unknown asset ID: {asset_id}", error_code="asset_not_found")
+        model_present = Path(asset.get("file") or "").suffix.lower() == ".3dm" and asset["file_available"]
+        result = {"asset": detail_record(asset, drawing_present=_drawing_present(asset_id, asset),
+                                        model_present=model_present)}
+        guide = _asset_guide(asset, registered=asset_id in context.drawing_asset_indexer.assets)
+        if guide:
+            result["next_step_guide"] = guide
+        return result
 
 
     def _extract_drawing_asset(source_path: str, normalized_path: str, output_path: str) -> dict:
@@ -88,53 +182,59 @@ def register(mcp, context):
         return json.loads(response)
 
 
-    @public_tool(mcp, annotations={'destructiveHint': True, 'openWorldHint': False})
-    def register_drawing_asset(source_3dm: str, asset_id: str, name: str,
-                               category: str = "other", tags: list[str] | None = None,
-                               description: str = "", source_url: str = "",
-                               replace_existing: bool = False, preparation_job: str = "") -> dict:
+    def _publish_asset(publish, failure_code):
         try:
-            if asset_id in context.diagram_asset_indexer.assets:
-                raise ValueError('This asset ID belongs to the separate Diagram collection')
-            legacy = context.generated_asset_indexer.get(asset_id)
-            previous = context.drawing_asset_indexer.get(asset_id)
-            if previous and model_index.is_model_source(previous) and Path(previous.get("file", "")).suffix.lower() != ".3dm":
-                legacy = previous
-            result = drawing_assets.register_prepared_3dm(Path(context.DRAWING_LIBRARY_DIR),
-                source_3dm=source_3dm, asset_id=asset_id, name=name, category=category,
-                tags=tags, description=description, source_url=source_url,
-                replace_existing=replace_existing, preparation_job=preparation_job,
-                extract=_extract_drawing_asset, legacy_source=legacy)
+            result = publish()
+        except drawing_assets.AssetIdAlreadyExists as exc:
+            return {**error_payload(str(exc), error_code="asset_id_already_exists"),
+                    "registration_applied": False}
         except drawing_assets.PublicationUnconfirmed as exc:
-            return {"status": "error", "registration_applied": None, "requires_reconciliation": True,
-                    "error_code": "asset_publication_unconfirmed", "message": str(exc)}
+            return {**error_payload(str(exc), error_code="asset_publication_unconfirmed"),
+                    "registration_applied": None, "requires_reconciliation": True,
+                    "next_step_guide": RECONCILE_PUBLICATION}
         except Exception as exc:
-            return {"status": "error", "registration_applied": False, "message": str(exc)}
+            return {**error_payload(str(exc), error_code=failure_code), "registration_applied": False}
         try:
             context.drawing_asset_indexer._load()
         except Exception as exc:
-            return {**result, "status": "error", "registration_applied": True,
-                    "live_index_refreshed": False,
-                    "message": EXPORT_FAILURE.format(exc)}
-        return {**result, "registration_applied": True, "live_index_refreshed": True}
+            return {**error_payload(f"Asset files and manifest were published: {exc}",
+                                    error_code="asset_index_refresh_failed"),
+                    "registration_applied": True, "live_index_refreshed": False,
+                    "next_step_guide": RECONNECT_INDEX}
+        return result
+
+
+    @public_tool(mcp, annotations={'destructiveHint': True, 'openWorldHint': False})
+    def register_drawing_asset(source_3dm: str, asset_id: str, name: str,
+                               category: str, tags: list[str] | None = None,
+                               description: str = "", source_url: str = "",
+                               replace_existing: bool = False, preparation_job: str = "") -> dict:
+        if not category.strip():
+            return {**error_payload("category must contain 1 to 100 characters", error_code="invalid_arguments"),
+                    "registration_applied": False}
+
+        def publish():
+            if asset_id in context.diagram_asset_indexer.assets:
+                raise ValueError('This asset ID belongs to the separate Diagram collection')
+            generated = context.generated_asset_indexer
+            legacy = generated.get(asset_id)
+            previous = context.drawing_asset_indexer.get(asset_id)
+            if previous and model_index.is_model_source(previous) and Path(previous.get("file", "")).suffix.lower() != ".3dm":
+                legacy = previous
+            return drawing_assets.register_prepared_3dm(Path(context.DRAWING_LIBRARY_DIR),
+                source_3dm=source_3dm, asset_id=asset_id, name=name, category=category,
+                tags=tags, description=description, source_url=source_url,
+                replace_existing=replace_existing, preparation_job=preparation_job,
+                extract=_extract_drawing_asset, legacy_source=legacy,
+                fallback_categories=asset_categories(generated.assets.values()))
+
+        return _publish_asset(publish, "asset_registration_failed")
 
 
     @public_tool(mcp, annotations={'destructiveHint': True, 'openWorldHint': False})
     def refresh_asset(asset_id: str) -> dict:
-        try:
-            result = drawing_assets.refresh_registered_asset(Path(context.DRAWING_LIBRARY_DIR),
-                asset_id, extract=_extract_drawing_asset)
-        except drawing_assets.PublicationUnconfirmed as exc:
-            return {"status": "error", "registration_applied": None, "requires_reconciliation": True,
-                    "error_code": "asset_publication_unconfirmed", "message": str(exc)}
-        except Exception as exc:
-            return {"status": "error", "registration_applied": False, "message": str(exc)}
-        try:
-            context.drawing_asset_indexer._load()
-        except Exception as exc:
-            return {**result, "status": "error", "live_index_refreshed": False,
-                    "message": EXPORT_FAILURE.format(exc)}
-        return {**result, "live_index_refreshed": True}
+        return _publish_asset(lambda: drawing_assets.refresh_registered_asset(
+            Path(context.DRAWING_LIBRARY_DIR), asset_id, extract=_extract_drawing_asset), "asset_refresh_failed")
 
 
     def list_assets(
@@ -271,8 +371,9 @@ def register(mcp, context):
         return source
 
 
-    def registered_drawing(asset_id):
-        asset = model_index.for_context(context).assets.get(asset_id)
+    def registered_drawing(asset_id, asset=None):
+        if asset is None:
+            asset = model_index.for_context(context).assets.get(asset_id)
         if asset and asset.get("drawing_package"):
             root = Path(asset["_library_root"])
             package = drafting.package_file(root, asset["drawing_package"])
@@ -291,19 +392,38 @@ def register(mcp, context):
         return drafting.package_file(root, record["package"]), source, False
 
 
+    def _drawing_package(asset_id: str, asset=None):
+        drawing = registered_drawing(asset_id, asset)
+        if not drawing:
+            return None
+        package, _, embedded = drawing
+        manifest = drafting.read_package_manifest(package)
+        if manifest["source"]["asset_id"] != asset_id:
+            raise ValueError("Drawing manifest identifies a different asset")
+        return package, manifest, embedded
+
+    def _drawing_present(asset_id: str, asset: dict) -> bool:
+        try:
+            drawing = _drawing_package(asset_id, asset)
+            if drawing is None:
+                return False
+            package, manifest, _ = drawing
+            _, views = drafting.package_inventory(manifest)
+            return any(all(drafting.package_file(package, view[fmt]).is_file() for fmt in ("svg", "dxf"))
+                       for view in views.values())
+        except (OSError, KeyError, TypeError, ValueError):
+            return False
+
     def _drawing_details(asset_id: str) -> dict:
         try:
-            drawing = registered_drawing(asset_id)
-            if not drawing:
-                return error_payload(MISSING_DRAWING)
-            package, _, embedded = drawing
-            manifest = drafting.read_package_manifest(package)
-            if manifest["source"]["asset_id"] != asset_id:
-                raise ValueError("Drawing manifest identifies a different asset")
+            drawing = _drawing_package(asset_id)
         except (OSError, KeyError, TypeError, ValueError) as exc:
             return error_payload(f"Cannot read the stored drawing: {exc}", error_code="invalid_drawing_package")
+        if drawing is None:
+            return error_payload(MISSING_DRAWING, error_code="asset_drawing_not_found")
+        package, manifest, embedded = drawing
         resource = "drawing" if embedded else "assets"
-        return {"status": "success", "package_dir": managed_paths.relative_path(str(package), preserve_cross_drive=True),
+        return {"package_dir": managed_paths.relative_path(str(package), preserve_cross_drive=True),
                 "manifest": manifest, "plan_svg_uri": f"almond://{resource}/{asset_id}/drawing/plan/{drafting.PLAN_SCALE}"}
 
 
@@ -374,47 +494,42 @@ def register(mcp, context):
         rotation_degrees: float = 0,
         scale: float = 1,
         floor: str | None = None,
-    ) -> str:
+    ) -> dict:
         asset = model_index.for_context(context).get(asset_id)
         if not asset:
-            return json.dumps(error_payload(f"Unknown drawing asset_id: {asset_id}"))
+            return _placement_rejected("asset_not_found", f"Unknown asset ID: {asset_id}")
+        if _is_hatch(asset):
+            return _placement_rejected("asset_requires_hatch_import", "Import this PAT as a hatch pattern.",
+                                       next_step_guide=_hatch_guide(asset_id))
         if asset.get("source_only"):
-            return json.dumps({"status": "error", "error_code": "asset_needs_conversion",
-                "mutation_state": "not_started", "conversion_target": asset["conversion_target"],
-                "message": "Convert this source to 3DM, then use "
-                           f"{public_tool_name('register_drawing_asset')} tool with the same asset_id before placement."})
+            guide = _conversion_guide(asset_id, replace_existing=asset_id in context.drawing_asset_indexer.assets)
+            return _placement_rejected("asset_needs_conversion", guide,
+                conversion_target=asset["conversion_target"], next_step_guide=guide)
         if not asset.get("file_available"):
-            return json.dumps(error_payload(f"Drawing asset file is missing for {asset_id}."))
+            return _placement_rejected("asset_file_missing", f"Drawing asset file is missing for {asset_id}.")
         is_model = asset["asset_dimension"] == "3d"
         if is_model and floor is None:
-            return json.dumps({"status": "error", "error_code": "asset_floor_required",
-                "mutation_state": "not_started", "message": 'Provide floor for a 3D model asset. Use "" for an empty floor.'})
+            return _placement_rejected("asset_floor_required", 'Provide floor for a 3D model asset. Use "" for an empty floor.')
         if not is_model and floor is not None:
-            return json.dumps({"status": "error", "error_code": "asset_floor_not_applicable",
-                "mutation_state": "not_started", "message": "Omit floor when placing a 2D asset."})
+            return _placement_rejected("asset_floor_not_applicable", "Omit floor when placing a 2D asset.")
 
-        numeric_values = [x, y, z, rotation_degrees, scale]
-        if not all(
-            isinstance(value, (int, float))
-            and abs(value) != float("inf")
-            and value == value
-            for value in numeric_values
-        ):
-            return json.dumps(error_payload("Placement values must be finite numbers."))
+        if not all(type(value) is int or type(value) is float and math.isfinite(value)
+                   for value in (x, y, z, rotation_degrees, scale)):
+            return _placement_rejected("invalid_arguments", "Placement values must be finite numbers.")
         if scale <= 0 or scale > 100:
-            return json.dumps(error_payload("scale must be greater than 0 and no more than 100."))
+            return _placement_rejected("invalid_arguments", "scale must be greater than 0 and no more than 100.")
         if is_model:
             try:
                 observed = json.loads(context._send_and_receive(b'{"type":"get_rhino_context","sections":[],"selection_limit":0}'))
                 capabilities = observed.get("capabilities", {})
                 if observed.get("status") != "success" or capabilities.get("drawing_asset_linked", 0) < 1:
-                    return json.dumps({"status": "error", "error_code": "linked_asset_unsupported", "mutation_state": "not_started",
-                        "message": "Load a Bridge with drawing_asset_linked=1 before placing a 3DM model asset."})
+                    return _placement_rejected("linked_asset_unsupported",
+                        "Load a Bridge with drawing_asset_linked=1 before placing a 3DM model asset.")
                 if capabilities.get("drawing_asset_instance_floor", 0) < 1:
-                    return json.dumps({"status": "error", "error_code": "asset_floor_unsupported", "mutation_state": "not_started",
-                        "message": "Load a Bridge with 3D asset instance Floor support before placement."})
+                    return _placement_rejected("asset_floor_unsupported",
+                        "Load a Bridge with 3D asset instance Floor support before placement.")
             except Exception as exc:
-                return json.dumps({"status": "error", "error_code": "linked_asset_not_started", "mutation_state": "not_started", "message": str(exc)})
+                return _placement_rejected("linked_asset_not_started", f"Could not check Rhino placement capabilities: {exc}")
 
         result = send_placement(
             context._send_and_receive, asset_id=asset_id, asset=asset, position=(x, y, z),
@@ -426,12 +541,7 @@ def register(mcp, context):
                 "sha256": asset.get("sha256"),
             },
         )
-        if result.get("error_code") == "asset_needs_refresh" and result.get("mutation_state") == "not_started":
-            result["next_tool"] = public_tool_name("refresh_asset")
-            # Older loaded plugins still name the private handler in their error.
-            if "message" in result:
-                result["message"] = result["message"].replace("refresh_asset(asset_id)", result["next_tool"] + " tool")
-        return json.dumps(result)
+        return _placement_result(asset_id, result)
 
 
     def place_asset(

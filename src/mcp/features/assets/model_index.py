@@ -25,6 +25,19 @@ def is_model_source(asset, *, generated=False):
     return generated or suffix in _MODEL_FORMATS or str(asset.get("geometry_mode", "")).lower().startswith("3d")
 
 
+def display_name(asset: dict) -> str:
+    for field in ("name", "product"):
+        name = asset.get(field)
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+    return asset["asset_id"]
+
+
+def display_category(asset: dict) -> str:
+    category = asset.get("category")
+    return category.strip() if isinstance(category, str) and category.strip() else "other"
+
+
 def _dimensions(asset):
     """Use registered numeric dimensions. Explicit legacy estimates are provisional."""
     spatial = asset.get("spatial") or {}
@@ -118,7 +131,7 @@ def verify_model(source, expected_hash, package=None):
 
 
 class ModelAssetIndex(AssetLibraryIndexer):
-    """Join metadata cheaply; verify a requested item or returned page, never every asset."""
+    """Join library metadata cheaply and verify a requested item on demand."""
 
     def __init__(self, drawing, generated):
         self.assets = {}
@@ -148,17 +161,31 @@ class ModelAssetIndex(AssetLibraryIndexer):
             return None
         record = dict(original)
         source = record.get("_resolved_file")
-        if source and Path(source).suffix.lower() == ".3dm" and not record.get("source_only"):
-            package = None
-            if record.get("drawing_package") and record.get("_library_root"):
-                root = Path(record["_library_root"]).resolve()
-                package = (root / record["drawing_package"]).resolve()
-                if not package.is_relative_to(root):
-                    return {**record, "model_status": "unverified", "drawing_status": "invalid", "drawing_ready": False}
-            record.update(verify_model(source, record.get("sha256"), package))
-            if record["model_status"] == "needs_refresh":
-                record["next_tool"] = "refresh_asset"
-            record["file_available"] = Path(source).is_file()
+        if not source or record.get("source_only"):
+            return record
+
+        source = Path(source)
+        record["file_available"] = source.is_file()
+        if source.suffix.lower() != ".3dm":
+            record["model_status"] = "ready" if record["file_available"] else "missing"
+            return record
+
+        package = None
+        invalid_package = False
+        if record.get("drawing_package") and record.get("_library_root"):
+            try:
+                package = drafting.package_file(Path(record["_library_root"]), record["drawing_package"])
+            except (OSError, TypeError, ValueError):
+                invalid_package = True
+        expected_hash = record.get("sha256")
+        record.update(verify_model(source, expected_hash, package))
+        if invalid_package:
+            record["drawing_status"] = "invalid"
+        if package is not None and expected_hash and record["model_status"] == "unverified":
+            # An incomplete package should not prevent checking the model for placement.
+            record["model_status"] = verify_model(source, expected_hash)["model_status"]
+        if record["model_status"] == "needs_refresh":
+            record["next_tool"] = "refresh_asset"
         return record
 
     def public_record(self, asset):
@@ -169,6 +196,11 @@ class ModelAssetIndex(AssetLibraryIndexer):
             if not asset.get("source_only"):
                 record["model_path"] = source
         return record
+
+    def matching_names(self, name: str) -> list[dict]:
+        name = name.strip().casefold()
+        return sorted((asset for asset in self.assets.values() if display_name(asset).casefold() == name),
+                      key=lambda asset: (asset["asset_id"].casefold(), asset["asset_id"]))
 
     def search_page(self, *, query="", category="", asset_dimension="all",
                     max_width_mm=0, max_depth_mm=0, max_height_mm=0,
@@ -190,7 +222,7 @@ class ModelAssetIndex(AssetLibraryIndexer):
 
         matches = []
         for asset in candidates:
-            if category and (asset.get("category") or "other").casefold() != category:
+            if category and display_category(asset).casefold() != category:
                 continue
             if asset_dimension != "all" and asset["asset_dimension"] != asset_dimension:
                 continue
@@ -201,13 +233,10 @@ class ModelAssetIndex(AssetLibraryIndexer):
             if rank is None:
                 continue
             asset_id = asset["asset_id"]
-            matches.append((rank, asset_id.casefold(), asset_id, dimensions))
+            matches.append((rank, asset_id.casefold(), asset_id))
 
-        # Only inspect the files for the selected page.
         matches.sort()
-        page = []
-        for _, _, asset_id, dimensions in matches[offset:offset + limit]:
-            page.append({**self.get(asset_id), "dimensions_mm": dimensions})
+        page = [self.assets[asset_id] for _, _, asset_id in matches[offset:offset + limit]]
         next_offset = offset + len(page) if offset + len(page) < len(matches) else None
         return {"assets": page, "total": len(matches), "next_offset": next_offset}
 

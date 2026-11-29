@@ -16,6 +16,8 @@ namespace RhinoAlmondBridge
     {
         public const int MaxObjects = 4096;
         private const int MaxBytes = 2097152;
+        private const string ChangeMembershipAction = "change_membership";
+        private const string MembershipMismatchCode = "component_scene_membership_mismatch";
 
         public static JObject Handle(RhinoDoc doc, JObject request)
         {
@@ -32,7 +34,7 @@ namespace RhinoAlmondBridge
                     ["message"] = "Live Holon ownership is unverified during this edit. Current working objects are not proof of the original persistent group binding or its ancestors; stored records were not substituted for live membership.",
                     ["next_step"] = "Use get_objects(scope=\"current\", include_ids=true) to observe current working objects and capture_rhino_inspection for visual inspection. These objects are not automatically this Holon/Scene's members. To verify persistent Holon ownership, finish or cancel the editor as intended and repeat this live query; do not sync stored records from an unverified edit scope.",
                     ["membership_available"] = false, ["mutation_applied"] = false };
-                var records = ComponentSemanticRegistry.Records(doc, request["registrations"] as JArray);
+                var records = ComponentSemanticRegistry.Records(doc, action == ChangeMembershipAction ? null : request["registrations"] as JArray);
                 if (action == "objects") return Bound(new JObject {
                     ["status"] = "success", ["complete"] = true, ["model_path"] = doc.Path,
                     ["objects"] = new JArray(Objects(doc, Ids(request["object_ids"])).Select(o => Describe(doc, o, Owner(doc, records, o.Id)))) });
@@ -97,6 +99,10 @@ namespace RhinoAlmondBridge
                 }
                 string target = Text(request, "component_id");
                 var prior = records[target] as JObject;
+                if (action == ChangeMembershipAction)
+                {
+                    return ChangeMembership(doc, request, records, target, prior, ref started);
+                }
                 if (prior != null && Text(request, "rhino_group_id", false) != "" &&
                     Guid.Parse((string)prior["rhino_group_id"]) != Guid.Parse(Text(request, "rhino_group_id")))
                     throw new ArgumentException("Component and persistent group identity disagree.");
@@ -120,10 +126,30 @@ namespace RhinoAlmondBridge
                     return removed.Status == "success" ? acknowledgement : MutationError(removed);
                 }
                 if (action != "upsert") throw new ArgumentException("Unsupported Component action.");
-                string name = Text(request, "name");
-                string[] scenes = ComponentSemanticRegistry.Strings(request["scene_ids"], false);
+                if (request.ContainsKey("scene_ids"))
+                {
+                    throw new ArgumentException("Change Scene links one at a time with change_membership.");
+                }
+                string[] scenes = prior == null ? Array.Empty<string>() : Strings(prior["scene_ids"]);
+                if (!SceneLinksMatch(request["expected_scene_ids"], scenes))
+                {
+                    return MembershipMismatch(target);
+                }
+                string name = request["name"] is { Type: not JTokenType.Null } ? Text(request, "name") : null;
                 string[] childrenIds = request["child_component_ids"] == null || request["child_component_ids"].Type == JTokenType.Null
                     ? (prior == null ? new string[0] : Children(prior)) : Strings(request["child_component_ids"]);
+                var related = Ancestors(records, target);
+                if (prior != null)
+                {
+                    related.Add(target);
+                    related.UnionWith(Children(prior));
+                }
+                related.UnionWith(childrenIds);
+                var mismatches = RelatedMismatches(doc, records, request, related);
+                if (mismatches.Length != 0)
+                {
+                    return MembershipMismatch(mismatches);
+                }
                 bool inferMembers = request["object_ids"] == null || request["object_ids"].Type == JTokenType.Null;
                 string gid = prior == null ? Text(request, "rhino_group_id", false) : (string)prior["rhino_group_id"];
                 Group group = null;
@@ -170,6 +196,11 @@ namespace RhinoAlmondBridge
                 }
                 if (group != null && Registered(records).Any(r => (string)r["component_id"] != target && (string)r["rhino_group_id"] == group.Id.ToString("D")))
                     throw new ArgumentException("Group already has another semantic registration.");
+                name ??= group?.Name;
+                if (String.IsNullOrWhiteSpace(name))
+                {
+                    throw new ArgumentException("A new Rhino group requires a name.");
+                }
                 if (group != null && group.Name != name)
                     throw new ArgumentException("Use the current Rhino group name for registration. Rhino group-table renames are not Undo-tracked; edit its name in Rhino and align explicitly.");
                 if (group == null && doc.Groups.Any(existing => !doc.Groups.IsDeleted(existing.Index) &&
@@ -185,11 +216,15 @@ namespace RhinoAlmondBridge
                     ["rhino_group_id"] = group == null ? Guid.NewGuid().ToString("D") : group.Id.ToString("D"),
                     ["name"] = name, ["scene_ids"] = new JArray(scenes), ["child_component_ids"] = new JArray(childrenIds) });
                 Tree(proposed, target, new HashSet<string>());
+                JObject Reply() => Bound(new JObject {
+                    ["status"] = "success", ["component"] = Snapshot(doc, proposed, target),
+                    // A former child must also prove its relationship after detachment.
+                    ["affected_components"] = new JArray(related.Where(id => id != target)
+                        .OrderBy(id => id, StringComparer.Ordinal).Select(id => Snapshot(doc, proposed, id)))
+                });
                 // The inferred group already exists: validate the full proposed
                 // ownership tree and response budget before opening a mutation.
-                JObject reply = inferMembers ? Bound(new JObject {
-                    ["status"] = "success", ["component"] = Snapshot(doc, proposed, target),
-                    ["affected_components"] = Related(doc, proposed, target) }) : null;
+                JObject reply = inferMembers ? Reply() : null;
                 if (JToken.DeepEquals(prior, proposed[target])) return Bound(new JObject {
                     ["status"] = "success", ["component"] = Snapshot(doc, records, target), ["affected_components"] = new JArray() });
                 started = true;
@@ -201,14 +236,112 @@ namespace RhinoAlmondBridge
                         group = doc.Groups[index]; proposed[target]["rhino_group_id"] = group.Id.ToString("D");
                     }
                     ComponentSemanticRegistry.Change(doc, proposed);
-                    reply = reply ?? Bound(new JObject { ["status"] = "success", ["component"] = Snapshot(doc, proposed, target),
-                        ["affected_components"] = Related(doc, proposed, target) }); return null;
+                    reply ??= Reply();
+                    return null;
                 });
                 return changed.Status == "success" ? reply : MutationError(changed);
             }
             catch (Exception error) { return new JObject { ["status"] = "error", ["error_code"] = "component_error", ["message"] = error.Message,
                 ["mutation_applied"] = started ? JValue.CreateNull() : new JValue(false), ["requires_reconciliation"] = started }; }
         }
+
+        private static JObject ChangeMembership(RhinoDoc doc, JObject request, JObject records, string target,
+            JObject prior, ref bool started)
+        {
+            string scene = Text(request, "scene_id");
+            const string addOperation = "add";
+            string operation = Text(request, "operation");
+            bool adding = operation == addOperation;
+            if (!adding && operation != "remove")
+            {
+                throw new ArgumentException("Scene membership operation must be add or remove.");
+            }
+
+            var groupId = Guid.Parse(Text(request, "rhino_group_id"));
+            if (!Active(prior) || groupId != Guid.Parse((string)prior["rhino_group_id"]))
+            {
+                return MembershipMismatch(target);
+            }
+
+            var group = doc.Groups.FindId(groupId);
+            var scenes = Strings(prior["scene_ids"]).ToList();
+            if (group?.IsReference == true || !SceneLinksMatch(request["expected_scene_ids"], scenes))
+            {
+                return MembershipMismatch(target);
+            }
+
+            // An ancestor or descendant link can change the Scene's effective membership.
+            var related = Ancestors(records, target);
+            related.Add(target);
+            related.UnionWith(Descendants(records, target));
+            var mismatches = RelatedMismatches(doc, records, request, related);
+            if (mismatches.Length != 0)
+            {
+                return MembershipMismatch(mismatches);
+            }
+
+            bool changed = adding ? !scenes.Contains(scene) : scenes.Remove(scene);
+            if (adding && changed)
+            {
+                scenes.Add(scene);
+            }
+            var reply = Bound(new JObject {
+                ["status"] = "success", ["changed"] = changed, ["mutation_applied"] = changed,
+                ["component_id"] = target, ["rhino_group_id"] = groupId.ToString("D"), ["model_path"] = doc.Path,
+                ["scene_id"] = scene, ["operation"] = operation, ["scene_ids"] = new JArray(scenes)
+            });
+            if (!changed)
+            {
+                return reply;
+            }
+
+            var proposed = (JObject)records.DeepClone();
+            proposed[target]["scene_ids"] = new JArray(scenes);
+            started = true;
+            var saved = new ScriptExecutor().ExecuteAction(doc, () =>
+            {
+                ComponentSemanticRegistry.Change(doc, proposed);
+                return null;
+            });
+            return saved.Status == "success" ? reply : MutationError(saved);
+        }
+
+        private static bool SceneLinksMatch(JToken expected, IEnumerable<string> current) =>
+            new HashSet<string>(Strings(expected), StringComparer.Ordinal).SetEquals(current);
+
+        private static string[] RelatedMismatches(RhinoDoc doc, JObject records, JObject request, HashSet<string> scope)
+        {
+            var proof = request["expected_related"] as JObject
+                ?? throw new ArgumentException("Expected the related Holon observations.");
+            return scope.Union(proof.Properties().Select(p => p.Name))
+                .Where(id => !scope.Contains(id) || !RelatedMatches(doc, records, id, proof[id] as JObject))
+                .OrderBy(id => id, StringComparer.Ordinal).ToArray();
+        }
+
+        private static bool RelatedMatches(RhinoDoc doc, JObject records, string id, JObject expected)
+        {
+            if (!(records[id] is JObject record) || expected == null ||
+                !Guid.TryParse((string)expected["rhino_group_id"], out Guid expectedGroupId) ||
+                !(expected["parent_component_id"] is { Type: JTokenType.String or JTokenType.Null }) ||
+                !(expected["availability"] is { Type: JTokenType.String }))
+            {
+                return false;
+            }
+
+            var groupId = Guid.Parse((string)record["rhino_group_id"]);
+            var group = doc.Groups.FindId(groupId);
+            string parent = Active(record) ? Parent(records, id) : null;
+            return groupId == expectedGroupId && parent == (string)expected["parent_component_id"]
+                && Availability(record, group) == (string)expected["availability"]
+                && SceneLinksMatch(expected["scene_ids"], Strings(record["scene_ids"]));
+        }
+
+        private static JObject MembershipMismatch(params string[] ids) => new JObject {
+            ["status"] = "error", ["error_code"] = MembershipMismatchCode,
+            ["message"] = "The live Holon binding, hierarchy or Scene links differ from the stored registration. Synchronize before another write.",
+            ["component_ids"] = new JArray(ids),
+            ["mutation_applied"] = false, ["requires_reconciliation"] = true
+        };
 
         private static JObject Snapshot(RhinoDoc doc, JObject records, string id, Dictionary<Guid, JObject> observed = null)
         {
@@ -257,7 +390,7 @@ namespace RhinoAlmondBridge
             return new JObject { ["complete"] = true, ["live_verified"] = true, ["component_id"] = id, ["model_path"] = doc.Path,
                 ["rhino_group_id"] = record["rhino_group_id"].DeepClone(), ["name"] = group != null && !group.IsDeleted ? group.Name : (string)record["name"],
                 ["scene_ids"] = record["scene_ids"].DeepClone(), ["child_component_ids"] = new JArray(children), ["parent_component_id"] = Active(record) ? Parent(records, id) : null,
-                ["availability"] = !Active(record) ? "unregistered" : available ? "present" : "missing_group",
+                ["availability"] = Availability(record, group),
                 ["registration_status"] = Active(record) ? "registered" : "unregistered",
                 ["objects"] = new JArray(direct.Select(DirectRow)), ["object_ids"] = new JArray(direct.Select(o => o.Id.ToString("D"))),
                 ["effective_objects"] = new JArray(members.Select(EffectiveRow)),
@@ -265,11 +398,22 @@ namespace RhinoAlmondBridge
         }
         private static JArray Related(RhinoDoc doc, JObject records, string target)
         {
-            var ids = new HashSet<string>(); string parent = Parent(records, target);
-            while (parent != null && ids.Add(parent)) parent = Parent(records, parent);
+            var ids = Ancestors(records, target);
             foreach (string child in Children(records[target] as JObject)) ids.Add(child);
             return new JArray(ids.OrderBy(x => x).Select(id => Snapshot(doc, records, id)));
         }
+        private static HashSet<string> Ancestors(JObject records, string id)
+        {
+            var ids = new HashSet<string>();
+            string parent = Parent(records, id);
+            while (parent != null && ids.Add(parent))
+            {
+                parent = Parent(records, parent);
+            }
+            return ids;
+        }
+        private static string Availability(JObject record, Group group) =>
+            !Active(record) ? "unregistered" : group != null && !group.IsDeleted ? "present" : "missing_group";
         private static bool Active(JObject record) => record != null && (string)record["registration_status"] != "unregistered";
         private static IEnumerable<JObject> Registered(JObject records) => records.Properties().Select(p => p.Value as JObject).Where(Active);
         private static string[] Children(JObject record) => record == null ? new string[0] : Strings(record["child_component_ids"] ?? new JArray());
@@ -291,14 +435,27 @@ namespace RhinoAlmondBridge
         }
         private static string Owner(RhinoDoc doc, JObject records, Guid id, RhinoObject member = null)
         {
+            var owners = DirectOwners(doc, records, member ?? doc.Objects.FindId(id));
+            if (owners.Length > 1) throw new ArgumentException("An object is in unrelated semantic groups: " + id);
+            return owners.Length == 0 ? null : (string)owners[0]["component_id"];
+        }
+
+        internal static JArray DirectHolons(RhinoDoc doc, JObject records, RhinoObject member)
+        {
+            return new JArray(DirectOwners(doc, records, member).Select(record => new JObject {
+                ["holon_id"] = record["component_id"].DeepClone(),
+                ["name"] = doc.Groups.FindId(Guid.Parse((string)record["rhino_group_id"]))?.Name
+                    ?? (string)record["name"] }));
+        }
+
+        private static JObject[] DirectOwners(RhinoDoc doc, JObject records, RhinoObject member)
+        {
             var containing = Registered(records).Where(r => {
                 var g = doc.Groups.FindId(Guid.Parse((string)r["rhino_group_id"]));
-                return g != null && !g.IsDeleted && (member ?? doc.Objects.FindId(id))?.Attributes.IsInGroup(g.Index) == true;
+                return g != null && !g.IsDeleted && member?.Attributes.IsInGroup(g.Index) == true;
             }).ToArray();
-            var deepest = containing.Where(r => !Descendants(records, (string)r["component_id"])
+            return containing.Where(r => !Descendants(records, (string)r["component_id"])
                 .Overlaps(containing.Select(c => (string)c["component_id"]))).ToArray();
-            if (deepest.Length > 1) throw new ArgumentException("An object is in unrelated semantic groups: " + id);
-            return deepest.Length == 0 ? null : (string)deepest[0]["component_id"];
         }
         private static RhinoObject[] Members(RhinoDoc doc, JObject record)
         {
@@ -329,7 +486,7 @@ namespace RhinoAlmondBridge
             copy["component_id"] = owner;
             return copy;
         }
-        private static string[] Strings(JToken value) => ComponentSemanticRegistry.Strings(value, true);
+        private static string[] Strings(JToken value) => ComponentSemanticRegistry.Strings(value);
         private static Guid[] Ids(JToken value)
         {
             var result = Strings(value).Select(Guid.Parse).ToArray();

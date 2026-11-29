@@ -36,6 +36,8 @@ import time
 
 import numpy as np
 
+from almond_mcp.tool_response import error_payload
+
 from . import asset_loads as al
 from . import ec3
 from . import design_codes as dc
@@ -88,6 +90,18 @@ def section_from_spec(spec: dict | None, diameter_mm=None, wall_mm=None) -> tupl
 
 CONNECTIONS = ("rigid", "simple")
 RELEASES = ("rigid", "pinned", "pinned_start", "pinned_end")
+ANCHOR_SNAP_M = 0.05
+VALIDATION_STATIONS = 11
+
+
+class InvalidInputs(ValueError):
+    def __init__(self, issues):
+        super().__init__("Some structural objects could not be converted to solver inputs.")
+        self.issues = issues
+
+    def payload(self):
+        return {**error_payload(str(self), error_code="invalid_structure_inputs"),
+                "execution_status": "failed", "invalid_objects": self.issues}
 
 
 def _member_ends(model: dict, tol: float) -> list:
@@ -178,7 +192,7 @@ def build_frame(model: dict, load_kn: float, material: str = "Steel", fixed_supp
                 return i
         return frame.add_node(p)
 
-    lineage = []
+    accepted_members = set()
     pinned_ends, user_members, unordered = 0, 0, 0
     cont = _continued(model, tol) if connections == "simple" else {}
     for mi, (m, (c0, c1, ordered)) in enumerate(zip(model.get("members", []), _member_ends(model, tol))):
@@ -201,28 +215,46 @@ def build_frame(model: dict, load_kn: float, material: str = "Steel", fixed_supp
             else:
                 ra = (rel0 and at(a, c0)) or (rel1 and at(a, c1))
                 rb = (rel0 and at(b, c0)) or (rel1 and at(b, c1))
-            ei = frame.add_element(node(a), node(b), sec, mat, tag=list(m.get("source_guids", [])),
-                                   releases=fs.release_mask(ra, rb, minor))
+            n1, n2 = node(a), node(b)
+            if n1 == n2:
+                continue
+            guids = m.get("source_guids", [])
+            frame.add_element(n1, n2, sec, mat, tag=list(guids),
+                              releases=fs.release_mask(ra, rb, minor))
             pinned_ends += int(ra) + int(rb)
-            lineage.append(ei)
+            accepted_members.update(guids)
+    issues = []
+    strict = model.get("strict_native") is True
+    if strict:
+        exported_members = {guid for member in model["members"] for guid in member.get("source_guids", [])}
+        issues.extend({"guid": guid, "reason": "unconvertible",
+                       "message": "No solver element could be created from this member."}
+                      for guid in sorted(exported_members - accepted_members))
     if unordered:
         warnings.append(f"{unordered} member(s) asked for a one-sided release but the curve direction is "
                         "unknown (update almondbridge); both ends were pinned.")
     if not frame.elements:
+        if issues:
+            raise InvalidInputs(issues)
         raise ValueError("No line members to analyse.")
 
     anchors = model.get("anchor_points") or []
     support_nodes = []
     if anchors:
         X = np.asarray(frame.nodes)
-        for p in anchors:
+        for index, p in enumerate(anchors):
             d = np.linalg.norm(X - np.asarray(p), axis=1)
             i = int(np.argmin(d))
-            if d[i] <= max(tol, 0.05):
+            if d[i] <= max(tol, ANCHOR_SNAP_M):
                 support_nodes.append(i)
             else:
-                warnings.append(f"Support point {tuple(round(v, 3) for v in p)} is {d[i]:.3f} m from "
-                                "the nearest node and was ignored.")
+                message = f"Support point {tuple(round(v, 3) for v in p)} is {d[i]:.3f} m from the nearest node."
+                if strict:
+                    issues.append({"guid": model["anchor_guids"][index], "reason": "unconvertible", "message": message})
+                else:
+                    warnings.append(message + " It was ignored.")
+    if issues:
+        raise InvalidInputs(issues)
     if not support_nodes:
         zmin = min(p[2] for p in frame.nodes)
         support_nodes = [i for i, p in enumerate(frame.nodes) if p[2] <= zmin + tol]
@@ -260,7 +292,9 @@ def design_profile(design_basis: str = "en1990", design_code=None, *, uls: str |
     basis = (design_basis or "en1990").lower()
     if basis not in ("en1990", "unfactored"):
         raise ValueError("design_basis must be 'en1990' or 'unfactored'.")
-    return dc.OFF_PROFILE if basis == "unfactored" else dc.load(design_code)
+    if basis == "unfactored" and not (isinstance(design_code, dc.Profile) and design_code.id == dc.OFF):
+        return dc.OFF_PROFILE
+    return dc.load(design_code)
 
 
 def combinations(design_basis: str = "en1990", uls: str | None = None, design_code=None) -> tuple[tuple, list]:
@@ -474,6 +508,21 @@ def _imperfection_loads(asm, frame, combo, phi) -> dict:
     return out
 
 
+def _stability_mesh(frame, combinations):
+    """Put interior nodes in the members compressed under any configured ULS case."""
+    assembly = fs.prepare(frame)
+    compressed = set()
+    for _, factors in combinations:
+        forces = fs.axial_forces(assembly, factors)
+        threshold = 0.01 * forces.min() if forces.size else 0
+        if threshold < 0:
+            compressed.update(i for i, force in enumerate(forces) if force < threshold)
+    if compressed:
+        subdivide(frame, STABILITY_SUBDIVISION, compressed)
+        assembly = fs.prepare(frame)
+    return assembly
+
+
 def _solve_design(frame, design_basis, uls, plastic=False, stations=11, stability="auto", design_code=None,
                   fabrication="cold_formed", _capture=None):
     """Solve SLS + ULS combinations; per-element ULS envelope. Returns (sls, uls_results, envelope,
@@ -501,16 +550,7 @@ def _solve_design(frame, design_basis, uls, plastic=False, stations=11, stabilit
         return res[sls[0]], [(n, f, res[n]) for n, f in ulss], envelope, report
     if (stability or "").lower() != "auto":
         raise ValueError("stability must be 'auto' or 'off'.")
-    # buckling needs interior nodes in the compression members: refine those (in place), then re-assemble
-    asm = fs.prepare(frame)
-    compressed = set()
-    for _, factors in ulss:
-        N = fs.axial_forces(asm, factors)
-        if N.size and N.min() < 0:
-            compressed |= {i for i in range(len(N)) if N[i] < 0.01 * N.min()}
-    if compressed:
-        subdivide(frame, STABILITY_SUBDIVISION, compressed)
-        asm = fs.prepare(frame)
+    asm = _stability_mesh(frame, ulss)
     members = ec3.groups(frame)
     sls_res = fs.solve_linear(asm, sls[1], stations=stations, plastic=plastic)
     ec3.apply(frame, sls_res, members, plastic, fabrication)
@@ -644,12 +684,9 @@ def view_result(model: dict, load_kn: float = 10.0, material: str = "Steel", fix
     span = float(span_m or model.get("max_member_span_m") or model.get("max_span_m") or 5.0)
     buckling = None
     if want_mode:
-        asm = fs.prepare(frame)
-        N = fs.axial_forces(asm, combinations(design_basis, uls, code)[1][0][1])
-        if N.size and N.min() < 0:
-            subdivide(frame, STABILITY_SUBDIVISION, {i for i in range(len(N)) if N[i] < 0.01 * N.min()})
-            asm = fs.prepare(frame)
-        name, factors = combinations(design_basis, uls, code)[1][0]
+        _, mode_combinations = combinations(design_basis, uls, code)
+        asm = _stability_mesh(frame, mode_combinations)
+        name, factors = mode_combinations[0]
         alpha, mode = fs.critical_load_factor(asm, factors)
         if math.isinf(alpha):
             raise ValueError("Nothing is in compression under " + name + ": there is no buckling mode to show.")
@@ -664,12 +701,12 @@ def view_result(model: dict, load_kn: float = 10.0, material: str = "Steel", fix
         e = frame.elements[er.index]
         rel = e.releases or (False,) * 12
         elements.append({"source_guids": e.tag or [], "start_m": list(frame.nodes[e.n1]), "end_m": list(frame.nodes[e.n2]),
-                         "samples_m": np.round(er.disp, 9).tolist(), "utilization": u,
+                         "samples_m": er.disp.tolist(), "utilization": u,
                          "hinges": [bool(rel[4] or rel[5]), bool(rel[10] or rel[11])]})
     result = {"elements": elements,
               "support_points_m": [list(frame.nodes[n]) for n in info["support_nodes"]],
               "loaded_points_m": [list(frame.nodes[n]) for n in info["loaded_nodes"]],
-              "max_displacement_mm": round(res.max_displacement * 1000.0, 3),
+              "max_displacement_mm": res.max_displacement * 1000.0,
               "connections": info["connections"], "stability": stab,
               "combinations": {"deflection": SLS[0],
                                "utilization": [f"{n} ({_label(f)})" for n, f, _ in ulss]},
@@ -682,6 +719,15 @@ def view_result(model: dict, load_kn: float = 10.0, material: str = "Steel", fix
     if buckling:
         result["buckling"] = buckling
     return result, span
+
+
+def _review_status(checks):
+    statuses = {check["status"] for check in checks} - {"not_applicable"}
+    if "fail" in statuses:
+        return "fail"
+    if "pass" not in statuses:
+        return "unreviewed"
+    return "partial_pass" if "unreviewed" in statuses else "pass"
 
 
 def validate(model: dict, structure_type: str = "beam", load_kn: float = 10.0, material: str = "Steel",
@@ -698,7 +744,8 @@ def validate(model: dict, structure_type: str = "beam", load_kn: float = 10.0, m
 
     The design code profile (``design_code``, default the Eurocode recommended values) sets the
     combination factors, gamma_M0/gamma_M1 and, unless ``limit_ratio`` is given, the deflection limit."""
-    result = {"status": "error", "passed": False, "structure_type": structure_type, "material": material,
+    result = {"status": "error", "execution_status": "failed", "passed": False,
+              "structure_type": structure_type, "material": material,
               "confidence": "high", "suggestions": [], "worst_member_guids": [],
               "warnings": list(model.get("warnings") or []), "assumptions": ASSUMPTIONS,
               "results": {"analysis_method": "native"}}
@@ -711,10 +758,12 @@ def validate(model: dict, structure_type: str = "beam", load_kn: float = 10.0, m
         result["warnings"] += notes
         result["design_code"] = code.summary()
         result["warnings"] += _code_warnings(code, uls, info)
-        res, ulss, envelope, stab = analysis.solve(11)
+        res, ulss, envelope, stab = analysis.solve(VALIDATION_STATIONS)
     except InstabilityError as exc:
         result["verdict"] = METHOD_PREFIX.format(confidence=result["confidence"].upper()) + f"FAILED: {exc}"
-        result["status"] = "fail"
+        result.update(status="fail", review_status="fail", checks=[
+            {"id": "stability", "status": "fail", "reason": str(exc)},
+        ])
         result["results"]["stability"] = exc.report
         result["suggestions"] = [(
             'Brace the frame, fix the column bases, or use stiffer columns: it buckles before reaching the '
@@ -723,7 +772,9 @@ def validate(model: dict, structure_type: str = "beam", load_kn: float = 10.0, m
         return result
     except fs.MechanismError as exc:
         result["verdict"] = METHOD_PREFIX.format(confidence=result["confidence"].upper()) + f"FAILED: {exc}"
-        result["status"] = "fail"
+        result.update(status="fail", review_status="fail", checks=[
+            {"id": "stability", "status": "fail", "reason": str(exc)},
+        ])
         result["suggestions"] = ['Add supports or bracing so every part of the structure is restrained.']
         if (connections or "").lower() == "simple":
             result["suggestions"].append((
@@ -732,6 +783,8 @@ def validate(model: dict, structure_type: str = "beam", load_kn: float = 10.0, m
             ))
         result["results"]["mechanism_nodes_m"] = [list(frame.nodes[n]) for n in exc.nodes] if "frame" in locals() else []
         return result
+    except InvalidInputs as exc:
+        return exc.payload()
     except ValueError as exc:
         result["verdict"] = str(exc)
         return result
@@ -761,13 +814,13 @@ def validate(model: dict, structure_type: str = "beam", load_kn: float = 10.0, m
     elem_util = list(per_member.values())
     r = result["results"]
     r.update({
-        "max_deflection_mm": round(dmax_mm, 3), "displacement_available": True, "utilization_available": True,
-        "deflection_limit_mm": round(limit_mm, 3), "utilization_ratio": round(umax, 4),
+        "max_deflection_mm": dmax_mm, "displacement_available": True, "utilization_available": True,
+        "deflection_limit_mm": limit_mm, "utilization_ratio": round(umax, 4),
         "max_stress_mpa": round(stress, 2), "yield_stress_mpa": mat.fy / 1000.0, "span_m": round(span, 3),
         "span_basis": basis, "reactions_kn": round(float(res.reactions[:, 2].sum()), 3),
         "design_basis": (design_basis or "en1990").lower(),
         "deflection_combination": SLS[0], "utilization_combination": governing,
-        "combinations": [{"name": SLS[0], "factors": SLS[1], "max_deflection_mm": round(dmax_mm, 3),
+        "combinations": [{"name": SLS[0], "factors": SLS[1], "max_deflection_mm": dmax_mm,
                           "reactions_kn": round(float(res.reactions[:, 2].sum()), 3)}] +
                         [{"name": n, "factors": f, "max_utilization": round(r_.max_utilization, 4),
                           "governing_variant": getattr(r_, "variant", ""),
@@ -784,6 +837,10 @@ def validate(model: dict, structure_type: str = "beam", load_kn: float = 10.0, m
         "equilibrium_error_kn": round(res.equilibrium_error(), 9),
         "solve_ms": round((time.perf_counter() - t0) * 1000.0, 1),
     })
+    result["counts"] = {"members": len({guid for e in frame.elements for guid in e.tag or []}),
+                        "supports": len(info["support_nodes"]), "solver_elements": len(frame.elements)}
+    if "input_object_count" in model:
+        result["counts"]["input_objects"] = model["input_object_count"]
     uls_used = code.uls(uls or None)[0] if code.factored else "unfactored"
     r["fabrication"] = _fabrication(fabrication)
     result["design_code"]["uls_expression"] = uls_used
@@ -815,34 +872,57 @@ def validate(model: dict, structure_type: str = "beam", load_kn: float = 10.0, m
                 "Asset loads: estimated self weight + in-use load per placed asset (structural-loads.json), "
                 "carried by the nearest member or shared by the lever rule between two parallel members."]
     failures, sug = [], []
+    checks = [{"id": "deflection", "status": "fail" if dmax_mm > limit_mm else "pass",
+               "reason": f"{SLS[0]} displacement compared with the span/{limit_ratio:g} limit.",
+               "value": dmax_mm, "limit": limit_mm, "unit": "mm"}]
     if dmax_mm > limit_mm:
-        failures.append(f"Deflection {dmax_mm:.1f}mm ({SLS[0]}) exceeds L/{limit_ratio:g} limit ({limit_mm:.1f}mm)")
+        failures.append(f"Deflection {dmax_mm:.6g} mm ({SLS[0]}) exceeds L/{limit_ratio:g} limit ({limit_mm:.6g} mm)")
         sug += ['Increase member depth or use a stiffer cross-section', 'Add intermediate supports to reduce effective span']
     slender = sorted({tuple(frame.elements[i].tag or [str(i)]) for i, (_, _, er) in enumerate(envelope)
                       if er.util_detail.get("class") == 4})
     if slender:
-        failures.append(f"{len(slender)} member(s) have Class 4 (slender) sections, which these checks do not "
-                        "cover (EN 1993-1-5/-1-6 effective sections)")
+        reason = (f"{len(slender)} member(s) have Class 4 (slender) sections, which these checks do not "
+                  "cover (EN 1993-1-5/-1-6 effective sections)")
+        failures.append(reason)
+        checks.append({"id": "section_class", "status": "fail", "reason": reason})
         sug.append('Use thicker walls: Class 4 starts at d/t = 90 x 235/fy for CHS (59.6 for S355)')
     indicative = INDICATIVE_FAMILIES.get(mat.family)
-    if umax > 1.0 and not indicative:
+    if indicative:
+        checks.append({"id": "capacity", "status": "unreviewed", "reason": f"{mat.name} capacity requires {indicative}."})
+    elif slender:
+        checks.append({"id": "capacity", "status": "unreviewed",
+                       "reason": "The Class 4 member capacity is outside the configured checks."})
+    else:
+        checks.append({"id": "capacity", "status": "fail" if umax > 1.0 else "pass",
+                       "reason": f"Governing utilization under {governing}.", "value": umax, "limit": 1.0,
+                       "unit": "ratio"})
+    alpha = stab.get("min_alpha_cr")
+    if stab.get("mode") == "off":
+        checks.append({"id": "stability", "status": "unreviewed", "reason": "Global elastic stability was disabled for this run."})
+    elif alpha is None:
+        checks.append({"id": "stability", "status": "not_applicable",
+                       "reason": "No finite elastic buckling factor under the configured load combinations."})
+    else:
+        checks.append({"id": "stability", "status": "pass", "reason": "The global elastic stability check completed.",
+                       "value": alpha, "limit": 1.0, "unit": "ratio"})
+    review = _review_status(checks)
+    legacy_status = review if review in {"pass", "fail"} else "indicative"
+    passed = None if legacy_status == "indicative" else review == "pass"
+    result.update(status=legacy_status, passed=passed, execution_status="completed", review_status=review, checks=checks)
+    if umax > 1.0 and not indicative and not slender:
         failures.append(f"Utilization ratio {umax:.2f} ({governing}) exceeds 1.0")
         sug.append('Use a larger cross-section or higher-grade material')
-    if indicative and not failures:
-        # no capacity verdict without the material's own design code; deflection and stability still decide fail
-        result["passed"] = None
-        result["status"] = "indicative"
+    if review == "partial_pass":
+        pending = " ".join(check["reason"] for check in checks if check["status"] == "unreviewed")
         result["verdict"] = METHOD_PREFIX.format(confidence=result["confidence"].upper()) + (
-            f"INDICATIVE ONLY ({mat.name}): forces, deflection and stability are computed, but member capacity "
-            f"is not checked to {indicative}, so there is no pass/fail. Deflection {dmax_mm:.1f}mm ({SLS[0]}, "
-            f"limit {limit_mm:.1f}mm); utilization {umax:.2f} against the characteristic strength, for comparison only.")
-        sug.append('Have the members designed to {0} (an engineer); use the forces in the results as the starting point.'.format(indicative.split(' (')[0]))
+            f"PARTIAL PASS ({mat.name}): deflection {dmax_mm:.6g} mm ({SLS[0]}, limit {limit_mm:.6g} mm). "
+            + pending)
+        if indicative:
+            sug.append(f"Have the members designed to {indicative.split(' (')[0]}; use the computed design forces as a starting point.")
     else:
-        result["passed"] = not failures
-        result["status"] = "pass" if not failures else "fail"
         result["verdict"] = METHOD_PREFIX.format(confidence=result["confidence"].upper()) + (
-            f"PASSED: Configured checks satisfied. Deflection {dmax_mm:.1f}mm ({SLS[0]}, limit {limit_mm:.1f}mm), "
-            f"Utilization {umax:.2f} ({governing})" if not failures else "FAILED: " + "; ".join(failures))
+            f"PASSED: Configured checks satisfied. Deflection {dmax_mm:.6g} mm ({SLS[0]}, limit {limit_mm:.6g} mm), "
+            f"Utilization {umax:.2f} ({governing})" if review == "pass" else "FAILED: " + "; ".join(failures))
     result["suggestions"] = sug
     worst = sorted(elem_util, key=lambda e: -e["utilization"])
     seen = []

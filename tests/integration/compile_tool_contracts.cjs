@@ -234,6 +234,21 @@ function root(schema, input) {
   return {...object(properties, required, true), anyOf: variants};
 }
 
+function toolInput(node) {
+  if (!ts.isTypeReferenceNode(node) || node.typeName.getText() !== 'ConditionalInput') {
+    return root(convert(node, true), true);
+  }
+  if (node.typeArguments?.length !== 1) {
+    throw Error('ConditionalInput expects one union of object inputs.');
+  }
+  const {anyOf: branches, ...signature} = root(convert(node.typeArguments[0], true), true);
+  if (!branches) {
+    throw Error('ConditionalInput expects one union of object inputs.');
+  }
+  // Reject inputs that fail every branch without hiding common fields in Codex.
+  return {...signature, not: {allOf: branches.map(branch => ({not: branch}))}};
+}
+
 function readDeclaration([, name, description, code]) {
   const source = ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true);
   if (source.parseDiagnostics.length) {
@@ -439,7 +454,7 @@ function compile() {
   const declarations = sections.map(readDeclaration);
   const contracts = Object.fromEntries(declarations.map(d => [
     d.name,
-    {description: d.description, input_schema: root(convert(d.input, true), true),
+    {description: d.description, input_schema: toolInput(d.input),
      payload_schema: root(convert(d.output, false), false), wrapped: d.wrapped},
   ]));
   declarations.forEach(checkComments);

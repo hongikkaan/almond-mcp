@@ -1576,7 +1576,7 @@
     },
     "/analysis-view.mjs": {
       "path": "ui/analysis-view.mjs",
-      "sha256": "358da7662cca1b5966b239b1d7fb47ea45a65a371acb237a80985e5914a76537",
+      "sha256": "54e38fd87e3cb9d9946a050b1197234e2d5197eb3aabfed6298efa8de6fcf3cb",
       "mime": "text/javascript; charset=utf-8"
     },
     "/app.js": {
@@ -1601,7 +1601,7 @@
     },
     "/karamba.js": {
       "path": "ui/karamba.js",
-      "sha256": "75f95a99c4c47ca3352ee97ceeb70d219715686c381214856c24ddb290460a25",
+      "sha256": "046565b7d07624ee113cb320d22f96572565b35fc15089e3a654f2910696efa6",
       "mime": "text/javascript; charset=utf-8"
     },
     "/panel-theme.js": {
@@ -1646,7 +1646,7 @@
     },
     "/results.js": {
       "path": "ui/results.js",
-      "sha256": "31fb5e12436c2e900287b30b145904c1697e0d3673c573a2cf643a1c422f04da",
+      "sha256": "386274d68974f907d96f63e3b9cda707d29bc970279451df030d636a41ad12ec",
       "mime": "text/javascript; charset=utf-8"
     },
     "/style.css": {

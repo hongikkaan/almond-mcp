@@ -1,8 +1,11 @@
 from contextlib import closing
+import asyncio
+import json
 import os
 from pathlib import Path
 import sqlite3
 import sys
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -12,7 +15,8 @@ from mcp_server import main as run_worker
 from project import (
     ExclusiveFile, SharedStorageLease, STORAGE_PROTOCOL, connection_paths, process_start_ticks, read_json, write_json,
 )
-from shared_store import StoreGate
+from native_request import RequestBatch
+from shared_store import ProjectRuntime, StoreGate
 from storage_cleanup import cleanup_retired_sessions, migrate_database
 from workspace import Workspace
 
@@ -147,3 +151,94 @@ def test_legacy_database_migrates_exclusively_and_refuses_a_collision(tmp_path):
             migrate_database(paths, token)
         assert legacy.read_bytes() == b"conflicting old database"
         assert current.read_bytes() == before
+
+
+@pytest.mark.parametrize("settled_by", ["exact_receipt", "drain", "rhino_exit"])
+def test_duplicate_timeout_fences_scene_add(tmp_path, monkeypatch, settled_by):
+    token, paths = _connect(tmp_path, "Study.3dm", "A")
+    session = Path(paths["session_dir"])
+    identity = {"pid": os.getpid(), "process_start_ticks": process_start_ticks(os.getpid())}
+    write_json(session / "worker.json", identity)
+    write_json(session / "ready.json", {"token": token, **identity})
+    sender = ProjectRuntime(SimpleNamespace(token=token), identity, paths)
+    monkeypatch.setattr(sender, "validate", lambda: None)
+    object_id, other_id = str(uuid4()), str(uuid4())
+    batch = RequestBatch(token, uuid4().hex)
+    sender.scope.set(batch)
+    wire = {}
+
+    def loses_reply(raw):
+        wire.update(json.loads(raw))
+        marker = read_json(session / "duplicate-removal.json")
+        assert marker["request_id"] == wire["request_id"] and marker["operation_id"] == wire["operation_id"]
+        raise TimeoutError("The delegate may still run.")
+
+    removal = {"type": "intersection_resolve", "operation": "remove_duplicate", "trim": {"object_id": object_id}}
+    with StoreGate(paths["storage"]), pytest.raises(TimeoutError):
+        sender.send(loses_reply, json.dumps(removal).encode("utf-8"))
+
+    # Earlier idle acknowledgement from this same operation never releases a later frame.
+    native = {"schema": "almond-native", "storage_protocol": STORAGE_PROTOCOL, "token": token,
+              "operation_id": batch.operation_id, "request_id": uuid4().hex, "phase": "listening",
+              "sequence": 1, "pending": 0, "completion_status": "completed"}
+    write_json(session / "native.json", native)
+
+    def admitted(model_name, name, requested):
+        other_token, other_paths = _connect(tmp_path, model_name, "B")
+        write_json(Path(other_paths["session_dir"]) / "worker.json", identity)
+        receiver = ProjectRuntime(SimpleNamespace(token=other_token), identity, other_paths)
+        monkeypatch.setattr(receiver, "validate", lambda: None)
+
+        async def record(*args):
+            return "admitted"
+
+        monkeypatch.setattr(receiver, "_owned_call", record)
+        context = SimpleNamespace(message=SimpleNamespace(name=name, arguments={"object_ids": requested}))
+        return asyncio.run(receiver.on_call_tool(context, None))
+
+    assert admitted("Study.3dm", "scene_06-get_objects", [object_id]) == "admitted"
+    assert admitted("Courtyard.3dm", "scene_01-add_objects", [object_id]) == "admitted"
+    assert admitted("Study.3dm", "scene_01-add_objects", [other_id]) == "admitted"
+    with pytest.raises(RuntimeError, match="duplicate removal"):
+        admitted("Study.3dm", "scene_01-add_objects", [object_id.upper()])
+
+    if settled_by == "exact_receipt":
+        native.update(request_id=wire["request_id"], sequence=2, pending=1, phase="sending")
+        write_json(session / "native.json", native)
+        with pytest.raises(RuntimeError, match="duplicate removal"):
+            admitted("Study.3dm", "scene_01-add_objects", [object_id])
+        native.update(sequence=3, pending=0, phase="listening")
+    elif settled_by == "drain":
+        native.update(phase="stopped")
+    else:
+        monkeypatch.setattr("storage_cleanup.process_identity_alive", lambda record: False if record == identity else None)
+    write_json(session / "native.json", native)
+    assert admitted("Study.3dm", "scene_01-add_objects", [object_id]) == "admitted"
+    assert not (session / "duplicate-removal.json").exists()
+
+
+@pytest.mark.parametrize("published", [True, False])
+def test_retiring_duplicate_marker(tmp_path, published):
+    token, paths = _connect(tmp_path, "Study.3dm", "A")
+    storage, session = Path(paths["storage"]), Path(paths["session_dir"])
+    identity = {"pid": os.getpid(), "process_start_ticks": process_start_ticks(os.getpid())}
+    write_json(paths["ready_path"], {"valid": False, "token": token, **identity})
+    intent = {"schema": "almond-duplicate-removal", "storage_protocol": STORAGE_PROTOCOL, "token": token,
+              "rhino": identity, "model_path": paths["model_path"], "object_id": str(uuid4()),
+              "operation_id": uuid4().hex, "request_id": uuid4().hex}
+    (session / ("duplicate-removal.json.new-" + uuid4().hex)).write_text("{", encoding="utf-8")
+    if published:
+        write_json(session / "duplicate-removal.json", intent)
+
+    native = {"schema": "almond-native", "storage_protocol": STORAGE_PROTOCOL, "token": token,
+              "operation_id": intent["operation_id"], "request_id": uuid4().hex, "phase": "listening",
+              "pending": 0, "sequence": 1, "completion_status": "completed"}
+    write_json(session / "native.json", native)
+    with StoreGate(storage):
+        if published:
+            assert cleanup_retired_sessions(storage) == []
+            assert (session / "duplicate-removal.json").exists()
+            native.update(request_id=intent["request_id"], sequence=2)
+            write_json(session / "native.json", native)
+        assert cleanup_retired_sessions(storage) == [token]
+        assert not session.exists()

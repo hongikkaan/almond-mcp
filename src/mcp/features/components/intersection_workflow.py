@@ -2,6 +2,7 @@
 import base64
 import io
 import json
+import sqlite3
 from threading import Lock
 from uuid import uuid4
 
@@ -12,13 +13,16 @@ from PIL import Image
 from almond_mcp.features.components.intersection_queries import handle
 from almond_mcp.features.context.capture_artifacts import save_png
 from almond_mcp.features.context.object_queries import (
-    dispatch, incomplete_intersection, intersection_next_cursor, intersection_page_error, object_ids, validate_filters,
+    IDENTICAL_GEOMETRY, dispatch, incomplete_intersection, intersection_next_cursor, intersection_unsupported, object_ids,
+    partial_intersection, validate_filters, validate_intersection_page,
 )
 from almond_mcp.managed_paths import bound_model_path
 from almond_mcp.tool_response import error_payload
 
 
-REVIEW_VERSION = 2
+REVIEW_VERSION = 3
+DUPLICATE = "duplicate"
+OVERLAP = "overlap"
 
 
 def _pair_key(handles):
@@ -87,11 +91,13 @@ def result(value):
 
 class Workflow:
     """State belongs to this worker connection, and is bound to its document path."""
-    def __init__(self, send):
+    def __init__(self, send, store):
         self.send = send
+        self.store = store
         self.scope = None
         self.pending = None
         self.skipped = set()
+        self.unassessed = set()
         self.number = 0
         self.blocked = False
         self.lock = Lock()
@@ -110,8 +116,8 @@ class Workflow:
         path = bound_model_path()
         if type(include_block) is not bool or not isinstance(review_id, str):
             raise ValueError("include_block must be boolean and review_id must be a string.")
-        if choice is not None and not (type(choice) is int and choice in (1, 2) or choice == "skip"):
-            raise ValueError("choice must be 1, 2 or 'skip'. A number trims only that object's overlap.")
+        if choice is not None and not (type(choice) is int and choice in (0, 1, 2) or choice == "skip"):
+            raise ValueError("Use the displayed object number or 'skip'.")
         if user_text is not None:
             if ids is None:
                 raise ValueError("Specify user_text only when starting a review with object_ids.")
@@ -127,6 +133,7 @@ class Workflow:
             normalized = object_ids(ids, 512, required=True)
             self.scope = (path, normalized, include_block, user_text, user_dictionary)
             self.pending, self.skipped, self.number, self.blocked = None, set(), 0, False
+            self.unassessed.clear()
         if self.scope is None or self.scope[0] != path:
             raise ValueError("Start a review with current object_ids in this bound document.")
         if self.blocked:
@@ -136,11 +143,18 @@ class Workflow:
             pending = self.pending
             if pending is None or review_id != pending["review_id"]:
                 raise ValueError("Use review_id from the comparison just displayed; this review is no longer pending.")
+            valid_choices = (0, 1) if pending["kind"] == DUPLICATE else (1, 2)
+            if choice != "skip" and choice not in valid_choices:
+                raise ValueError(f"Choose {valid_choices[0]}, {valid_choices[1]} or 'skip' for this comparison.")
             # Consume before dispatch: neither a repeated choice nor a transport timeout can edit twice.
             self.pending = None
             if choice == "skip":
                 self.skipped.add(pending["key"])
                 previous = {"status": "skipped", "number": pending["number"], "edited": False}
+            elif pending["kind"] == DUPLICATE:
+                response, previous = self._remove_duplicate(pending, choice)
+                if response:
+                    return result(response)
             else:
                 trim, keep = pending["handles"][choice - 1], pending["handles"][2 - choice]
                 if trim["path"]:
@@ -171,7 +185,7 @@ class Workflow:
                 if recheck_error:
                     recheck_error = incomplete_intersection(recheck_error, response)
         elif review_id:
-            raise ValueError("review_id requires choice 1, 2 or 'skip'.")
+            raise ValueError("review_id requires the displayed object number or 'skip'.")
 
         # Every continuation starts from live geometry. A preceding trim invalidates native paging.
         try:
@@ -185,6 +199,45 @@ class Workflow:
             self.pending = None  # No numeric decision may follow an undelivered comparison image.
             self.blocked = self.blocked or bool(response.get("requires_reconciliation"))
         return output
+
+    def _remove_duplicate(self, pending, choice):
+        remove, keep = pending["handles"][choice], pending["handles"][1 - choice]
+        if remove["path"] or keep["path"]:
+            self.pending = pending
+            return error_payload("완전 중복 제거는 최상위 일반 객체 두 개를 비교할 때만 가능합니다.",
+                                 error_code="unsupported_block_duplicate_removal"), None
+        identity = remove["object_id"]
+        response = None
+        try:
+            with self.store().duplicate_refs(self.scope[0], [identity, keep["object_id"]], "remove") as (scenes, registrations):
+                response = self._native({"type": "intersection_resolve", "operation": "remove_duplicate",
+                                         "trim": remove, "keep": keep, "pair_state": pending["pair_state"],
+                                         "duplicate_state": pending["duplicate_state"],
+                                         "scene_references": scenes, "registrations": registrations},
+                                        mutates_geometry=True)
+        except Exception as exc:
+            if response is None:
+                self.pending = pending
+                return error_payload(str(exc), error_code="duplicate_references_unconfirmed"), None
+            response.update(status="error", requires_reconciliation=True, mutation_state="unknown",
+                            error_code="duplicate_removal_unconfirmed", message=str(exc))
+        detail = response.get("result")
+        if response.get("status") == "success" and (
+                response.get("result_error") or not isinstance(detail, dict) or detail.get("edited") is not True
+                or detail.get("removed_id") != identity or detail.get("keep_id") != keep["object_id"]):
+            response.update(status="error", error_code="duplicate_removal_unconfirmed",
+                            requires_reconciliation=True, mutation_state="unknown", geometry_change_possible=True,
+                            message="제거 결과를 확인하지 못했습니다. 다시 선택하기 전에 두 객체를 확인하세요.")
+        if response.get("status") != "success":
+            self.blocked = bool(response.get("requires_reconciliation") or response.get("mutation_state") == "unknown")
+            if not self.blocked and response.get("error_code") in ("duplicate_referenced", "duplicate_target_protected"):
+                self.pending = pending
+                response["review_id"] = pending["review_id"]
+            return response, None
+
+        path, ids, *options = self.scope
+        self.scope = (path, [item for item in ids if item != identity], *options)
+        return None, {"status": "removed", "number": pending["number"], "choice": choice, **detail}
 
     def _native(self, payload, mutates_geometry=False):
         dispatched = False
@@ -222,7 +275,8 @@ class Workflow:
     def _advance(self):
         path, ids, include_block, user_text, user_dictionary = self.scope
         cursor, seen = "", set()
-        # Native code stops immediately on a positive pair, with bounded pages for preceding zeros.
+        offset, scope_state, unsupported = 0, None, []
+        # Native code stops at the first reviewable pair in its bounded candidate order.
         for _ in range(20001):
             try:
                 page = json.loads(dispatch(self.send, {"type": "get_object_intersections", "object_ids": ids,
@@ -232,10 +286,16 @@ class Workflow:
             except Exception as exc:
                 return incomplete_intersection(error_payload(str(exc), error_code="intersection_review_query_failed"))
             try:
-                error = intersection_page_error(page, include_block, review=True)
+                error = validate_intersection_page(page)
                 if error:
                     return error
-                next_cursor = intersection_next_cursor(page, seen)
+                next_cursor = intersection_next_cursor(page, seen, offset, scope_state)
+                if scope_state is None:
+                    scope_state = page["scope_state"]
+                    unsupported = intersection_unsupported(page, include_block)
+                offset += len(page["pairs"])
+                if offset > 20000:
+                    raise ValueError("Intersection review exceeded the 20000-candidate bound.")
             except (TypeError, ValueError, AttributeError, KeyError) as exc:
                 return incomplete_intersection(error_payload(str(exc), error_code="intersection_review_failed"), page)
             pairs = page["pairs"]
@@ -249,6 +309,9 @@ class Workflow:
                     error = error_payload(str(exc), error_code="intersection_review_failed")
                     return incomplete_intersection({**error, "failed_pairs": [pair], "unsupported_objects": []}, page)
                 key = _pair_key(handles)
+                if status == "unknown":
+                    self.unassessed.add(key)
+                    continue
                 if key in self.skipped:
                     continue
                 state = pair.get("pair_state")
@@ -256,7 +319,15 @@ class Workflow:
                     error = error_payload("Query omitted the current pair geometry state.",
                                           error_code="invalid_intersection_comparison")
                     return incomplete_intersection({**error, "failed_pairs": [pair], "unsupported_objects": []}, page)
+                kind = DUPLICATE if status == IDENTICAL_GEOMETRY else OVERLAP
                 request = {"type": "intersection_review", "a": handles[0], "b": handles[1], "pair_state": state}
+                if kind == DUPLICATE:
+                    roots = list(dict.fromkeys(entry["object_id"] for entry in handles if not entry["path"]))
+                    try:
+                        with self.store().duplicate_refs(path, roots, "review") as (scenes, registrations):
+                            request.update(scene_references=scenes, registrations=registrations)
+                    except (sqlite3.Error, OSError) as exc:
+                        return error_payload(str(exc), error_code="duplicate_references_unconfirmed")
                 if user_text:
                     request["user_text"] = user_text
                 if user_dictionary:
@@ -268,11 +339,17 @@ class Workflow:
                     self.blocked = bool(review.get("requires_reconciliation"))
                     return review
                 objects = review.get("objects")
+                duplicate_state = review.pop("duplicate_state", None)
                 try:
                     if not isinstance(objects, list) or len(objects) != 2 or not isinstance(review.get("image"), dict):
                         raise ValueError("Comparison omitted its image or numbered objects.")
-                    if [v.get("number") for v in objects] != [1, 2] or [handle(v.get("handle")) for v in objects] != handles:
+                    expected = [0, 1] if kind == DUPLICATE else [1, 2]
+                    if [v.get("number") for v in objects] != expected or [handle(v.get("handle")) for v in objects] != handles:
                         raise ValueError("Comparison object identities differ from the queried pair.")
+                    if review.get("pair_kind") != kind:
+                        raise ValueError("Comparison kind differs from the queried pair.")
+                    if kind == DUPLICATE and not _valid_state(duplicate_state):
+                        raise ValueError("Duplicate comparison omitted its current metadata state.")
                     if review.pop("pair_state", None) != state:
                         raise ValueError("Comparison geometry differs from the queried pair.")
                 except (ValueError, TypeError, KeyError, AttributeError) as exc:
@@ -283,13 +360,16 @@ class Workflow:
                 self.number += 1
                 identity = uuid4().hex
                 self.pending = {"review_id": identity, "number": self.number, "handles": handles,
-                                "key": key, "pair_state": state}
+                                "key": key, "pair_state": state, "kind": kind}
+                if kind == DUPLICATE:
+                    self.pending["duplicate_state"] = duplicate_state
                 review.update(state="awaiting_choice", review_id=identity, number=self.number)
                 return review
             if next_cursor is None:
                 self.pending = None
-                return {"status": "success", "state": "completed", "skipped_pairs": len(self.skipped),
-                        "message": "현재 범위와 조건에서 검토할 겹침이 더 없습니다. skip한 쌍은 수정하지 않았습니다."}
+                response = {"status": "success", "state": "completed", "skipped_pairs": len(self.skipped),
+                            "message": "현재 범위와 조건에서 검토할 확인된 겹침이 더 없습니다."}
+                return partial_intersection(response, page, len(self.unassessed), unsupported)
             seen.add(next_cursor)
             cursor = next_cursor
         return incomplete_intersection(error_payload("Intersection review exceeded the candidate bound.",

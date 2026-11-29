@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,19 @@ class AlmondStore(
 
     def _connect(self):
         return self._database.connect()
+
+    @contextmanager
+    def duplicate_refs(self, model_path, object_ids, operation):
+        """Reserve the shared writer through removal and read the current references."""
+        model_path = self._component_model_path(model_path)
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE" if operation == "remove" else "BEGIN")
+            scenes = self._direct_scene_refs(connection, model_path, object_ids)
+            components = self._components_for_model(connection, model_path)
+            registrations = [{key: record[key] for key in (
+                "component_id", "rhino_group_id", "name", "scene_ids", "child_component_ids",
+            )} for record in components.values() if record["availability"] != "unregistered"]
+            yield scenes, registrations
 
     def _record_revision(
         self,

@@ -5,20 +5,24 @@ from almond_mcp.features.structure.output import GROUPS, project, validation_res
 from almond_mcp.tool_declarations import public_tool
 import json
 import math
+import os
 import socket
 from pathlib import Path
 
 from almond_mcp import paths
-from . import asset_loads, design_codes, native_structure, structure_study
+from . import asset_loads, design_codes, native_structure, replay, structure_study
+from .store import validation_counts
 
 KARAMBA_ONLY_TYPES = ("shell", "gridshell", "membrane")
+DRAWN_STATES = {"pass", "fail", "indicative"}
+OMITTED_SCALE = object()
 
 
 def register(mcp, context):
     """Register structural tools with overlay state for one application."""
-    native_report = {}
+    overlay = {}
 
-    @public_tool(mcp)
+    @public_tool(mcp, errors=True)
     def validate_structure(
         guids: list[str],
         structure_type: str = "beam",
@@ -101,7 +105,7 @@ def register(mcp, context):
             try:
                 result = json.loads(response)
             except Exception:
-                return response
+                return json.dumps(error_payload("The bridge returned an invalid structural result."))
             if note and isinstance(result, dict):
                 result.setdefault("warnings", []).append(note)
             if (spec or floor) and isinstance(result, dict):
@@ -135,8 +139,9 @@ def register(mcp, context):
                     pass
                 from almond_mcp import __version__
                 method = (results_block or {}).get("analysis_method", "unknown")
+                archived_overlay = native_inputs.pop("overlay", None)
                 if method == "native":
-                    inputs = dict(requested, validation_stations=11,
+                    inputs = dict(requested, validation_stations=native_structure.VALIDATION_STATIONS,
                         uls_combination=native_inputs["uls_expression"],
                         design_code=native_inputs["design_profile"],
                         deflection_limit_ratio=native_inputs["design_profile"]["values"]["deflection_limit_ratio"],
@@ -149,6 +154,10 @@ def register(mcp, context):
                     # must not be recorded as if Karamba/template/rule-based used them.
                     inputs = dict(request, fixed_rotations=fixed_supports, self_weight=self_weight)
                 analysis = dict(engine=method, version=__version__, inputs=inputs)
+                if method == "native" and os.environ.get("ALMOND_MODEL_PATH"):
+                    analysis["model_path"] = os.environ["ALMOND_MODEL_PATH"]
+                if archived_overlay:
+                    analysis["overlay"] = archived_overlay
                 result["run_id"] = context.retrieval_store.record_validation_run(
                     requested, result, guids, analysis=analysis,
                 )
@@ -197,15 +206,22 @@ def register(mcp, context):
         """Export the line model or return the native route's error or fallback note."""
         try:
             model = json.loads(context._send_and_receive(
-                json.dumps({"type": "structure_model", "guids": guids}).encode('utf-8'), timeout=60.0))
+                json.dumps({"type": "structure_model", "guids": guids, "strict_native": True}).encode('utf-8'), timeout=60.0))
         except ConnectionRefusedError:
             return json.dumps(error_payload("Connection refused. Is the RhinoAlmondBridge plugin loaded in Rhino?")), None
         except Exception as e:
             if timeout_message is not None and isinstance(e, socket.timeout):
                 return _model_unavailable(engine, timeout_message)
             return _model_unavailable(engine, f"The bridge could not export a structural model ({e}).")
+        if isinstance(model, dict) and model.get("error_code") == "invalid_structure_inputs":
+            if model.pop("can_fallback_to_karamba", False) is True and engine == "auto":
+                return _model_unavailable(engine, model["message"])
+            return json.dumps({**model, "execution_status": "failed"}), None
         if not isinstance(model, dict) or model.get("status") != "ok" or "members" not in model:
             return _model_unavailable(engine, "This bridge version cannot export structural models (update almondbridge).")
+        if model.get("strict_native") is not True:
+            error = error_payload("The bridge cannot verify all requested structural inputs (update almondbridge).")
+            return json.dumps({**error, "execution_status": "failed"}), None
         if model.get("shells"):
             return _model_unavailable(engine, f"The model contains {model['shells']} shell element(s), which the native frame solver does not analyse.")
         return model, None
@@ -238,14 +254,23 @@ def register(mcp, context):
             if history is not None:
                 history.update(design_profile=code.summary(),
                                uls_expression=code.uls(uls or None)[0] if code.factored else "unfactored")
-            result = native_structure.validate(reply, structure_type.lower(), load_kn, material,
-                                               fixed_supports=fixed_supports, self_weight=self_weight, span_m=span_m,
-                                               asset_loads=asset_spec, floor_loads=floor_spec,
-                                               design_basis=design_basis, uls=uls, connections=connections,
-                                               stability=stability, design_code=code, detail=detail,
-                                               fabrication=fabrication)
+            inputs = dict(fixed_supports=fixed_supports, self_weight=self_weight, asset_loads=asset_spec,
+                          floor_loads=floor_spec, design_basis=design_basis, uls=uls, connections=connections,
+                          stability=stability, design_code=code, fabrication=fabrication)
+            analysis = native_structure.DesignAnalysis(reply, load_kn, material, **inputs)
+            result = native_structure.validate(reply, structure_type.lower(), load_kn, material, span_m=span_m,
+                                               detail=detail, _analysis=analysis, **inputs)
         except ValueError as e:
             return json.dumps(error_payload(str(e))), None
+        if history is not None and result.get("execution_status") == "completed":
+            # Same solved state and stations. Saving samples must not trigger a second solve.
+            try:
+                drawing, span = native_structure.view_result(reply, load_kn, material,
+                    span_m=result["results"]["span_m"], stations=native_structure.VALIDATION_STATIONS,
+                    _analysis=analysis, **inputs)
+                history["overlay"] = {"result": drawing, "span_m": span}
+            except ValueError:
+                pass
         return result, None
 
 
@@ -256,7 +281,7 @@ def register(mcp, context):
         return json.dumps(project(design_codes.listing(), field_groups))
 
 
-    @public_tool(mcp)
+    @public_tool(mcp, errors=True)
     def visualize_structure(
         guids: list[str] | None = None,
         load_kn: float = 10.0,
@@ -267,11 +292,11 @@ def register(mcp, context):
         fixed_supports: bool = True,
         deflection_limit_ratio: float | None = None,
         span_m: float | None = None,
-        color_by: str = "displacement",
-        scale: float | None = None,
-        reveal: float = 1.0,
+        color_by: str | None = None,
+        scale: float | None = OMITTED_SCALE,
+        reveal: float | None = None,
         reanalyze: bool = True,
-        physics: bool = True,
+        physics: bool | None = None,
         display_guids: list[str] | None = None,
         title: str = "",
         clear: bool = False,
@@ -286,12 +311,29 @@ def register(mcp, context):
         design_code: str = "eurocode",
         fabrication: str = "cold_formed",
         view: str = "deflection",
+        run_id: int | None = None,
     ) -> str:
-        nonlocal native_report
-        if not clear and not guids:
+        nonlocal overlay
+        view = (view or "deflection").lower()
+        if run_id is not None and (run_id < 1 or guids is not None or clear or not reanalyze):
+            return json.dumps(error_payload("Provide a positive run_id alone to replay, without guids, clear or reanalyze:false."))
+        if not clear and reanalyze and run_id is None and not guids:
             return json.dumps(error_payload("Provide the curve (and support point) GUIDs to analyse."))
-        if color_by not in ("displacement", "utilization"):
+        if color_by is not None and color_by not in ("displacement", "utilization"):
             return json.dumps(error_payload("color_by must be 'displacement' or 'utilization'."))
+        display = {"color_by": color_by, "reveal": None if reveal is None else max(0.0, min(1.0, reveal)),
+                   "physics": physics, "title": title or None, "display_guids": display_guids}
+        display = {key: value for key, value in display.items() if value is not None}
+        if scale is not OMITTED_SCALE:
+            display["scale"] = scale
+        if not clear and not reanalyze:
+            if not overlay.get("overlay_id"):
+                return json.dumps(error_payload("Nothing to display in this session: show a result first.",
+                                                error_code="overlay_changed"))
+            draw = dict(display, type="structure_draw", expected_overlay_id=overlay["overlay_id"])
+            return _present_overlay(draw, 30.0, overlay.get("report"))
+        if run_id is not None:
+            return _show_saved_run(run_id, view, display)
         engine = (engine or "auto").lower()
         if engine not in ("auto", "native", "karamba"):
             return json.dumps(error_payload("engine must be 'auto', 'native' or 'karamba'."))
@@ -310,23 +352,15 @@ def register(mcp, context):
             "self_weight": self_weight,
             "fixed_rotations": fixed_supports,
             "deflection_limit_ratio": deflection_limit_ratio,
-            "color_by": color_by,
-            "reveal": max(0.0, min(1.0, reveal)),
             "reanalyze": reanalyze,
-            "physics": physics,
             "clear": clear,
+            **display,
         }
         if beam_diameter_mm is not None:
             request["beam_diameter_mm"] = beam_diameter_mm
             request["beam_wall_mm"] = beam_wall_mm if beam_wall_mm is not None else beam_diameter_mm / 20.0
-        if scale is not None:
-            request["scale"] = scale
         if span_m is not None:
             request["span_m"] = span_m
-        if display_guids:
-            request["display_guids"] = display_guids
-        if title:
-            request["title"] = title
         note = None
         spec = None
         floor = None
@@ -352,30 +386,6 @@ def register(mcp, context):
             spec, err = _asset_load_spec()
             if err:
                 return json.dumps(error_payload(err))
-        if not clear and not reanalyze:
-            # An established overlay is display-only regardless of who last
-            # replaced it or which engine produced it. HandleDraw errors when
-            # it was cleared elsewhere; structure_view would start a new solve.
-            draw = {k: v for k, v in request.items() if k not in ("guids", "reanalyze", "clear")}
-            draw["type"] = "structure_draw"
-            out = _bridge_call(draw, 30.0)
-            try:
-                parsed = json.loads(out)
-                if isinstance(parsed, dict) and parsed.get("status") in ("pass", "fail", "indicative"):
-                    overlay_id = parsed.pop("overlay_id", None)
-                    cached = native_report
-                    # Rhino owns one process-wide overlay; another worker or the
-                    # panel may have replaced it since this worker last solved.
-                    if overlay_id and overlay_id == cached.get("overlay_id"):
-                        _enrich_native_view(parsed, cached["report"])
-                    else:
-                        native_report = {}
-                    _view_verdict(parsed)
-                    return json.dumps(parsed)
-                native_report = {}
-            except (ValueError, TypeError):
-                pass
-            return out
         if not clear and engine != "karamba":
             draw_engine = "native" if (view or "").lower() == "buckling" else engine
             reply, note = _native_view(request, guids, engine=draw_engine, asset_spec=spec, floor_spec=floor,
@@ -383,19 +393,8 @@ def register(mcp, context):
                                        stability=stability, view=view, fabrication=fabrication)
             if reply is not None:
                 return reply
-        out = _bridge_call(request, 90.0)
-        native_report = {}
-        try:
-            parsed = json.loads(out)
-            if isinstance(parsed, dict):
-                parsed.pop("overlay_id", None)
-                if note:
-                    parsed.setdefault("warnings", []).append(note)
-                _view_verdict(parsed)
-                out = json.dumps(parsed)
-        except (ValueError, TypeError):
-            pass
-        return out
+        report = {"warnings": [note]} if note else None
+        return _present_overlay(request, 90.0, report)
 
 
     def _bridge_call(message: dict, timeout: float) -> str:
@@ -415,94 +414,99 @@ def register(mcp, context):
 
         Returns (reply_json, None) when it ran or must stop, (None, note) to fall back to Karamba."""
 
-        nonlocal native_report
         model, note = _read_structure_model(guids, engine)
         if not isinstance(model, dict):
             return model, note
         if not model["members"]:
             return json.dumps(error_payload("No curve members found for the given GUIDs.")), None
+        load, material = request["load_kn"], request["material"]
+        inputs = dict(fixed_supports=request["fixed_rotations"], self_weight=request["self_weight"],
+                      diameter_mm=request.get("beam_diameter_mm"), wall_mm=request.get("beam_wall_mm"),
+                      asset_loads=asset_spec, floor_loads=floor_spec, design_basis=design[0], uls=design[1],
+                      connections=connections, stability=stability, design_code=design[2], fabrication=fabrication)
+        analysis = native_structure.DesignAnalysis(model, load, material, **inputs)
+        validation = validation_result(native_structure.validate(
+            model, "beam", load, material, span_m=request.get("span_m"), limit_ratio=request["deflection_limit_ratio"],
+            _analysis=analysis, **inputs))
+        validation["analysis_method"] = "native"
+        metrics = validation.get("results") or {}
+        if validation["status"] == "error" or (validation.get("execution_status") == "failed" and view != "buckling"):
+            if metrics.get("stability"):
+                validation.update(stability=metrics["stability"], hint="view='buckling' draws the buckling mode.")
+            if "mechanism_nodes_m" in metrics:
+                validation["mechanism_nodes"] = len(metrics["mechanism_nodes_m"])
+            return json.dumps(validation), None
+        span = metrics.get("span_m") or request.get("span_m")
         try:
             result, span = native_structure.view_result(
-                model, request["load_kn"], request["material"], fixed_supports=request["fixed_rotations"],
-                self_weight=request["self_weight"], diameter_mm=request.get("beam_diameter_mm"),
-                wall_mm=request.get("beam_wall_mm"), span_m=request.get("span_m"), asset_loads=asset_spec,
-                floor_loads=floor_spec, design_basis=design[0], uls=design[1], connections=connections,
-                stability=stability, view=view, design_code=design[2], fabrication=fabrication)
+                model, load, material, span_m=span, view=view, _analysis=analysis, **inputs)
         except native_structure.InstabilityError as e:
-            return json.dumps({"status": "fail", "analysis_method": "native", "message": str(e),
-                               "stability": e.report, "hint": "view='buckling' draws the buckling mode."}), None
+            return json.dumps({**validation, "message": str(e), "stability": e.report,
+                               "hint": "view='buckling' draws the buckling mode."}), None
         except native_structure.fs.MechanismError as e:
-            return json.dumps({"status": "fail", "analysis_method": "native", "message": str(e),
-                               "mechanism_nodes": len(e.nodes)}), None
+            return json.dumps({**validation, "message": str(e), "mechanism_nodes": len(e.nodes)}), None
         except ValueError as e:
             return json.dumps(error_payload(str(e))), None
-        draw, reports = structure_study.draw_message(request, result, span)
-        report, floor_report, combos = reports["asset_loads"], reports["floor_loads"], reports["combinations"]
-        conn_report, stab_report, buckling = reports["connections"], reports["stability"], reports["buckling"]
-        code_report = reports["design_code"]
-        out = _bridge_call(draw, 60.0)
-        try:
-            parsed = json.loads(out)
-        except Exception:
-            return out, None
-        if isinstance(parsed, dict) and parsed.get("status") in ("pass", "fail", "indicative"):
-            overlay_id = parsed.pop("overlay_id", None)
-            enrichment = {"warnings": result["warnings"]}
-            if report is not None:
-                enrichment["asset_loads"] = report
-            if floor_report is not None:
-                enrichment["floor_loads"] = floor_report
-            if combos:
-                enrichment["combinations"] = combos
-            if conn_report:
-                enrichment["connections"] = conn_report
-            if stab_report:
-                enrichment["stability"] = stab_report
-            if code_report:
-                enrichment["design_code"] = code_report
-            enrichment["_indicative"] = bool(reports.get("indicative"))
-            if buckling:
-                enrichment["buckling"] = buckling
-            enrichment["nodes"] = len({tuple(p) for e in result["elements"] for p in (e["start_m"], e["end_m"])})
-            native_report = {"overlay_id": overlay_id, "report": enrichment} if overlay_id else {}
-            _enrich_native_view(parsed, enrichment)
-            _view_verdict(parsed)
-        elif engine != "native":
-            # a bridge without structure_draw: fall back to the Karamba overlay
+        out = _present_native(request, result, span, validation)
+        if json.loads(out).get("status") == "error" and engine != "native":
             return None, "This bridge version cannot draw native results (update almondbridge)."
-        return json.dumps(parsed), None
+        return out, None
 
 
-    def _enrich_native_view(parsed, report):
-        # Current bridge observations take precedence, including any warnings
-        # reported after the solve. Older bridges report zero native draw nodes.
-        for key, value in report.items():
-            if key == "warnings":
-                parsed[key] = list(dict.fromkeys([*parsed.get(key, []), *value]))
-            elif key == "nodes" and not parsed.get(key):
-                parsed[key] = value
-            else:
-                parsed.setdefault(key, value)
+    def _present_native(request, result, span, validation, *, run_id=None):
+        draw, reports = structure_study.draw_message(request, result, span, validation)
+        report = {key: reports[key] for key in ("asset_loads", "floor_loads", "combinations", "connections",
+                                               "stability", "buckling", "design_code") if reports[key] is not None}
+        report.update({key: validation[key] for key in ("status", "passed", "execution_status", "review_status",
+                                                        "checks", "counts") if key in validation})
+        report["warnings"] = validation.get("warnings", result.get("warnings", []))
+        for key in ("max_displacement_mm", "deflection_limit_mm"):
+            if key in draw["result"]:
+                report[key] = draw["result"][key]
+        if run_id is not None:
+            report["run_id"] = run_id
+        return _present_overlay(draw, 60.0, report)
 
 
-    def _view_verdict(parsed):
-        status = parsed.get("status")
-        if status not in {"pass", "fail", "indicative"}:
-            return
-        indicative = parsed.pop("_indicative", False) or status == "indicative"
-        if indicative and parsed.get("status") == "pass":
-            parsed["status"] = "indicative"
-        if parsed.get("buckling"):
-            # Elastic mode amplitude has no physical deflection magnitude.
-            stable = parsed["buckling"]["alpha_cr"] > 1.0
-            # Stability alone cannot supply an unsupported material capacity verdict.
-            if not stable:
-                parsed["status"] = "fail"
-            parsed.pop("max_displacement_mm", None)
-        if parsed.get("analysis_method") == "native" and "max_displacement_mm" not in parsed:
-            for element in parsed.get("elements", []):
-                element.pop("max_displacement_mm", None)
-        parsed["passed"] = None if parsed["status"] == "indicative" else parsed["status"] == "pass"
+    def _show_saved_run(run_id, view, display):
+        runs = context.retrieval_store.list_validation_runs(run_id=run_id)
+        if not runs:
+            return json.dumps(error_payload(f"No structural validation run with ID {run_id} in this project.",
+                                            error_code="run_not_found"))
+        try:
+            request, drawing, span, saved = replay.saved_view(runs[0], view, os.environ.get("ALMOND_MODEL_PATH"))
+        except replay.Unavailable as exc:
+            return json.dumps(error_payload(f"Run {run_id}: {exc}", error_code="run_not_replayable"))
+        return _present_native({**request, **display}, drawing, span, saved, run_id=run_id)
+
+
+    def _present_overlay(draw, timeout, report):
+        nonlocal overlay
+        try:
+            parsed = json.loads(_bridge_call(draw, timeout))
+        except (ValueError, TypeError):
+            parsed = None
+        if not isinstance(parsed, dict):
+            return json.dumps(error_payload("The bridge returned an invalid overlay response."))
+        if parsed.get("status") in DRAWN_STATES:
+            overlay_id = parsed.pop("overlay_id", None)
+            if draw.get("expected_overlay_id") and draw["expected_overlay_id"] != overlay_id:
+                overlay = {}
+                return json.dumps(error_payload("The active overlay was replaced; show a result first.",
+                                                error_code="overlay_changed"))
+            parsed.setdefault("passed", None if parsed["status"] == "indicative" else parsed["status"] == "pass")
+            if report:
+                warnings = list(dict.fromkeys([*parsed.get("warnings", []), *report.get("warnings", [])]))
+                parsed.update(report, warnings=warnings)
+            if parsed.get("buckling"):
+                # A mode shape has arbitrary amplitude, independent of the run's verdict.
+                parsed.pop("max_displacement_mm", None)
+                for element in parsed.get("elements", []):
+                    element.pop("max_displacement_mm", None)
+            overlay = {"overlay_id": overlay_id, "report": report} if overlay_id else {}
+        elif parsed.get("status") == "cleared" or parsed.get("error_code") == "overlay_changed":
+            overlay = {}
+        return json.dumps(parsed)
 
 
     def _render_validation_report(runs: list[dict]) -> str:
@@ -532,44 +536,58 @@ def register(mcp, context):
             "Native validation returns the selected design code, combinations and limits.",
             "PASS means the configured checks passed; it is not a structural safety certification.",
             "FAIL means a configured check failed; consult its verdict and warnings.",
-            "**INDICATIVE** means the analysis completed without a material capacity verdict;",
-            "it is neither PASS nor FAIL. Consult each run's verdict and warnings.",
+            "PARTIAL PASS means at least one configured check passed and another needs review.",
+            "UNREVIEWED means no configured check was confirmed. Earlier reports may say INDICATIVE.",
             "The applied load defaults to **10 kN** unless load_kn is given.",
             "",
             "## Runs",
             "",
-            "| # | when (UTC) | type | method | confidence | span m | defl mm | limit mm | util | reactions kN | members | result |",
-            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| # | when (UTC) | type | method | confidence | span m | defl mm | limit mm | util | reactions kN | input objects | members | supports | solver elements | result |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
         for run in runs:
+            counts = validation_counts(run)
+            metrics = validation_result(run.get("result") or {}).get("results", run if run.get("result") is None else {})
+            metric_text = [f"{metrics[key]:.6g}" if isinstance(metrics.get(key), (int, float)) else "—"
+                           for key in ("span_m", "max_deflection_mm", "deflection_limit_mm", "utilization_ratio", "reactions_kn")]
             lines.append(
                 f"| {run['id']} | {run['ran_at'][:16].replace('T', ' ')} "
                 f"| {run['structure_type']} | {run['analysis_method']} "
-                f"| {run['confidence']} | {run['span_m']:.1f} "
-                f"| {run['max_deflection_mm']:.2f} | {run['deflection_limit_mm']:.1f} "
-                f"| {run['utilization_ratio']:.2f} | {run['reactions_kn']:.2f} "
-                f"| {run['member_count']} | {run['status'].upper()} |"
+                f"| {run['confidence']} | {' | '.join(metric_text)} "
+                f"| {counts['input_objects']} | {counts.get('members', '—')} | {counts.get('supports', '—')} "
+                f"| {counts.get('solver_elements', '—')} | {_stored_review(run)} |"
             )
         lines.append("")
         lines.append("## Run details")
         for run in runs:
+            saved = run.get("result") or {}
+            counts = validation_counts(run)
             lines += [
                 "",
                 f"### Run {run['id']} — {run['structure_type']}, "
-                f"{run['analysis_method']} ({run['status'].upper()})",
+                f"{run['analysis_method']} ({_stored_review(run)})",
                 "",
-                f"- input: {run['member_count']} object(s), load {run['load_kn']:.1f} kN, "
+                f"- input: {counts['input_objects']} object(s), load {run['load_kn']:.1f} kN, "
                 f"material {run['material']}",
                 f"- verdict: {run['verdict']}",
             ]
+            if saved.get("execution_status"):
+                lines.append(f"- calculation: {saved['execution_status']}")
+            for check in saved.get("checks") or []:
+                outcome = check["status"].replace("_", " ").upper()
+                measurements = ""
+                if "value" in check:
+                    measurements = f" ({check['value']:.6g} {check['unit']}; limit {check['limit']:.6g} {check['unit']})"
+                lines.append(f"- {check['id']}: {outcome}{measurements} — {check['reason']}")
             if run["warnings"]:
                 lines.append("- warnings:")
                 lines += [f"  - {w}" for w in run["warnings"]]
             if run.get("analysis") is None:
                 lines.append("- applied analysis inputs: unknown (legacy history did not record them)")
             else:
+                analysis = {key: value for key, value in run["analysis"].items() if key != "overlay"}
                 lines += ["- applied analysis inputs:", "", "```json",
-                          json.dumps(run["analysis"], ensure_ascii=False, indent=2), "```"]
+                          json.dumps(analysis, ensure_ascii=False, indent=2), "```"]
         lines += [
             "",
             "## Reading the numbers",
@@ -586,6 +604,11 @@ def register(mcp, context):
             "",
         ]
         return "\n".join(lines)
+
+
+    def _stored_review(run):
+        status = (run.get("result") or {}).get("review_status") or run["status"]
+        return status.replace("_", " ").upper()
 
 
     @public_tool(mcp)

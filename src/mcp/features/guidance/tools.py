@@ -26,12 +26,13 @@ def register(mcp, context):
         category: str = "",
         material: str = "",
         structure_type: str = "",
+        system_id: str = "",
         span_m: float = 0.0,
         include_reference_data: bool = False, field_groups: list[str] | None = None) -> str:
         validate_field_groups(field_groups, GROUPS)
         systems = context.construction_library.list(
             category=category, query=query, material=material,
-            structure_type=structure_type)
+            structure_type=structure_type, system_id=system_id)
         payload: dict = {
             "total": len(systems),
             "source": context.construction_library.source,
@@ -40,7 +41,6 @@ def register(mcp, context):
         for system in systems:
             card = dict(system)
             card["construction_detail"] = system["name"]
-            card["construction_reference"] = {"kind": "construction_system", "id": system["system_id"]}
             if span_m > 0:
                 lo, hi = system["span_range_m"]
                 if hi > 0:

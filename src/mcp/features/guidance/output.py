@@ -3,7 +3,7 @@ from almond_mcp.query_output import select_fields, requires_full_evidence
 
 GROUPS = {
     "rules": {"span_range_m", "span_axis", "typical_spacing_m", "depth_rules", "depth_guidance", "elements",
-              "construction_notes", "render_material_ids", "construction_detail", "construction_reference"},
+              "construction_notes", "render_material_ids", "construction_detail"},
     "narrative": {"narrative", "urban_role", "precedents", "related_construction_systems"},
     "source": {"source", "bci_ref", "gha_ref", "url", "urls", "license", "access", "formats", "reference"},
     "metadata": {"tags", "structure_types", "notes", "description"},

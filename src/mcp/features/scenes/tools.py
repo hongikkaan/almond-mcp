@@ -32,7 +32,7 @@ def register(mcp, context):
         validate_field_groups(field_groups, SCENE_GROUPS)
         try:
             result = context.retrieval_store.list_scenes(name, file_name, limit, offset)
-            result["scenes"] = [select_fields(scene, field_groups, {"scene_id", "name"}, SCENE_GROUPS)
+            result["scenes"] = [select_fields(scene, field_groups, {"scene_id", "name", "description"}, SCENE_GROUPS)
                                 for scene in result["scenes"]]
             return json.dumps({"status": "success", **result}, ensure_ascii=False)
         except ValueError as exc:
@@ -40,11 +40,12 @@ def register(mcp, context):
 
     @public_tool(mcp)
     @holon_output
-    def create_design_scene(name: str, units: str = "mm", file_name: str = "") -> str:
+    def create_design_scene(name: str, units: str = "mm", file_name: str = "", description: str = "") -> str:
         try:
             return json.dumps({
                 "status": "success",
-                "scene": compact_ack(context.retrieval_store.create_scene(name=name, units=units, file_name=file_name), ACK_FIELDS),
+                "scene": compact_ack(context.retrieval_store.create_scene(
+                    name=name, units=units, file_name=file_name, description=description), ACK_FIELDS),
             })
         except Exception as exc:
             return json.dumps(error_payload(str(exc)))
@@ -59,13 +60,16 @@ def register(mcp, context):
         if not scene:
             return json.dumps(error_payload(f"Unknown scene_id: {scene_id}"))
         return json.dumps({"status": "success", "scene": select_fields(scene, field_groups,
-            {"name", "units", "revision", "components", "objects", "direct_objects"}, SCENE_GROUPS)})
+            {"name", "description", "units", "revision", "components", "objects", "direct_objects", "direct_holons"},
+            SCENE_GROUPS)})
 
     @public_tool(mcp)
     @holon_output
-    def update_design_scene(scene_id: str, file_name: str | None = None) -> str:
+    def update_design_scene(scene_id: str, file_name: str | None = None,
+                            name: str | None = None, description: str | None = None) -> str:
         try:
-            return json.dumps({"status": "success", "scene": compact_ack(context.retrieval_store.update_scene(scene_id, file_name), ACK_FIELDS)})
+            scene = context.retrieval_store.update_scene(scene_id, file_name, name=name, description=description)
+            return json.dumps({"status": "success", "scene": compact_ack(scene, ACK_FIELDS)})
         except Exception as exc:
             return json.dumps(error_payload(str(exc)))
 

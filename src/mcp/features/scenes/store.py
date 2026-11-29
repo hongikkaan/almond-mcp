@@ -7,6 +7,9 @@ import uuid
 from almond_mcp.store_common import _utc_now
 
 
+UNTITLED_SCENE = "Untitled scene"
+
+
 class ScenesStore:
     """Scene metadata, membership overrides and live object observations."""
 
@@ -24,7 +27,8 @@ class ScenesStore:
                 if match is not None:
                     file_name = match["file_name"]
             rows = connection.execute(
-                "WITH matched AS (SELECT scene_id, name, COALESCE(file_name,'') AS file_name, units, revision, created_at, updated_at FROM _scene_records "
+                "WITH matched AS (SELECT scene_id, name, description, COALESCE(file_name,'') AS file_name, "
+                "units, revision, created_at, updated_at FROM _scene_records "
                 "WHERE (? = '' OR instr(lower(name), lower(?)) > 0) "
                 "AND (? = '' OR file_name = ?)), "
                 "page AS (SELECT * FROM matched ORDER BY name COLLATE NOCASE, scene_id LIMIT ? OFFSET ?) "
@@ -38,9 +42,12 @@ class ScenesStore:
         return {"scenes": scenes, "total": total, "limit": limit, "offset": offset,
                 "truncated": offset + len(scenes) < total}
 
-    def create_scene(self, name: str, units: str = "mm", file_name: str = "") -> dict[str, Any]:
+    def create_scene(self, name: str, units: str = "mm", file_name: str = "",
+                     *, description: str = "") -> dict[str, Any]:
         if not isinstance(file_name, str):
             raise ValueError("file_name must be a string.")
+        if not isinstance(description, str):
+            raise ValueError("description must be a string.")
         units = units.lower().strip()
         if units not in {"mm", "cm", "m", "in", "ft"}:
             raise ValueError("units must be mm, cm, m, in, or ft.")
@@ -51,36 +58,46 @@ class ScenesStore:
             selected = self._project_file_reference(connection, file_name)
             connection.execute(
                 """
-                INSERT INTO scenes(scene_id, name, units, revision, created_at, updated_at, file_name)
-                VALUES (?, ?, ?, 0, ?, ?, ?)
+                INSERT INTO scenes(scene_id, name, description, units, revision, created_at, updated_at, file_name)
+                VALUES (?, ?, ?, ?, 0, ?, ?, ?)
                 """,
-                (scene_id, name.strip() or "Untitled scene", units, now, now, selected),
+                (scene_id, name.strip() or UNTITLED_SCENE, description, units, now, now, selected),
             )
         return self.get_scene(scene_id)
 
-    def update_scene(self, scene_id: str, file_name: str | None = None) -> dict[str, Any]:
-        if file_name is not None and not isinstance(file_name, str):
-            raise ValueError("file_name must be a string.")
+    def update_scene(self, scene_id: str, file_name: str | None = None, *,
+                     name: str | None = None, description: str | None = None) -> dict[str, Any]:
+        for field, value in (("name", name), ("description", description), ("file_name", file_name)):
+            if value is not None and not isinstance(value, str):
+                raise ValueError(f"{field} must be a string.")
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            row = connection.execute("SELECT file_name FROM _scene_records WHERE scene_id = ?", (scene_id,)).fetchone()
+            row = connection.execute("SELECT name, description, file_name FROM scenes WHERE scene_id = ?",
+                                     (scene_id,)).fetchone()
             if row is None:
                 raise KeyError(f"Unknown scene_id: {scene_id}")
-            selected = row['file_name'] if file_name is None else self._project_file_reference(connection, file_name)
-            if row['file_name'] != selected:
-                connection.execute('UPDATE scenes SET file_name=? WHERE scene_id=?',(selected,scene_id))
-                self._record_revision(connection,scene_id,'update_scene',{'file_name':selected or ""})
+            selected = {
+                "name": row["name"] if name is None else name.strip() or UNTITLED_SCENE,
+                "description": row["description"] if description is None else description,
+                "file_name": row["file_name"] if file_name is None else self._project_file_reference(connection, file_name),
+            }
+            patch = {key: value for key, value in selected.items() if value != row[key]}
+            if patch:
+                connection.execute("UPDATE scenes SET name=:name, description=:description, file_name=:file_name "
+                                   "WHERE scene_id=:scene_id", dict(selected, scene_id=scene_id))
+                if "file_name" in patch and patch["file_name"] is None:
+                    patch["file_name"] = ""
+                self._record_revision(connection, scene_id, "update_scene", patch)
         return self.get_scene(scene_id)
 
 
     def get_scene(self, scene_id: str) -> dict[str, Any] | None:
         with self._connect() as connection:
-            scene = connection.execute(
-                "SELECT * FROM _scene_records WHERE scene_id = ?",
-                (scene_id,),
-            ).fetchone()
+            connection.execute("BEGIN")
+            scene = connection.execute("SELECT * FROM _scene_records WHERE scene_id = ?", (scene_id,)).fetchone()
             if not scene:
                 return None
+            direct_holons = self._direct_scene_holons(connection, scene_id)
             component_count = connection.execute(
                 "SELECT COUNT(*) FROM _scene_component_refs WHERE scene_id = ?", (scene_id,)
             ).fetchone()[0]
@@ -93,9 +110,11 @@ class ScenesStore:
             """, (scene_id,)).fetchone()[0]
             direct_count = connection.execute("SELECT COUNT(*) FROM scene_object_membership WHERE scene_id=? AND included=1", (scene_id,)).fetchone()[0]
             has_overrides = connection.execute("SELECT 1 FROM scene_object_membership WHERE scene_id=? LIMIT 1", (scene_id,)).fetchone() is not None
-        return dict(scene_id=scene['scene_id'], name=scene['name'], file_name=scene['file_name'] or "",
+        return dict(scene_id=scene['scene_id'], name=scene['name'], description=scene['description'],
+                    file_name=scene['file_name'] or "",
                     units=scene['units'],revision=int(scene['revision']),components=component_count,
-                    objects=None if has_overrides else object_count, direct_objects=direct_count, live_verified=False,updated_at=scene['updated_at'])
+                    objects=None if has_overrides else object_count, direct_objects=direct_count,
+                    direct_holons=direct_holons, live_verified=False,updated_at=scene['updated_at'])
 
     def _scene_group_objects(self, scene_id, model_path='', native_inspect=None):
         """Read members of semantic groups from Rhino; never register individual objects."""
@@ -182,11 +201,12 @@ class ScenesStore:
         # Group members are observed live: never infer membership from cached counts.
         group = {o['rhino_guid'] for o in self._scene_group_objects(scene_id, model_path, native_inspect)}
         distinct = list(dict.fromkeys(guid for _, guid in valid))
-        _, missing = native_objects(model_path, distinct if add else [])
         already = []
         with self._connect() as connection:
             connection.execute('BEGIN IMMEDIATE')
             self._component_scene_ids(connection, [scene_id])
+            # Duplicate removal holds the same reservation through native Delete.
+            _, missing = native_objects(model_path, distinct if add else [])
             file_row = connection.execute('SELECT file_name FROM _project_file_locations WHERE model_path=?', (model_path,)).fetchone()
             file_name = file_row['file_name'] if file_row else None
             refs = {} if file_name is None else {r['rhino_guid']: bool(r['included']) for r in connection.execute(
@@ -215,3 +235,15 @@ class ScenesStore:
             if changed:
                 self._record_revision(connection, scene_id, 'add_scene_objects' if add else 'remove_scene_objects', {'changed_count': changed})
         return {'failed_indices': sorted(failed), ('already_present_indices' if add else 'already_absent_indices'): already}
+
+    def _direct_scene_refs(self, connection, model_path, object_ids):
+        """Read direct Scene references, excluding negative membership overrides."""
+        result = {key: [] for key in object_ids}
+        for identity in result:
+            rows = connection.execute("""SELECT s.scene_id, s.name FROM scene_object_membership m
+                JOIN _project_file_locations l ON l.file_name=m.file_name
+                JOIN _scene_records s ON s.scene_id=m.scene_id
+                WHERE l.model_path=? AND m.rhino_guid=? AND m.included=1
+                ORDER BY s.name COLLATE NOCASE, s.scene_id""", (model_path, identity))
+            result[identity] = [dict(row) for row in rows]
+        return result

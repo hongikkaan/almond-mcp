@@ -28,6 +28,7 @@ def create_server(
     execute_source: Callable[..., dict] | None = None,
     exchange_reports: Callable[[], ExchangeReports] | None = None,
 ) -> ServerApplication:
+    from almond_mcp.features.assets.category_menu import AssetCategoryMenu
     from almond_mcp.features.assets.library_index import AssetLibraryIndexer
     from almond_mcp.features.drawings.library import DrawingRecipeIndexer
     from almond_mcp.features.exchange.tools import local_exchange_reports
@@ -84,4 +85,5 @@ def create_server(
     mcp = FastMCP("Almond")
     for module in FEATURE_MODULES:
         import_module(module).register(mcp, features)
+    mcp.add_middleware(AssetCategoryMenu(library_dirs))
     return ServerApplication(mcp, features)

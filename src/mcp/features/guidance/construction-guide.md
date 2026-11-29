@@ -37,14 +37,14 @@ Every parameter is itemized with its exact BCI section title and page in the gen
 ## The workflow
 
 ```
-research_01-get_construction_guidance tool(material="Wood", structure_type="beam", span_m=4.5)
+research_01-get_construction_guidance tool(material="Wood", structure_type="beam", span_m=4.5, field_groups=["rules"])
         │  pick a system; size members from depth/spacing rules
         ▼
 script_02-run_rhino tool          — generate members at real sections/spacings
         ▼
 model_01-assign_material tool(guids, "wood-oak",
-                floor="2F", structural_role="joist",
-                construction_reference={"kind": "construction_system", "id": "wood-joist-floor"})
+                floor="2F", structural_role="joist", category="floor",
+                construction_system="wood-joist-floor")
         │  applies material and the supported metadata described below
         ▼
 analysis_02-validate_structure tool(guids, "beam", load_kn, "Wood")
@@ -68,15 +68,17 @@ analysis_02-validate_structure tool(guids, "beam", load_kn, "Wood")
 
 `model_01-assign_material` tool places objects on the material layer (default `M::<category>::<material_id>`) and assigns the render material ByLayer. Only newly created layers receive recipe settings. The required `floor` and `structural_role` are stored in attributes UserDictionary (`Floor`) and User Text (`structural_role`). An empty input preserves an existing value or creates a blank when the key is missing. Existing lowercase `floor` User Text is preserved.
 
-Omitting `construction_detail` or `construction_reference` preserves each key's prior state. An explicit `""` writes a zero-length value. A nonempty reference uses the construction system kind and catalog ID. `attach_metadata` also records `material_id` in User Text.
+Assignment records `material_id` in object attribute User Text. Omitting `construction_detail` preserves an existing value and creates a zero-length value if the key is missing. An explicit `""` clears the detail to a zero-length value. `construction_system` stores the library `system_id`. Omitting it or passing `""` preserves the prior state. `category` stores the chosen library category and omission preserves the prior state. Use `elements[].role` as a guide for the free-text `structural_role`.
+
+Read or filter the object attribute User Text with `inspect_02-get_objects` tool. Pass the observed `construction_system` to the `system_id` parameter of `research_01-get_construction_guidance` tool for an exact lookup. Existing `construction_reference` values remain available by their original key.
 
 Material assignment and archive placement share the PBR implementation. Archive recipes with hash-suffixed names reuse exact names. Imports of existing generated assets restore their materials and use the specified placement layer. Catalog reads and plugin startup create no modeling state.
 
-MCP requires Bridge capabilities `modeling_materials=2`, `material_assignment_metadata=3` and `material_layer_assignment=1` before dispatching assignment. A new Rhino process loads a rebuilt Bridge.
+MCP requires Bridge capabilities `modeling_materials=2`, `material_assignment_metadata=4` and `material_layer_assignment=1` before dispatching assignment. A new Rhino process loads a rebuilt Bridge.
 
-`metadata_library.json` is a reference for shared modeling metadata names and storage types. The material assignment tool owns its input validation and accepts floor, construction-detail label, typed construction reference and structural role. The construction detail is free text. Component identities, group bindings, Scene context and semantic children live in the document-private registry described by the [Component contract](../components/SPEC.md), not in newly written object stamps. Necessary stable material IDs, asset provenance and licensing fields are retained where real consumers need them. New assignments stop duplicating material name/category, UE slot and PBR channels onto object user strings: native materials hold the visual values. Existing unrelated user strings are preserved. Legacy key names remain documented for reading existing files, not as a list of required new stamps.
+`metadata_library.json` documents shared metadata names and storage types. Component identities, group bindings, Scene context and semantic children live in the document-private registry described by the [Component contract](../components/SPEC.md). Native render materials hold the visual values. The object's construction category and material layer category are independent. Existing unrelated and legacy User Text entries are preserved.
 
-The existing construction catalog contains preliminary construction systems, not verified detail drawings. A human-readable construction label and a typed stable source reference are stored separately. A system ID is not relabeled as a certified detail ID. Floor values are supplied, not inferred from names or layer strings. Metadata updates do not erase unrelated user keys.
+The construction catalog provides preliminary guidance. The object stores the human-readable construction detail and the stable system ID separately. The caller supplies the object's floor value.
 
 ## Companion narration
 

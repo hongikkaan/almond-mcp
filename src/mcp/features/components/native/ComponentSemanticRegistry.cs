@@ -29,9 +29,22 @@ namespace RhinoAlmondBridge
             "almond:semantic_registry/v1", _ => new Dictionary<string, object> {
                 ["records"] = new JObject(), ["problems"] = new JArray(), ["initialized"] = false }));
 
-        internal static JObject Records(RhinoDoc doc, JArray seeds = null)
+        internal static JObject Records(RhinoDoc doc, JArray seeds = null) => LoadRecords(doc, Data(doc), seeds);
+
+        internal static JObject Snapshot(RhinoDoc doc, JArray seeds, out bool complete)
         {
-            var state = Data(doc);
+            // Duplicate review must neither initialize nor seed the registry persisted on save.
+            var initial = Data(doc);
+            var detached = new DocumentData(new Dictionary<string, object> {
+                ["records"] = initial.Records.DeepClone(), ["problems"] = initial.Problems.DeepClone(),
+                ["initialized"] = initial.Initialized });
+            var records = LoadRecords(doc, detached, seeds);
+            complete = detached.Problems.Count == 0;
+            return records;
+        }
+
+        private static JObject LoadRecords(RhinoDoc doc, DocumentData state, JArray seeds)
+        {
             if (!state.Initialized)
             {
                 // Migration only reads existing attributes. A bad legacy host is isolated;
@@ -119,8 +132,8 @@ namespace RhinoAlmondBridge
                 throw new ArgumentException("A semantic registration needs a stable Component handle.");
             if (!Guid.TryParse((string)record["rhino_group_id"], out Guid group) || group == Guid.Empty)
                 throw new ArgumentException("A semantic registration needs a persistent group GUID.");
-            var scenes = Strings(record["scene_ids"], false);
-            var children = Strings(record["child_component_ids"] ?? new JArray(), true);
+            var scenes = Strings(record["scene_ids"]);
+            var children = Strings(record["child_component_ids"] ?? new JArray());
             return new JObject {
                 ["component_id"] = id, ["rhino_group_id"] = group.ToString("D"),
                 ["name"] = (string)record["name"] ?? id,
@@ -129,9 +142,9 @@ namespace RhinoAlmondBridge
             };
         }
 
-        internal static string[] Strings(JToken value, bool allowEmpty)
+        internal static string[] Strings(JToken value)
         {
-            if (!(value is JArray values) || (!allowEmpty && values.Count == 0) ||
+            if (!(value is JArray values) ||
                 values.Any(v => v.Type != JTokenType.String || String.IsNullOrWhiteSpace((string)v)))
                 throw new ArgumentException("Expected distinct nonempty string handles.");
             var result = values.Values<string>().ToArray();

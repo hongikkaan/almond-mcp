@@ -6,6 +6,17 @@ import sys
 from pathlib import Path
 
 
+def asset_categories(records) -> tuple[str, ...]:
+    """Report registered spellings, keeping the first spelling per category."""
+    categories = {}
+    for record in records:
+        category = record.get("category")
+        if isinstance(category, str) and category.strip():
+            category = category.strip()
+            categories.setdefault(category.casefold(), category)
+    return tuple(categories[key] for key in sorted(categories))
+
+
 class AssetLibraryIndexer:
     """Indexes one controlled asset manifest and resolves safe local files."""
 
