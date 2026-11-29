@@ -42,15 +42,26 @@ def validate_filters(filters):
     for key, value in result.items():
         if isinstance(value, dict) and not value:
             raise ValueError(f"filters.{key} requires include or exclude.")
-    group = result.get("group", {})
-    for side in ("include", "exclude"):
-        mode = side + "_mode"
-        if len(group.get(side, [])) > 1:
-            if mode not in group:
-                raise ValueError(f"Multiple filters.group.{side} values require {mode}=any or all.")
-        elif mode in group:
-            raise ValueError(f"filters.group.{mode} is valid only with multiple {side} values.")
+    for key in ("group", "user_text", "user_dictionary"):
+        sides = result.get(key)
+        if not isinstance(sides, dict):
+            continue
+        for side in ("include", "exclude"):
+            mode = side + "_mode"
+            if len(sides.get(side, [])) > 1:
+                if mode not in sides:
+                    raise ValueError(f"Multiple filters.{key}.{side} values require {mode}=any or all.")
+            elif mode in sides:
+                raise ValueError(f"filters.{key}.{mode} is valid only with multiple {side} values.")
     return result
+
+
+def metadata_terms(conditions):
+    if isinstance(conditions, list):
+        yield from conditions
+    elif isinstance(conditions, dict):
+        yield from conditions.get("include", ())
+        yield from conditions.get("exclude", ())
 
 
 def query(send, *, scope, ids, filters, include_geometry, offset, limit, expected_model_path,
@@ -144,6 +155,12 @@ def query(send, *, scope, ids, filters, include_geometry, offset, limit, expecte
             required_version = 7
         if any(key in filters.get("group", {}) for key in ("include_mode", "exclude_mode")):
             required_version = 8
+        shows_text = "user_text" in (fields or [])
+        text_terms = metadata_terms(filters.get("user_text"))
+        dictionary_terms = metadata_terms(filters.get("user_dictionary"))
+        if (shows_text or any("any_of" not in term or "" in term["any_of"] for term in text_terms)
+                or any("any_of" not in term for term in dictionary_terms)):
+            required_version = 9
         raw = dispatch(send, payload, expected_model_path, required_version=required_version)
         value = json.loads(raw)
         if isinstance(value, dict):

@@ -16,6 +16,8 @@ namespace RhinoAlmondBridge
 {
     public class FurnitureAssetManager
     {
+        internal const string FloorCapability = "drawing_asset_instance_floor";
+
         private readonly string _libraryRoot;
         private readonly string _layerPath;
         private readonly string _blockPrefix;
@@ -111,7 +113,7 @@ namespace RhinoAlmondBridge
                     {
                         result.ErrorCode = "asset_needs_refresh";
                         result.NeedsRefresh = true;
-                        result.Message = "The 3DM differs from its registered measurements. Call refresh_asset(asset_id) before placement.";
+                        result.Message = "The 3DM differs from its registered measurements. Call the asset_03-refresh tool before placement.";
                         return result;
                     }
                     using (var source = File3dm.Read(fullPath))
@@ -127,6 +129,17 @@ namespace RhinoAlmondBridge
                 var definition = FindDefinition(doc, definitionName);
                 if (linkedModel && definition != null)
                     RequireLinkedDefinition(definition, fullPath, sourceUnits);
+                // Verify the Floor value on detached attributes before changing the document.
+                var attributes = BuildInstanceAttributes(request);
+                if (request.Floor != null)
+                {
+                    if (!linkedModel)
+                    {
+                        throw new ArgumentException("Floor applies only to 3D model assets.");
+                    }
+                    MaterialFloor.Write(attributes, request.Floor);
+                }
+
                 if (!commandUndo)
                 {
                     undoRecord = doc.BeginUndoRecord($"Place {_displayName}");
@@ -171,7 +184,7 @@ namespace RhinoAlmondBridge
                     Transform.Rotation(angleRadians, Vector3d.ZAxis, Point3d.Origin) *
                     Transform.Scale(Point3d.Origin, request.Scale * unitScale);
 
-                var attributes = BuildInstanceAttributes(doc, request);
+                attributes.LayerIndex = DocumentLayers.Ensure(doc, _layerPath);
                 if (linkedModel)
                 {
                     attributes.SetUserString("almond.asset_source", fullPath);
@@ -181,15 +194,20 @@ namespace RhinoAlmondBridge
                 if (objectId == Guid.Empty)
                     throw new InvalidOperationException($"Rhino failed to create the {_displayName} block instance.");
 
+                result.ObjectGuid = objectId.ToString();
                 doc.Views.Redraw();
                 var placedObject = doc.Objects.FindId(objectId);
+                if (request.Floor != null && (placedObject == null || !MaterialFloor.Matches(placedObject.Attributes, request.Floor)))
+                {
+                    throw new InvalidOperationException("Rhino did not retain the instance Floor. Inspect the placed object before retrying.");
+                }
+
                 BoundingBox bounds = placedObject?.Geometry?.GetBoundingBox(true) ?? BoundingBox.Empty;
 
                 result.Status = "success";
                 result.Message = definitionCreated
                     ? $"{_displayName} imported and placed as a new block definition."
                     : $"{_displayName} placed using the existing block definition.";
-                result.ObjectGuid = objectId.ToString();
                 result.BlockDefinition = definition.Name;
                 result.DefinitionCreated = definitionCreated;
                 result.Bounds = BoundsPayload.FromBoundingBox(bounds);
@@ -559,16 +577,9 @@ namespace RhinoAlmondBridge
             return null;
         }
 
-        private ObjectAttributes BuildInstanceAttributes(
-            RhinoDoc doc,
-            FurniturePlacementRequest request)
+        private ObjectAttributes BuildInstanceAttributes(FurniturePlacementRequest request)
         {
-            int layerIndex = DocumentLayers.Ensure(doc, _layerPath);
-            var attributes = new ObjectAttributes
-            {
-                Name = request.Name ?? request.AssetId,
-                LayerIndex = layerIndex
-            };
+            var attributes = new ObjectAttributes { Name = request.Name ?? request.AssetId };
             attributes.SetUserString("asset_id", request.AssetId ?? "");
             attributes.SetUserString("almond.asset_type", _assetType);
             attributes.SetUserString("almond.metadata", request.Metadata?.ToString(Formatting.None) ?? "{}");
@@ -628,6 +639,9 @@ namespace RhinoAlmondBridge
 
         [JsonProperty("metadata")]
         public JObject Metadata { get; set; }
+
+        [JsonProperty("floor")]
+        internal string Floor { get; set; }
     }
 
     public class FurniturePlacementResult

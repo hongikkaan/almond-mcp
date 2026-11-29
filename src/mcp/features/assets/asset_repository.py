@@ -134,7 +134,7 @@ class AssetRepository:
                               drawing_status="missing", drawing_ready=False)
                 if conversion:
                     record.update(source_file=model, model=None, available=False,
-                                  next_tool="prepare_drawing_asset", conversion_target="3dm")
+                                  conversion_target="3dm")
                 captured = ((asset.get("geometry_source") or {}).get("parameters") or {}).get("captured_generation")
                 if captured and library == "generated":
                     record["generation_image"] = self.file(library, captured.get("input_image_file"))
@@ -158,10 +158,14 @@ class AssetRepository:
                             for fmt_name in ("svg", "dxf"):
                                 view[fmt_name] = self.add_package_file(package_library, package, rep[fmt_name], hashes)
                             views.append(view)
+                        sheets = []
+                        for scale in drawing.get("scales", []):
+                            url = self.add_package_file(package_library, package, f"sheet-A3-1-{scale}.svg", hashes)
+                            if url:
+                                sheets.append({"scale": scale, "svg": url})
                         record["drawing"] = {
                             "record": drawing_url, "views": views,
-                            "sheets": [{"scale": s, "svg": self.add_package_file(package_library, package, f"sheet-A3-1-{s}.svg", hashes)}
-                                       for s in drawing.get("scales", [])],
+                            "sheets": sheets,
                             "dimensions": self.add_package_file(package_library, package, "dimensions.json", hashes),
                             "source": _public_metadata(drawing.get("source", {})),
                         }

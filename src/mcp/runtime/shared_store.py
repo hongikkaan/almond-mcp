@@ -16,7 +16,7 @@ import time
 import uuid
 from types import MappingProxyType
 from almond_mcp.features.planning.output import STEP_HANDOFF_FIELDS
-from almond_mcp.managed_paths import VERBATIM_FIELDS, project_path, relative_output
+from almond_mcp.managed_paths import ASSET_LIBRARY_PATHS, VERBATIM_FIELDS, project_path, relative_output
 from almond_mcp.tool_response import error_payload, transform_response
 from almond_mcp.public_names import internal_tool_name
 from storage_cleanup import plain_descendant, process_identity_alive, remove_owned_tree, rhinocode_settled
@@ -36,18 +36,17 @@ from native_request import RequestBatch
 NATIVE_ONLY_TOOLS = frozenset({
     "execute_rhino_script", "capture_conditioning_pass", "save_rhino_document",
     "get_rhino_context", "get_defined_viewcapture", "get_current_viewcapture", "analyze_block_reculviely",
-    "get_objects", "get_object_intersections", "capture_rhino_inspection", "edit_planar_face", "edit_planar_faces",
+    "get_objects", "get_object_intersections", "capture_rhino_inspection", "edit_planar_faces",
     "resolve_object_intersection",
-    "prepare_drawing_asset",
 })
 # These tools need the selected Plan even when their implementation uses only
 # native/files. Keep its DB gate until dispatch/completion and artifact fencing.
 WORKSPACE_NATIVE_TOOLS = frozenset({"execute_rhino_script", "capture_conditioning_pass",
     "get_defined_viewcapture", "get_current_viewcapture", "capture_rhino_inspection",
-    "resolve_object_intersection", "prepare_drawing_asset"})
+    "resolve_object_intersection"})
 BINDING_TOOLS = frozenset({"worker_state", "get_rhino_execution"})
 FILE_TOOLS = frozenset({"execute_rhino_script", "save_rhino_document", "execute_project_python", "export_structural_report",
-    "capture_conditioning_pass", "rename_artifact_folder", "execute_looping", "prepare_drawing_asset",
+    "capture_conditioning_pass", "rename_artifact_folder", "execute_looping",
     "capture_rhino_inspection"})
 OUTPUT_TOOLS = frozenset({"execute_project_python", "export_structural_report", "capture_conditioning_pass"})
 
@@ -170,12 +169,12 @@ def public_result(result, name):
     verbatim = VERBATIM_FIELDS.get(name, ())
     if name in {"get_planning", "execute_looping", "get_selection_references"}:
         verbatim = STEP_HANDOFF_FIELDS
-    package_paths = ("package_dir",) if name in {
-        "generate_asset_drawing_views", "get_asset_drawing", "register_drawing_asset", "refresh_asset"
+    asset_paths = ASSET_LIBRARY_PATHS if name in {
+        "search_drawing_assets", "get_drawing_asset", "register_drawing_asset", "refresh_asset"
     } else ()
 
     def convert(value):
-        return relative_output(value, verbatim_fields=verbatim, preserve_cross_drive_fields=package_paths)
+        return relative_output(value, verbatim_fields=verbatim, preserve_cross_drive_fields=asset_paths)
 
     return transform_response(result, convert, text_transform=lambda text:
                               transform_response(text, convert, text_transform=relative_output))
@@ -474,23 +473,10 @@ class ProjectRuntime(Middleware):
         if name in OUTPUT_TOOLS:
             artifact_dir = self.workspace.artifact_path(work) if self.workspace is not None else operation_dir
             args = output_arguments(name, args, artifact_dir, relative_only=self.workspace is not None, create=False)
-        if self.workspace is not None:
-            input_fields = {"register_drawing_asset": ("source_3dm", "preparation_job"),
-                            "prepare_drawing_asset": ("source_file", "job_dir"),
-                            "audit_asset_drawing": ("source_glb",),
-                            "generate_asset_drawing_views": ("source_glb",)}
-            for field in input_fields.get(name, ()):
+        if self.workspace is not None and name == "register_drawing_asset":
+            for field in ("source_3dm", "preparation_job"):
                 if args.get(field):
                     args[field] = str(project_path(args[field], base=Path(self.locations["project_dir"])))
-            if name == "prepare_drawing_asset":
-                if args.get("stage") == "status" and work["artifact_dir"]:
-                    self.workspace._artifact_path(work["plan_artifact_dir"])
-                    prepared = project_path(work["artifact_dir"], base=Path(self.locations["project_dir"]))
-                else:
-                    prepared = self.workspace.artifact_path(work)
-                # Preparation alone expects an absolute internal root. Scripts,
-                # captures and saved Plan references keep their relative contract.
-                work = {**work, "artifact_dir": str(prepared)}
         return args, work, capture_save_error
 
     async def _owned_call(self, context, call_next, name, artifact_write, capture_save_error):

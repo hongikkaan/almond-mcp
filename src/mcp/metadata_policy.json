@@ -1,0 +1,68 @@
+{
+  "construction_layer_root": "M",
+  "material_assignment_keys": [
+    "Floor",
+    "construction_detail",
+    "construction_reference",
+    "structural_role"
+  ],
+  "material_assignment": {
+    "required": {"floor": "attributes.UserDictionary.Floor", "structural_role": "attributes.UserText.structural_role"},
+    "empty_required_value": "Preserve the existing key and value, or write an empty string if the key is absent.",
+    "optional_user_text": ["construction_detail", "construction_reference"],
+    "optional_user_text_store": "attributes.UserText",
+    "construction_reference_input": "Select a kind from construction_reference_kinds and an id from its library. Nonempty references are stored as JSON text.",
+    "omitted_optional_value": "Preserve the existing key and value. Leave an absent key absent.",
+    "empty_optional_value": "Write an empty string.",
+    "legacy_floor_user_text": "preserve",
+    "attach_metadata": "Always apply the render material ByLayer. Write material_id to the object attributes User Text only when attach_metadata is true. The default is false."
+  },
+  "asset_placement": {
+    "tool": "asset_02-place tool",
+    "floor": "Required for 3D assets only. Use the material assignment floor rule and store Floor in the placed instance attributes.UserDictionary. Keep the source asset and shared definition unchanged. 2D assets and diagram_03-place tool keep their existing placement contract."
+  },
+  "object_lookup": {
+    "tool": "inspect_02-get_objects tool",
+    "value_comparison": "Use any_of for exact values. [\"\"] matches an empty string at a present key. A space is a distinct value.",
+    "key_existence": "Omit any_of. Use include for present keys and exclude to remove objects with present keys. For multiple keys on one side, specify its include_mode or exclude_mode as any or all.",
+    "storage": "Use filters.user_text for object attributes User Text. For filters.user_dictionary, specify source (attributes or geometry) and the exact key. Use source=attributes and key=Floor for the standard floor. Legacy floor is a distinct key.",
+    "empty_floor": {"user_dictionary": {"include": [{"source": "attributes", "key": "Floor", "any_of": [""]}]}},
+    "missing_floor": {"user_dictionary": {"exclude": [{"source": "attributes", "key": "Floor"}]}}
+  },
+  "public_object_keys": {
+    "floor": "Floor",
+    "structural_role": "structural_role",
+    "construction_detail": "construction_detail"
+  },
+  "internal_object_keys": {
+    "component_id": "component_id",
+
+    "construction_system": "construction_system",
+    "construction_detail": "construction_detail",
+    "construction_reference": "construction_reference",
+    "ue_material_slot": "ue_material_slot",
+    "sheet_id": "sheet_id",
+    "sheet_metadata": "sheet_metadata",
+    "structural_material": "structural_material",
+    "section": "section",
+
+
+    "derivation": "derivation",
+    "attribution": "attribution",
+    "rhino_group_id": "rhino_group_id",
+
+    "asset_id": "asset_id",
+    "asset_type": "asset_type",
+    "scale": "scale"
+  },
+  "group_keys": {},
+  "component_record_fields": ["component_id", "rhino_group_id", "name", "scene_ids", "child_component_ids"],
+  "construction_reference_kinds": {
+    "construction_system": {
+      "library": "construction_systems",
+      "id_field": "system_id",
+      "name_field": "name",
+      "scope": "Preliminary construction-system guidance, not a verified construction detail."
+    }
+  }
+}

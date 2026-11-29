@@ -6,11 +6,16 @@ using Newtonsoft.Json.Linq;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Geometry;
+using Rhino.Geometry.Intersect;
 
 // Read-only observations of explicit document-level member pairs.
 // This helper does not approve a connection or modify a Rhino document.
 public static class SolidIntersections
 {
+    internal const string NullIntersection = "boolean_intersection_null";
+
+    private enum BoundaryPoint { Outside, Inside, Unknown }
+
     public static JObject AuditPairs(RhinoDoc doc, JObject q)
     {
         if (doc == null) throw new ArgumentNullException("doc");
@@ -188,9 +193,16 @@ public static class SolidIntersections
         {
             ac = a.DuplicateBrep(); bc = b.DuplicateBrep();
             result = Brep.CreateBooleanIntersection(ac, bc, tolerance);
-            if (result == null) return Unknown("BooleanIntersection returned null.");
+            if (result == null)
+            {
+                JObject missing = Unknown("BooleanIntersection returned null.");
+                missing["failure_code"] = NullIntersection;
+                return missing;
+            }
             if (result.Length == 0)
-                return UnionVolumeBalance(a, b, tolerance);
+            {
+                return CompareBoundaries(a, b, tolerance, out regions) ?? UnionVolumeBalance(a, b, tolerance);
+            }
             double volume = 0.0;
             foreach (Brep part in result)
             {
@@ -204,10 +216,14 @@ public static class SolidIntersections
                     if (!Finite(volume)) return Unknown("Intersection volume is not finite.", result.Length);
                 }
             }
+            if (volume <= 0)
+            {
+                return Unknown("BooleanIntersection returned solid pieces without positive volume.", result.Length);
+            }
             regions = result;
             result = null;
             return new JObject {
-                ["status"] = volume > 0.0 ? "positive_volume" : "zero_volume",
+                ["status"] = "positive_volume",
                 ["volume_model_units3"] = volume,
                 ["method"] = "boolean_intersection",
                 ["boolean_intersection_performed"] = true,
@@ -221,6 +237,92 @@ public static class SolidIntersections
             if (ac != null) ac.Dispose();
             if (bc != null) bc.Dispose();
         }
+    }
+
+    private static JObject CompareBoundaries(Brep a, Brep b, double tolerance, out Brep[] regions)
+    {
+        regions = null;
+        if (!SingleShell(a) || !SingleShell(b))
+        {
+            return null;
+        }
+        Curve[] curves = null;
+        try
+        {
+            // With connected, nonintersecting boundaries their location relative to one another is constant.
+            if (!Intersection.BrepBrep(a, b, tolerance, out curves, out var points)
+                || curves?.Length != 0 || points?.Length != 0)
+            {
+                return null;
+            }
+            var aInB = LocateVertex(a, b, tolerance);
+            var bInA = LocateVertex(b, a, tolerance);
+            if (aInB == BoundaryPoint.Unknown || bInA == BoundaryPoint.Unknown || aInB == bInA && aInB == BoundaryPoint.Inside)
+            {
+                return null;
+            }
+
+            var intersection = new JObject {
+                ["method"] = "separate_brep_boundaries", ["boolean_intersection_performed"] = true,
+                ["result_count"] = 0
+            };
+            if (aInB == BoundaryPoint.Outside && bInA == BoundaryPoint.Outside)
+            {
+                intersection["status"] = "zero_volume";
+                intersection["relation"] = "disjoint";
+                intersection["volume_model_units3"] = 0.0;
+                return intersection;
+            }
+
+            Brep inside = aInB == BoundaryPoint.Inside ? a : b;
+            MeasureSolid(inside, out double volume, out double error);
+            if (volume <= error)
+            {
+                return null;
+            }
+            regions = new[] { inside.DuplicateBrep() };
+            intersection["status"] = "positive_volume";
+            intersection["relation"] = aInB == BoundaryPoint.Inside ? "a_contained_in_b" : "b_contained_in_a";
+            intersection["volume_model_units3"] = volume;
+            intersection["numeric_uncertainty_model_units3"] = error;
+            return intersection;
+        }
+        finally
+        {
+            if (curves != null)
+            {
+                foreach (Curve curve in curves)
+                {
+                    curve?.Dispose();
+                }
+            }
+        }
+    }
+
+    private static bool SingleShell(Brep brep)
+    {
+        if (!brep.IsValid || !brep.IsSolid || !brep.IsManifold || brep.Vertices.Count == 0 ||
+            brep.SolidOrientation != BrepSolidOrientation.Outward)
+        {
+            return false;
+        }
+        var components = brep.GetConnectedComponents();
+        try { return components?.Length == 0; }
+        finally { Dispose(components); }
+    }
+
+    private static BoundaryPoint LocateVertex(Brep subject, Brep other, double tolerance)
+    {
+        Point3d point = subject.Vertices[0].Location;
+        if (!point.IsValid)
+        {
+            return BoundaryPoint.Unknown;
+        }
+        if (other.IsPointInside(point, tolerance, true))
+        {
+            return BoundaryPoint.Inside;
+        }
+        return other.IsPointInside(point, tolerance, false) ? BoundaryPoint.Unknown : BoundaryPoint.Outside;
     }
 
     // Rhino 8 can omit wholly contained solids from an empty intersection result.

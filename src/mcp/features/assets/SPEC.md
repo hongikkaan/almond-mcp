@@ -21,7 +21,8 @@ Rhino에서는 `Almond` 또는 `AlmondLibraryBrowser`를 연다. Python만으로
 
 실행 환경의 `RHINO_MCP_*_DIR`이 저장소 경로보다 우선한다. 파일이나 manifest를 변경한 뒤 Rhino 패널은 Reload로 현재 목록을 다시 읽고 Python standalone archive는 재시작한다. 현재 등록 목록 조회에는 설치된 Almond Python 환경이 필요하며 MCP 연결은 필요 없다. 검색은 이름·ID·분류·태그·drawing role을 사용하며 즐겨찾기는 브라우저 localStorage에 남는다. HTTP 서버는 loopback에 바인딩하고 Host 검사와 파일 allowlist를 사용한다. 업로드나 임의 파일 탐색 기능은 없다.
 
-- `asset_10-search_repository tool(query, kind, drawing_ready, limit)`은 목록 메타데이터에서 후보를 찾는다. 도면 준비 여부로 검색할 때는 일치하는 전체 후보의 준비 상태를 확인한 뒤 페이지를 나눈다. 개별 도면 파일의 다운로드 주소는 Archive에서 제공한다.
+- `asset_00-search_list` tool은 빈 검색어로 전체 목록을 조회한다. 정확한 ID는 해당 자산으로 범위를 좁히며, 일반 검색은 ID·이름·분류·태그·도면 역할 등의 메타데이터에서 모든 검색어를 찾는다. 이름·ID의 검색어 일치를 우선하며 동점은 ID 순이다. `category`, `asset_dimension`(`2d`, `3d`, `all`), 최대 폭·깊이·높이(mm) 필터를 함께 쓸 수 있다. 최대 치수를 설정한 축은 확인 가능한 등록 치수만 비교한다.
+- 원본 3D가 아직 변환되지 않았거나 2D 도면이 파생된 모델의 `asset_dimension`은 `3d`다. 결과에는 등록 치수, 모델·도면 상태, 후속 도구가 해당하는 경우 표시된다. `next_offset`이 있으면 같은 조건과 해당 offset으로 다음 페이지를 조회한다. 상세 정보와 경로는 `asset_01-get` tool에서 조회한다.
 - `almond://repository/{asset_id}`: 출처·표현·로컬 경로를 포함한 MCP record.
 - `/api/catalogue`, `/api/assets/{asset_id}.json`: HTTP 목록과 개별 record. 공개 provenance·metadata에서 절대 로컬 경로를 제외하며, 명시적 MCP file handle과 native 내부 snapshot allowlist에서만 제공한다. 내보낸 목록은 모델 파일 묶음이 아니다.
 
@@ -33,21 +34,25 @@ Imported와 Generated 모델은 같은 ID 공간에서 조회·등록·배치한
 
 도면 리소스는 manifest의 뷰·축척·형식에 해당하는 파일의 실제 바이트와 SHA-256을 검사하여 제공한다. Archive의 도면 파일도 등록과 제공 시 선언된 해시 및 패키지 안 경로를 검사한다.
 
-`asset_06-place` tool과 `diagram_03-place` tool은 각 라이브러리에서 파일을 선택한 뒤 같은 Bridge 블록 배치 요청을 사용한다. 모델 자산은 원본 출처·일치 상태·해시를 함께 전달하며 3DM은 먼저 Bridge의 linked 배치 지원을 확인한다. 배치 응답의 `requires_reconciliation=true`는 Rhino 문서 상태 확인이 필요함을 뜻한다. 여러 단계로 가져온 작업은 이미 관찰한 객체 GUID와 후속 실패를 함께 반환한다.
+`asset_02-place` tool과 `diagram_03-place` tool은 각 라이브러리에서 파일을 선택한 뒤 같은 Bridge 블록 배치 요청을 사용한다. 모델 자산은 원본 출처·일치 상태·해시를 함께 전달한다. 3D 자산 배치에는 `floor`가 필수이며 `""`도 허용한다. 배치 전에 Bridge의 linked 배치와 인스턴스 층 저장 지원을 확인하고, 배치 인스턴스 속성의 UserDictionary에 `Floor`를 기록한다. 2D 자산과 Diagram 배치는 층 입력 없이 호출한다. 배치 응답의 `requires_reconciliation=true`는 Rhino 문서 상태 확인이 필요함을 뜻한다. 여러 단계로 가져온 작업은 이미 관찰한 객체 GUID와 후속 실패를 함께 반환한다.
 
-`asset_07-prepare` tool의 inspect는 원본 사본·SHA256을 보존하고 Rhino의 headless 가져오기로 3DM과 관찰 이미지를 만든다. 기존 3DM의 단위·원점·레이어·이름·블록 구조를 보존한다. Mesh interchange 입력은 명시적 단위를 요구하며 importer의 실제 치수·방향은 반환된 측정과 이미지로 확인한다. 100 MB 입력, 10,000 top-level 객체, 32 preview block 깊이로 제한한다. normalize는 선택 단계로, 관찰한 hash에 연결된 호출자 판단에 따라 top-level 객체 제거와 명시 XYZ 회전·이동만 적용한다. 면 병합·블록 해체·단일 레이어화·바닥 중심 원점은 강제하지 않는다.
+3DM이 아닌 외부 모델은 Rhino에서 가져와 3DM으로 저장한 후 `asset_04-register` tool로 등록한다. 이미 완료된 자산 준비 작업은 `preparation_job`으로 연결할 수 있다. 등록 시 작업의 최종 3DM 해시·이름·ID를 검토 기록과 대조한다.
 
-공개 상태 `passed`는 해당 단계의 보고서·산출물·미리보기 해시 대조를 통과했음을 뜻한다. 단계는 `state`, 최종 검토와 등록 가능 여부는 `ready_for_registration`으로 확인한다. 기존 v2 보고서의 `success`도 같은 검사를 거쳐 읽는다.
+`asset_04-register` tool은 완성한 3DM, 이름, 자산 ID를 받는다. 분류·태그·설명은 선택 항목이다. 등록과 갱신은 작업 사본에서 레이어 재질을 객체에 직접 지정하고 기존 객체 재질을 유지한다. 모델 객체와 블록 구성원을 `ASSETS::3D`로 모은 뒤 등록본을 다시 열어 표시 상태와 블록 소속을 대조한다. 등록에 사용한 작업용 3DM과 열린 Rhino 문서는 그대로 둔다.
 
-verify는 준비한 3DM을 다시 열어 최종 이미지와 측정값을 반환한다. 같은 단계에 최종 hash·이름·ID와 실제 이미지 검토를 기록하면 `asset_09-register tool(preparation_job=...)`에 연결할 수 있다. status·pagination은 기존 보고서를 읽어 native 실행을 반복하지 않는다. 미완료 실행은 상태를 노출하고 자동 재실행하지 않는다. 이미지 검토는 호출자 진술이며 자동 시각 인식이 아니다. Preview는 grayscale 형상 확인용이며 PBR·texture 이식성을 증명하지 않는다.
+등록과 갱신에는 `drawing_asset_extract` 버전 4 이상을 제공하는 Bridge가 필요하다. 이전 버전이 로드돼 있으면 모델 추출이나 발행 전에 중단한다. 검사 대상은 기본 모델 표시, 3DM에 저장된 일반 뷰와 Named View, 객체의 `ViewportId`다. 객체·부모 레이어의 가시성과 공유 블록 정의·개별 배치의 표시 차이를 유지한다. 파일에 남아 있지 않은 뷰 ID는 검사 대상에서 제외한다. 하나의 레이어로 옮기면 뷰별 표시가 충돌하거나 객체 잠금을 풀어야 하는 경우 이유를 반환하고 발행을 중단한다. 치수와 평면 실루엣은 숨긴 형상을 포함한 전체 모델에서 추출한다.
 
-`asset_09-register` tool는 표준 단위의 3DM을 복사하고, File3dm에서 형상·중첩 변환을 읽어 mm 단위 triangle/bounds를 측정한다. AABB 입력은 받지 않는다. source 파일의 단위·좌표·원점은 바꾸지 않는다. 미지원 형상·불완전 추출·미확인 외부 block 의존성은 발행을 막는다. 측정값과 같은 source에서 plan/front/right DXF·SVG 및 dimensions.json을 작성한다. 2D는 mesh silhouette이며 내부 visible/hidden edge나 단면을 대체하지 않는다. 준비 job 없이 검토한 외부 3DM도 등록할 수 있으며 이 경로는 이미지 검토를 보증하지 않는다.
+File3dm에서 형상·중첩 변환을 읽어 mm 단위 triangle/bounds를 측정한다. AABB 입력은 받지 않는다. source 파일의 단위·좌표·원점은 바꾸지 않는다. 미지원 형상·불완전 추출·미확인 외부 block 의존성은 발행을 막는다. Top 평면 실루엣만 추출해 실물 크기 mm DXF와 1:50 SVG를 각각 한 개 작성한다. 파일명은 등록 3DM의 기본 이름을 사용한다. 예를 들어 `model.3dm`의 도면은 `model.dxf`, `model.svg`다. `dimensions.json`에는 측정값을 기록한다. 2D는 mesh silhouette이며 내부 visible/hidden edge나 단면을 대체하지 않는다. 준비 job 없이 검토한 외부 3DM도 등록할 수 있으며 이 경로는 이미지 검토를 보증하지 않는다.
 
 준비 단계는 작업 폴더의 `.prepare.lock`을 사용한다. inspect는 새 작업의 실행 중에, normalize와 verify는 기존 작업의 단계를 처리하는 동안 이 잠금을 잡는다. status는 잠금 없이 기록을 읽는다. 등록과 갱신은 같은 라이브러리 루트의 `.register.lock`을 공유한다. 두 잠금은 독립적이다. [공통 파일 잠금 함수](_file_lock.py)는 지정한 파일이 이미 잠겨 있으면 즉시 실패하며, 보호 구간을 벗어날 때 예외가 발생한 경우에도 잠금을 해제한다.
 
-발행 시 파일 검증 후 manifest를 atomic하게 갱신하고 이전 파일·manifest와 최초 발행 source bytes를 보존한다. 같은 ID를 명시적으로 교체할 때에도 기존 3DM 경로를 유지하여 linked source가 계속 같은 파일을 가리킨다. 교체 전후 source hash를 확인한다. manifest 발행 실패 시 자신의 source bytes가 그대로 남아 있을 때만 이전 bytes를 복구하며, 외부 수정이나 복구 미확인은 evidence를 남기고 `requires_reconciliation`을 반환한다. 같은 ID의 원본 교체는 그 source를 공유하는 linked 배치에 반영될 수 있다.
+발행 시 파일 검증 후 현재 `manifest.json`을 원자적으로 교체한다. 이전 모델·도면 리비전과 최초 발행본을 보존한다. 같은 ID를 교체하거나 갱신하면 기존 배치가 참조하는 3DM 경로에 새 모델이 들어가므로 해당 파일을 편집 중이라면 먼저 저장을 끝낸다.
 
-3DM 배치는 Linked block과 Active layer style을 사용한다. 일반 문서 block은 에셋으로 전환하지 않는다. 배치 metadata는 배치 당시 source snapshot이며, 현재 source와 일치하는지는 실제 파일·manifest hash로 확인한다. 원본 3DM을 저장한 뒤 `asset_08-refresh tool(asset_id)`를 호출하면 같은 source 경로에서 측정·hash·2D package를 새 revision으로 발행한다. 기존 2D와 source revision은 보존하고 source 변환이나 Rhino 문서 저장·linked instance 갱신은 하지 않는다. source와 manifest가 다르면 새 배치는 `needs_refresh`를 반환한다.
+연결된 3DM의 내용이 바뀌는 경우 원본을 새 리비전의 `held-source.3dm`으로 옮겨 실제 바이트를 대조한 후 준비한 모델을 연결 경로에 놓는다. 이 사이에는 연결 경로가 잠시 비어 있을 수 있다. Windows는 대상 이름이 이미 있으면 실패하는 이름 변경을 사용한다. POSIX는 같은 파일시스템의 하드 링크 지원이 필요하다. 그 사이 다른 편집기가 해당 경로에 저장한 파일을 덮어쓰지 않는다. Windows에서는 발행할 모델이 연결 경로에 놓인 뒤 해당 파일을 읽기만 공유해 연다. 그 바이트를 대조하고 manifest를 교체할 때까지 새 쓰기와 이름 변경을 막는다. POSIX에서는 manifest 교체 직후 연결 경로의 바이트를 다시 대조한다.
+
+발행 후에는 이전 원본을 열고 있던 편집기가 나중에 쓴 내용도 남도록 `held-source.3dm`을 유지한다. 원래 모델로 복구할 때에도 밀려난 파일을 `held-rollback.3dm`에 보존한다. `asset_publication_unconfirmed`가 반환되면 재시도 전에 메시지의 리비전 경로를 확인한다. 프로세스가 교체 중 종료됐다면 연결 경로, 현재 `manifest.json`, 미발행 리비전의 `manifest.pending.json`과 보관된 3DM들을 대조한다. 외부 편집본을 확인하기 전에는 파일을 삭제하거나 덮어쓰지 않는다.
+
+3DM 배치는 Linked block과 Active layer style을 사용한다. 일반 문서 block은 에셋으로 전환하지 않는다. 배치 metadata는 배치 당시 source snapshot이며, 현재 source와 일치하는지는 실제 파일·manifest hash로 확인한다. 등록 3DM을 편집하고 저장한 뒤 `asset_03-refresh` tool을 호출하면 같은 경로에 정리한 3DM을 저장하고 Top 평면 DXF·SVG와 해시를 새 revision으로 발행한다. 기존 2D와 source revision은 보존하며 열린 Rhino 문서 저장·linked instance 갱신은 별도다. source와 manifest가 다르면 새 배치는 `error_code=asset_needs_refresh`와 `next_tool=asset_03-refresh`를 반환한다.
 
 조회는 현재 manifest 기준 공통 목록과 SQLite cache 통계를 구분한다. 단일 조회·페이지는 반환 대상만 검증하고, 내용 hash 검증 결과는 파일별 size/mtime/ctime이 같은 동안 최대 5초 재사용한다. 하나의 파일 읽기 실패는 해당 항목의 unverified로 표시한다. `drawing_ready`는 현재 3DM과 package 검사를 통과한 경우만 true이며 missing/stale/invalid/source_requires_conversion을 구분한다. paths 그룹은 준비·원본 편집에 필요한 source_path/model_path를 반환한다. 등록·refresh는 현재 MCP index를 갱신하며 다른 실행 중 MCP는 재연결해 읽는다. 발행 후 index 갱신 실패는 이미 적용된 발행을 재실행할 이유가 아니다.
 
@@ -67,26 +72,15 @@ Room·scene instance 배치 장부 API와 AABB 충돌 도구는 제거했다. �
 
 Sheet DB CRUD/sync와 native 등록 경로는 종료됐다. 기존 Sheet 자료와 Rhino Layout은 보존하며 옛 Sheet 참조는 Component 등록 해제를 막지 않는다. Drawing 자산은 라이브러리 manifest·파일에 등록하고 프로젝트 DB에 복제하지 않는다. 뷰 목록은 `inspect_03-get_document_context` tool, Named View·Layout 용지는 `capture_04-defined_view` tool, 현재 모델 화면은 `capture_03-current_view` tool로 조회·캡처한다.
 
-## GLB에서 투영 도면 만들기
+## 자산 투영 도면
 
-- `asset_03-get_drawings tool(asset_id)`: 미리 생성한 도면 package.
-- `asset_02-generate_drawing_views` tool: 라이브러리 모델 또는 custom GLB의 plan/front/right 투영.
-- `asset_01-audit_drawing` tool: 출력 hash와 현재 source geometry를 비교. custom 파일은 현재 경로를 함께 전달한다.
+`asset_00-search_list` tool에 목록에서 찾은 `asset_id`를 전달하면 저장된 도면 패키지의 경로, manifest와 SVG 리소스 주소를 반환한다. `asset_id`로 조회할 때는 일반 검색 조건을 생략한다. 등록·갱신은 내부 `drafting.create_package`와 `drafting.audit_package`로 도면을 만들고 출력 해시와 원본을 검증한다. SVG 리소스는 읽을 때 파일 무결성을 다시 확인한다.
 
-custom GLB 호출 예시:
-
-```json
-{
-  "source_glb": "C:/Projects/MyProject/custom-bench.glb",
-  "input_units": "m",
-  "up_axis": "y",
-  "scales": [50, 100]
-}
-```
+### 내부 GLB 투영
 
 custom 입력의 단위·방향은 추측하지 않는다. 지원 입력은 embedded float position과 triangle index를 가진 정적·비압축 GLB이며 한도는 100 MB, 250,000 triangles다. animation·skinning·morph·외부 buffer·필수 extension·sparse/normalized accessor는 명시적으로 거절한다.
 
-생성 결과는 새 디렉터리에 기록하며 이전 도면을 덮어쓰지 않는다. 각 축척의 SVG, full-size mm DXF, 용지에 들어가는 A3 landscape SVG sheet를 만든다. 기본 축척은 1:50·1:100이다. 용지에 맞지 않는 view는 임의로 축소하지 않고 경고한다. SVG의 50 mm 보정선을 실제 크기 인쇄로 확인한다. 화면에 맞춘 preview는 인쇄 축척이 아니다.
+생성 결과는 새 디렉터리에 기록하며 이전 도면을 덮어쓰지 않는다. 기존 번들의 내부 생성 경로는 1:50·1:100 SVG, 실물 크기 mm DXF와 용지에 들어가는 A3 가로 SVG 시트를 만든다. 용지에 맞지 않는 뷰는 경고한다. 기존 도면은 패키지에 저장된 뷰·축척으로 계속 조회한다. A3 시트의 50 mm 보정선은 실제 크기 인쇄로 확인한다. 화면에 맞춘 preview는 인쇄 축척이 아니다.
 
 Y-up 입력은 `(X,-Z,Y)`로 Z-up에 변환하고 front는 +Y 방향, right는 -X 방향으로 본다. 이는 좌표 규칙이며 물체의 실제 정면을 인식한 결과가 아니다. 입력 translation과 원점은 유지한다.
 
@@ -109,6 +103,6 @@ Y-up 입력은 `(X,-Z,Y)`로 Z-up에 변환하고 front는 +Y 방향, right는 -
 & ./src/engine/.venv/Scripts/python.exe -B src/mcp/features/assets/generation/document_generation_sources.py --check
 ```
 
-`drawing.json`은 source file/geometry hash와 파생 파일 hash를 연결한다. 모델 metadata만 바뀐 경우와 형상이 바뀐 경우를 구분한다. SVG는 출처·축척·방법을 포함하지만 DXF와 교환할 때는 인접 JSON도 보존한다.
+라이브러리 `manifest.json`은 등록 자산과 도면 패키지 경로를 연결한다. 등록과 갱신은 같은 `manifest.json`을 원자적으로 교체한다. 패키지의 `drawing.json`은 뷰·축척별 파일, 원본 파일·형상 해시, 파생 파일 해시를 기록한다. 현재 도면 상태를 확인할 때 3DM은 원본 파일 해시를 비교하므로 메타데이터만 바뀌어도 `stale`이 된다. 내부 GLB 투영은 삼각형 형상 해시를 비교한다. SVG는 출처·축척·방법을 포함하며, DXF와 교환할 때는 인접 JSON도 보존한다.
 
 유료 생성 도구 `run_meshy_batch.py`는 POST 전에 intent를 기록하고 완료가 불확실한 제출을 자동 재시도하지 않는다. 이미지 검토 후 mesh 단계로 넘어간다. `prepare_organic_meshes.py`는 원본에서 파생 형상을 만들고 `import_organic_batch.py`가 생성 근거·catalogue·passport를 연결한다.

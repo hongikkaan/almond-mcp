@@ -1,193 +1,86 @@
 {
-  "asset_05-list": {
-    "name": "asset_05-list",
+  "asset_00-search_list": {
+    "name": "asset_00-search_list",
     "inputSchema": {
       "properties": {
-        "category": {
+        "asset_dimension": {
           "type": "string",
-          "description": "빈 값은 전체 분류."
+          "enum": [
+            "2d",
+            "3d",
+            "all"
+          ],
+          "description": "3D 원본만 있거나 2D 도면이 파생된 모델은 3d. · 기본값 \"all\"",
+          "default": "all"
         },
-        "field_groups": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "dimensions",
-              "source",
-              "paths",
-              "drawing",
-              "metadata",
-              "audit",
-              "all"
-            ]
-          }
-        },
-        "limit": {
-          "type": "integer",
-          "description": "기본값 20",
-          "default": 20
-        },
-        "offset": {
-          "type": "integer",
-          "description": "페이지의 시작 위치(0부터). · 기본값 0",
-          "default": 0
-        }
-      },
-      "type": "object",
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "properties": {
-        "result": {
-          "type": "string",
-          "contentMediaType": "application/json",
-          "contentSchema": {
-            "type": "object",
-            "properties": {
-              "total": {
-                "type": "integer"
-              },
-              "next_offset": {
-                "anyOf": [
-                  {
-                    "type": "integer"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "assets": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "asset_id": {
-                      "type": "string"
-                    },
-                    "product": {
-                      "type": "string"
-                    },
-                    "category": {
-                      "type": "string"
-                    },
-                    "variant": {
-                      "type": "string"
-                    },
-                    "source_available": {
-                      "type": "boolean"
-                    },
-                    "file_available": {
-                      "type": "boolean"
-                    },
-                    "source_only": {
-                      "type": "boolean"
-                    },
-                    "model_status": {
-                      "type": "string"
-                    },
-                    "drawing_status": {
-                      "type": "string"
-                    },
-                    "source_path": {
-                      "type": "string"
-                    },
-                    "model_path": {
-                      "type": "string"
-                    },
-                    "next_tool": {
-                      "type": "string",
-                      "description": "변환이나 갱신이 필요할 때 호출할 도구."
-                    },
-                    "dimensions_mm": {
-                      "type": "object",
-                      "additionalProperties": {
-                        "type": "number"
-                      }
-                    },
-                    "spatial": {
-                      "type": "object",
-                      "additionalProperties": true
-                    }
-                  },
-                  "required": [
-                    "asset_id"
-                  ]
-                }
-              },
-              "error_code": {
-                "type": "string"
-              },
-              "message": {
-                "type": "string"
-              }
-            }
-          }
-        }
-      },
-      "required": [
-        "result"
-      ],
-      "type": "object",
-      "x-fastmcp-wrap-result": true
-    },
-    "annotations": null
-  },
-  "asset_11-search": {
-    "name": "asset_11-search",
-    "inputSchema": {
-      "properties": {
         "category": {
           "type": "string",
           "description": "대소문자를 구분하지 않는 정확 일치. 빈 값은 전체 분류."
         },
-        "field_groups": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "dimensions",
-              "source",
-              "paths",
-              "drawing",
-              "metadata",
-              "audit",
-              "all"
-            ]
-          }
-        },
         "limit": {
           "type": "integer",
           "description": "페이지당 1~100개. · 기본값 10",
-          "default": 10
+          "default": 10,
+          "minimum": 1,
+          "maximum": 100
         },
         "max_depth_mm": {
           "type": "number",
-          "description": "양수일 때만 필터 적용. · 기본값 0",
-          "default": 0
+          "description": "mm. 양수일 때 필터 적용. · 기본값 0",
+          "default": 0,
+          "minimum": 0
         },
         "max_height_mm": {
           "type": "number",
-          "description": "양수일 때만 필터 적용. · 기본값 0",
-          "default": 0
+          "description": "mm. 양수일 때 필터 적용. · 기본값 0",
+          "default": 0,
+          "minimum": 0
         },
         "max_width_mm": {
           "type": "number",
-          "description": "양수일 때만 필터 적용. · 기본값 0",
-          "default": 0
+          "description": "mm. 양수일 때 필터 적용. · 기본값 0",
+          "default": 0,
+          "minimum": 0
         },
         "offset": {
           "type": "integer",
           "description": "페이지의 시작 위치(0부터). · 기본값 0",
-          "default": 0
+          "default": 0,
+          "minimum": 0
         },
         "query": {
           "type": "string",
-          "description": "이름·설명·제품·분류·태그 등에서 대소문자 구분 없이 부분 일치 검색."
+          "description": "ID·이름·제품·설명·시리즈·분류·재료·태그·도면 역할 등을 공백으로 나눈 검색어로 부분 검색. 대소문자를 구분하지 않음."
+        },
+        "asset_id": {
+          "type": "string",
+          "description": "저장 도면 패키지 조회용 정확한 ID."
         }
       },
       "type": "object",
-      "additionalProperties": false
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "asset_id": false
+          }
+        },
+        {
+          "properties": {
+            "asset_dimension": false,
+            "category": false,
+            "limit": false,
+            "max_depth_mm": false,
+            "max_height_mm": false,
+            "max_width_mm": false,
+            "offset": false,
+            "query": false
+          },
+          "required": [
+            "asset_id"
+          ]
+        }
+      ]
     },
     "outputSchema": {
       "properties": {
@@ -197,6 +90,71 @@
           "contentSchema": {
             "type": "object",
             "properties": {
+              "assets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "asset_id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "product": {
+                      "type": "string"
+                    },
+                    "category": {
+                      "type": "string"
+                    },
+                    "asset_dimension": {
+                      "type": "string",
+                      "enum": [
+                        "2d",
+                        "3d"
+                      ]
+                    },
+                    "dimensions_mm": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "number"
+                      }
+                    },
+                    "model_status": {
+                      "type": "string"
+                    },
+                    "drawing_status": {
+                      "type": "string"
+                    },
+                    "drawing_ready": {
+                      "type": "boolean"
+                    },
+                    "source_only": {
+                      "type": "boolean"
+                    },
+                    "source_available": {
+                      "type": "boolean"
+                    },
+                    "next_tool": {
+                      "type": "string"
+                    },
+                    "conversion_target": {
+                      "type": "string"
+                    },
+                    "verification_issue": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "asset_id",
+                    "category",
+                    "asset_dimension",
+                    "model_status",
+                    "drawing_status",
+                    "drawing_ready"
+                  ]
+                }
+              },
               "total": {
                 "type": "integer"
               },
@@ -210,68 +168,24 @@
                   }
                 ]
               },
-              "assets": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "asset_id": {
-                      "type": "string"
-                    },
-                    "product": {
-                      "type": "string"
-                    },
-                    "category": {
-                      "type": "string"
-                    },
-                    "variant": {
-                      "type": "string"
-                    },
-                    "source_available": {
-                      "type": "boolean"
-                    },
-                    "file_available": {
-                      "type": "boolean"
-                    },
-                    "source_only": {
-                      "type": "boolean"
-                    },
-                    "model_status": {
-                      "type": "string"
-                    },
-                    "drawing_status": {
-                      "type": "string"
-                    },
-                    "source_path": {
-                      "type": "string"
-                    },
-                    "model_path": {
-                      "type": "string"
-                    },
-                    "next_tool": {
-                      "type": "string",
-                      "description": "변환이나 갱신이 필요할 때 호출할 도구."
-                    },
-                    "dimensions_mm": {
-                      "type": "object",
-                      "additionalProperties": {
-                        "type": "number"
-                      }
-                    },
-                    "spatial": {
-                      "type": "object",
-                      "additionalProperties": true
-                    }
-                  },
-                  "required": [
-                    "asset_id"
-                  ]
-                }
-              },
               "error_code": {
                 "type": "string"
               },
               "message": {
+                "type": "string"
+              },
+              "manifest": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "package_dir": {
+                "type": "string",
+                "description": "저장된 도면 패키지 경로. 관리형은 프로젝트 상대 경로이며 다른 드라이브의 라이브러리는 절대 경로 유지."
+              },
+              "plan_svg_uri": {
+                "type": "string"
+              },
+              "status": {
                 "type": "string"
               }
             }
@@ -284,10 +198,13 @@
       "type": "object",
       "x-fastmcp-wrap-result": true
     },
-    "annotations": null
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    }
   },
-  "asset_04-get": {
-    "name": "asset_04-get",
+  "asset_01-get": {
+    "name": "asset_01-get",
     "inputSchema": {
       "properties": {
         "asset_id": {
@@ -327,6 +244,9 @@
               "asset": {
                 "type": "object",
                 "properties": {
+                  "name": {
+                    "type": "string"
+                  },
                   "product": {
                     "type": "string"
                   },
@@ -334,6 +254,19 @@
                     "type": "string"
                   },
                   "variant": {
+                    "type": "string"
+                  },
+                  "asset_dimension": {
+                    "type": "string",
+                    "enum": [
+                      "2d",
+                      "3d"
+                    ]
+                  },
+                  "format": {
+                    "type": "string"
+                  },
+                  "match_status": {
                     "type": "string"
                   },
                   "source_available": {
@@ -351,15 +284,19 @@
                   "drawing_status": {
                     "type": "string"
                   },
-                  "source_path": {
-                    "type": "string"
+                  "drawing_ready": {
+                    "type": "boolean"
                   },
-                  "model_path": {
+                  "verification_issue": {
                     "type": "string"
                   },
                   "next_tool": {
                     "type": "string",
-                    "description": "변환이나 갱신이 필요할 때 호출할 도구."
+                    "description": "갱신이 필요할 때 호출할 도구."
+                  },
+                  "conversion_target": {
+                    "type": "string",
+                    "const": "3dm"
                   },
                   "dimensions_mm": {
                     "type": "object",
@@ -370,6 +307,108 @@
                   "spatial": {
                     "type": "object",
                     "additionalProperties": true
+                  },
+                  "dimension_basis": {
+                    "type": "string"
+                  },
+                  "bounds_mm": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "clearance_mm": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "source": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": true
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "source_url": {
+                    "type": "string"
+                  },
+                  "warehouse_url": {
+                    "type": "string"
+                  },
+                  "license": {
+                    "type": "string"
+                  },
+                  "provenance": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "sha256": {
+                    "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "source_path": {
+                    "type": "string"
+                  },
+                  "model_path": {
+                    "type": "string"
+                  },
+                  "drawing_package": {
+                    "type": "string"
+                  },
+                  "drawing_roles": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "lod": {
+                    "type": "string"
+                  },
+                  "metadata": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "tags": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "series": {
+                    "type": "string"
+                  },
+                  "material_id": {
+                    "type": "string"
+                  },
+                  "render_material_id": {
+                    "type": "string"
+                  },
+                  "passport": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "verification_basis": {
+                    "type": "string"
+                  },
+                  "created_at": {
+                    "type": "string"
+                  },
+                  "updated_at": {
+                    "type": "string"
+                  },
+                  "generated_at": {
+                    "type": "string"
+                  },
+                  "refreshed_at": {
+                    "type": "string"
                   }
                 }
               },
@@ -392,457 +431,67 @@
       "type": "object",
       "x-fastmcp-wrap-result": true
     },
-    "annotations": null
-  },
-  "asset_07-prepare": {
-    "name": "asset_07-prepare",
-    "inputSchema": {
-      "properties": {
-        "field_groups": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "summary",
-              "parts",
-              "previews",
-              "provenance",
-              "all"
-            ]
-          },
-          "description": "생략 시 미리보기 포함, []는 요약. limit·offset은 parts에만 적용."
-        },
-        "include_ids": {
-          "type": "boolean"
-        },
-        "limit": {
-          "type": "integer",
-          "description": "1~200, 기본 50",
-          "minimum": 1,
-          "maximum": 200
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "stage": {
-          "type": "string",
-          "enum": [
-            "inspect",
-            "normalize",
-            "verify",
-            "status"
-          ]
-        },
-        "source_file": {
-          "type": "string"
-        },
-        "input_units": {
-          "type": "string",
-          "enum": [
-            "mm",
-            "cm",
-            "m",
-            "in",
-            "ft"
-          ]
-        },
-        "job_dir": {
-          "type": "string"
-        },
-        "review": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "vision_reviewed": {
-                  "type": "boolean",
-                  "const": true
-                },
-                "inspected_sha256": {
-                  "type": "string"
-                },
-                "rotation_degrees_xyz": {
-                  "type": "array",
-                  "minItems": 3,
-                  "maxItems": 3,
-                  "items": {
-                    "type": "number"
-                  }
-                },
-                "translation": {
-                  "type": "array",
-                  "minItems": 3,
-                  "maxItems": 3,
-                  "items": {
-                    "type": "number"
-                  },
-                  "description": "원본 단위"
-                },
-                "remove": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "object_id": {
-                        "type": "string"
-                      },
-                      "reason": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "object_id",
-                      "reason"
-                    ],
-                    "additionalProperties": false
-                  }
-                }
-              },
-              "required": [
-                "vision_reviewed",
-                "inspected_sha256"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "vision_reviewed": {
-                  "type": "boolean",
-                  "const": true
-                },
-                "final_sha256": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "asset_id": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "vision_reviewed",
-                "final_sha256",
-                "name",
-                "asset_id"
-              ],
-              "additionalProperties": false
-            }
-          ]
-        }
-      },
-      "required": [
-        "stage"
-      ],
-      "type": "object",
-      "additionalProperties": false,
-      "anyOf": [
-        {
-          "properties": {
-            "stage": {
-              "type": "string",
-              "const": "inspect"
-            },
-            "job_dir": false,
-            "review": false
-          },
-          "required": [
-            "source_file"
-          ]
-        },
-        {
-          "properties": {
-            "stage": {
-              "type": "string",
-              "const": "normalize"
-            },
-            "source_file": false,
-            "input_units": false,
-            "review": {
-              "type": "object",
-              "properties": {
-                "vision_reviewed": {
-                  "type": "boolean",
-                  "const": true
-                },
-                "inspected_sha256": {
-                  "type": "string"
-                },
-                "rotation_degrees_xyz": {
-                  "type": "array",
-                  "minItems": 3,
-                  "maxItems": 3,
-                  "items": {
-                    "type": "number"
-                  }
-                },
-                "translation": {
-                  "type": "array",
-                  "minItems": 3,
-                  "maxItems": 3,
-                  "items": {
-                    "type": "number"
-                  },
-                  "description": "원본 단위"
-                },
-                "remove": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "properties": {
-                      "object_id": {
-                        "type": "string"
-                      },
-                      "reason": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "object_id",
-                      "reason"
-                    ],
-                    "additionalProperties": false
-                  }
-                }
-              },
-              "required": [
-                "vision_reviewed",
-                "inspected_sha256"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "job_dir"
-          ]
-        },
-        {
-          "properties": {
-            "stage": {
-              "type": "string",
-              "const": "verify"
-            },
-            "source_file": false,
-            "input_units": false,
-            "review": {
-              "type": "object",
-              "properties": {
-                "vision_reviewed": {
-                  "type": "boolean",
-                  "const": true
-                },
-                "final_sha256": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "asset_id": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "vision_reviewed",
-                "final_sha256",
-                "name",
-                "asset_id"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "job_dir"
-          ]
-        },
-        {
-          "properties": {
-            "stage": {
-              "type": "string",
-              "const": "status"
-            },
-            "source_file": false,
-            "input_units": false,
-            "review": false
-          },
-          "required": [
-            "job_dir"
-          ]
-        }
-      ]
-    },
-    "outputSchema": {
-      "properties": {
-        "total": {
-          "type": "integer"
-        },
-        "next_offset": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "error_code": {
-          "type": "string"
-        },
-        "job_dir": {
-          "type": "string",
-          "description": "이후 단계에 전달. asset_09-register tool에는 preparation_job으로 전달."
-        },
-        "message": {
-          "type": "string"
-        },
-        "next_stage": {
-          "anyOf": [
-            {
-              "type": "string",
-              "const": "verify"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "verified 상태에서 verify를 호출할 때는 최종 이미지 검토를 제출. ready면 source_3dm으로 등록."
-        },
-        "previews": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "provenance": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "review_targets": {
-          "type": "object",
-          "properties": {
-            "inspected_sha256": {
-              "type": "string"
-            },
-            "normalized_sha256": {
-              "type": "string"
-            },
-            "final_sha256": {
-              "type": "string"
-            }
-          }
-        },
-        "summary": {
-          "type": "object",
-          "properties": {
-            "units": {
-              "type": "string"
-            },
-            "dimensions_mm": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "number"
-              }
-            },
-            "object_count": {
-              "type": "integer"
-            },
-            "limitations": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            }
-          }
-        },
-        "parts": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": true
-          }
-        },
-        "source_3dm": {
-          "type": "string",
-          "description": "검토를 마친 최종 3DM. 검토한 name·asset_id와 함께 asset_09-register tool에 전달."
-        },
-        "state": {
-          "type": "string",
-          "enum": [
-            "new",
-            "running",
-            "inspected",
-            "normalized",
-            "verified",
-            "ready",
-            "failed",
-            "unconfirmed"
-          ],
-          "description": "ready는 해당 해시의 이미지 검토가 기록됐다는 뜻이다."
-        },
-        "status": {
-          "type": "string",
-          "enum": [
-            "pending",
-            "passed",
-            "error"
-          ],
-          "description": "passed는 단계 검사 통과. 등록에는 state가 ready일 때의 source_3dm을 쓴다."
-        },
-        "requires_reconciliation": {
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
     "annotations": {
-      "destructiveHint": false,
+      "readOnlyHint": true,
       "openWorldHint": false
     }
   },
-  "asset_09-register": {
-    "name": "asset_09-register",
+  "asset_04-register": {
+    "name": "asset_04-register",
     "inputSchema": {
       "properties": {
         "asset_id": {
           "type": "string",
-          "description": "preparation_job을 지정하면 준비 단계에서 검토한 ID와 일치해야 함."
+          "description": "영문·숫자·점·밑줄·하이픈 1~100자. 점 한 개와 두 개는 사용 불가.",
+          "minLength": 1,
+          "maxLength": 100,
+          "not": {
+            "pattern": "[^A-Za-z0-9._-]|^\\.{1,2}$"
+          }
         },
         "name": {
           "type": "string",
-          "description": "preparation_job을 지정하면 준비 단계에서 검토한 이름과 일치해야 함."
+          "pattern": "\\S",
+          "maxLength": 300
         },
         "source_3dm": {
           "type": "string",
-          "description": "관리형은 프로젝트 상대 경로, 독립 실행은 절대 경로. preparation_job을 지정하면 준비 단계 응답의 source_3dm 사용."
+          "description": "관리형은 프로젝트 상대 경로, 독립 실행은 절대 경로."
         },
         "category": {
           "type": "string",
           "description": "기본값 \"other\"",
-          "default": "other"
+          "default": "other",
+          "pattern": "\\S",
+          "maxLength": 100
         },
         "description": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4000
         },
         "preparation_job": {
           "type": "string",
-          "description": "완료한 준비 작업의 job_dir. 검토를 거친 다중 형식 변환 등록에 필수. 관리형은 프로젝트 상대 경로, 독립 실행은 절대 경로."
+          "description": "기존 준비 작업의 검토 기록을 연결할 job_dir. 검토한 ID·이름·3DM이 일치해야 한다. 관리형은 프로젝트 상대 경로, 독립 실행은 절대 경로."
         },
         "replace_existing": {
           "type": "boolean",
-          "description": "true일 때만 같은 ID의 기존 자산 교체."
+          "description": "true일 때만 같은 ID의 기존 자산 교체. · 기본값 false",
+          "default": false
         },
         "source_url": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 2000
         },
         "tags": {
           "anyOf": [
             {
               "type": "array",
               "items": {
-                "type": "string"
-              }
+                "type": "string",
+                "pattern": "\\S",
+                "maxLength": 80
+              },
+              "maxItems": 32
             },
             {
               "type": "null"
@@ -877,13 +526,19 @@
         "model_path": {
           "type": "string"
         },
+        "manifest_path": {
+          "type": "string"
+        },
+        "source_path_preserved": {
+          "type": "boolean"
+        },
         "package_dir": {
           "type": "string",
           "description": "DXF와 치수는 mm 단위."
         },
         "previous_files_retained": {
           "type": "boolean",
-          "description": "교체 전 원본·도면·매니페스트 백업 보존 여부."
+          "description": "교체 전 원본과 도면 보존 여부."
         },
         "previous_source_sha256": {
           "anyOf": [
@@ -897,7 +552,7 @@
         },
         "requires_reconciliation": {
           "type": "boolean",
-          "description": "게시 결과가 불명확하면 null과 requires_reconciliation 반환. 상태 확인 없이 재시도 금지."
+          "description": "발행이 미확정이면 true. 재시도 전에 메시지의 리비전 경로와 연결된 3DM을 대조한다."
         },
         "registration_applied": {
           "anyOf": [
@@ -916,16 +571,21 @@
       "type": "object"
     },
     "annotations": {
-      "destructiveHint": false,
+      "destructiveHint": true,
       "openWorldHint": false
     }
   },
-  "asset_08-refresh": {
-    "name": "asset_08-refresh",
+  "asset_03-refresh": {
+    "name": "asset_03-refresh",
     "inputSchema": {
       "properties": {
         "asset_id": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "not": {
+            "pattern": "[^A-Za-z0-9._-]|^\\.{1,2}$"
+          }
         }
       },
       "required": [
@@ -952,9 +612,21 @@
         "package_dir": {
           "type": "string"
         },
+        "manifest_path": {
+          "type": "string"
+        },
+        "source_path_preserved": {
+          "type": "boolean"
+        },
+        "previous_files_retained": {
+          "type": "boolean"
+        },
+        "rhino_linked_instances_updated": {
+          "type": "boolean"
+        },
         "requires_reconciliation": {
           "type": "boolean",
-          "description": "변경이 미확정이면 모델과 라이브러리를 확인한 뒤 재시도한다."
+          "description": "발행이 미확정이면 true. 재시도 전에 메시지의 리비전 경로와 연결된 3DM을 대조한다."
         },
         "registration_applied": {
           "anyOf": [
@@ -973,255 +645,21 @@
       "type": "object"
     },
     "annotations": {
-      "destructiveHint": false,
+      "destructiveHint": true,
       "openWorldHint": false
     }
   },
-  "asset_03-get_drawings": {
-    "name": "asset_03-get_drawings",
+  "asset_02-place": {
+    "name": "asset_02-place",
     "inputSchema": {
       "properties": {
         "asset_id": {
           "type": "string",
           "description": "목록·검색이 반환한 asset_id."
-        }
-      },
-      "required": [
-        "asset_id"
-      ],
-      "type": "object",
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "properties": {
-        "error_code": {
-          "type": "string"
         },
-        "manifest": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "message": {
-          "type": "string"
-        },
-        "package_dir": {
+        "floor": {
           "type": "string",
-          "description": "asset_01-audit_drawing tool에 전달."
-        },
-        "plan_svg_uri": {
-          "type": "string"
-        },
-        "status": {
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "annotations": {
-      "readOnlyHint": true,
-      "openWorldHint": false
-    }
-  },
-  "asset_02-generate_drawing_views": {
-    "name": "asset_02-generate_drawing_views",
-    "inputSchema": {
-      "properties": {
-        "scales": {
-          "type": "array",
-          "items": {
-            "type": "integer"
-          },
-          "description": "서로 다른 5~1000 범위의 분모 1~4개. 기본 [50, 100]."
-        },
-        "source_references": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "source_id": {
-                "type": "string"
-              },
-              "title": {
-                "type": "string"
-              },
-              "url": {
-                "type": "string"
-              },
-              "publisher": {
-                "type": "string"
-              },
-              "locator": {
-                "type": "string"
-              },
-              "accessed_on": {
-                "type": "string"
-              },
-              "used_for": {
-                "type": "string"
-              },
-              "terms_url": {
-                "type": "string"
-              },
-              "relationship": {
-                "type": "string",
-                "enum": [
-                  "background_reading",
-                  "dimensional_reference",
-                  "assembly_reference",
-                  "post_generation_reference"
-                ]
-              }
-            },
-            "required": [
-              "source_id",
-              "title",
-              "url",
-              "publisher",
-              "locator",
-              "accessed_on",
-              "used_for",
-              "terms_url",
-              "relationship"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "asset_id": {
-          "type": "string"
-        },
-        "source_glb": {
-          "type": "string"
-        },
-        "input_units": {
-          "type": "string",
-          "enum": [
-            "mm",
-            "m"
-          ]
-        },
-        "up_axis": {
-          "type": "string",
-          "enum": [
-            "y",
-            "z"
-          ]
-        }
-      },
-      "type": "object",
-      "additionalProperties": false,
-      "anyOf": [
-        {
-          "properties": {
-            "source_glb": false,
-            "input_units": false,
-            "up_axis": false
-          },
-          "required": [
-            "asset_id"
-          ]
-        },
-        {
-          "properties": {
-            "asset_id": false
-          },
-          "required": [
-            "source_glb",
-            "input_units"
-          ]
-        }
-      ]
-    },
-    "outputSchema": {
-      "properties": {
-        "error_code": {
-          "type": "string"
-        },
-        "manifest": {
-          "type": "object",
-          "additionalProperties": true
-        },
-        "message": {
-          "type": "string"
-        },
-        "package_dir": {
-          "type": "string",
-          "description": "asset_01-audit_drawing tool의 package_dir에 그대로 전달. 관리형은 프로젝트 상대 경로이며 다른 드라이브의 라이브러리는 절대 경로 유지."
-        },
-        "status": {
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "annotations": {
-      "readOnlyHint": false,
-      "destructiveHint": false,
-      "openWorldHint": false
-    }
-  },
-  "asset_01-audit_drawing": {
-    "name": "asset_01-audit_drawing",
-    "inputSchema": {
-      "properties": {
-        "package_dir": {
-          "type": "string",
-          "description": "도면 생성·조회 응답의 package_dir 사용. 관리형은 프로젝트와 설정된 도면 라이브러리·drawing-runs의 패키지, 독립 실행은 절대 경로."
-        },
-        "source_glb": {
-          "type": "string",
-          "description": "원본이 바뀌었는지 비교할 GLB. 관리형은 프로젝트 상대 경로, 독립 실행은 절대 경로. 라이브러리에서 원본을 찾을 수 있으면 생략 가능."
-        }
-      },
-      "required": [
-        "package_dir"
-      ],
-      "type": "object",
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "properties": {
-        "checked_files": {
-          "type": "integer",
-          "description": "파일 해시 검사 건수. 시각 검토는 별도."
-        },
-        "error_code": {
-          "type": "string"
-        },
-        "failures": {
-          "type": "array",
-          "items": {}
-        },
-        "message": {
-          "type": "string"
-        },
-        "source_geometry": {
-          "type": "string",
-          "enum": [
-            "current",
-            "source_file_current",
-            "stale",
-            "not_checked"
-          ],
-          "description": "not_checked이면 파일만 검사했다."
-        },
-        "status": {
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "annotations": {
-      "readOnlyHint": true,
-      "openWorldHint": false
-    }
-  },
-  "asset_06-place": {
-    "name": "asset_06-place",
-    "inputSchema": {
-      "properties": {
-        "asset_id": {
-          "type": "string",
-          "description": "목록·검색이 반환한 asset_id."
+          "description": "3D 자산에만 필수. 미정이면 \"\" 입력. 2D 자산은 생략."
         },
         "rotation_degrees": {
           "type": "number",
@@ -1231,7 +669,9 @@
         "scale": {
           "type": "number",
           "description": "균일 배치 축척(0 초과 100 이하). · 기본값 1",
-          "default": 1
+          "default": 1,
+          "exclusiveMinimum": 0,
+          "maximum": 100
         },
         "x": {
           "type": "number",
@@ -1297,10 +737,15 @@
                 "type": "string",
                 "description": "삽입한 최상위 블록 GUID. inspect_02-get_objects tool 또는 Scene 구성원 입력에 재사용."
               },
+              "conversion_target": {
+                "type": "string",
+                "const": "3dm",
+                "description": "배치 전에 원본을 변환해 등록해야 하는 형식."
+              },
               "next_tool": {
                 "type": "string",
-                "const": "asset_07-prepare",
-                "description": "3DM 변환이 필요한 원본의 준비 도구."
+                "const": "asset_03-refresh",
+                "description": "등록 3DM에 저장한 변경을 반영한 뒤 배치할 때 호출."
               },
               "requires_reconciliation": {
                 "type": "boolean",
@@ -1318,116 +763,6 @@
       ],
       "type": "object",
       "x-fastmcp-wrap-result": true
-    },
-    "annotations": null
-  },
-  "asset_10-search_repository": {
-    "name": "asset_10-search_repository",
-    "inputSchema": {
-      "properties": {
-        "drawing_ready": {
-          "type": "boolean"
-        },
-        "field_groups": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "enum": [
-              "dimensions",
-              "source",
-              "paths",
-              "drawing",
-              "metadata",
-              "audit",
-              "all"
-            ]
-          }
-        },
-        "kind": {
-          "type": "string",
-          "enum": [
-            "all",
-            "model",
-            "element"
-          ],
-          "description": "all, element, model. · 기본값 \"all\"",
-          "default": "all"
-        },
-        "limit": {
-          "type": "integer",
-          "description": "1..100으로 보정. · 기본값 20",
-          "default": 20
-        },
-        "query": {
-          "type": "string",
-          "description": "이름·ID·분류·variant·재료 ID·태그·역할에서 대소문자 구분 없이 공백으로 나눈 모든 단어 검색."
-        }
-      },
-      "type": "object",
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "properties": {
-        "assets": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "source_available": {
-                "type": "boolean"
-              },
-              "source_only": {
-                "type": "boolean"
-              },
-              "model_status": {
-                "type": "string"
-              },
-              "drawing_status": {
-                "type": "string"
-              },
-              "dimensions_mm": {
-                "type": "object",
-                "additionalProperties": {
-                  "type": "number"
-                }
-              },
-              "asset_id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "model",
-                  "element"
-                ]
-              },
-              "available": {
-                "type": "boolean"
-              },
-              "drawing_ready": {
-                "type": "boolean"
-              }
-            },
-            "required": [
-              "asset_id"
-            ]
-          }
-        },
-        "error_code": {
-          "type": "string"
-        },
-        "message": {
-          "type": "string"
-        },
-        "total": {
-          "type": "integer",
-          "description": "limit 적용 전 전체 일치 건수. 다음 페이지 없음."
-        }
-      },
-      "type": "object"
     },
     "annotations": null
   },
@@ -2434,11 +1769,11 @@
               "type": "null"
             }
           ],
-          "description": "review_id와 함께 지정. 1·2는 해당 번호 객체의 겹친 부분 제거, skip은 두 객체 유지."
+          "description": "review_id와 함께 지정. 1·2는 해당 번호의 일반 솔리드에서 겹친 부분 제거, skip은 두 객체 유지."
         },
         "include_block": {
           "type": "boolean",
-          "description": "true이면 중첩 블록 구성원도 비교. 이 도구에서 블록에 속한 쌍은 skip만 지원."
+          "description": "true이면 중첩 블록 구성원도 비교하고 절삭 기준으로 사용한다. 블록 정의와 배치는 보존한다."
         },
         "object_ids": {
           "anyOf": [
@@ -2683,6 +2018,10 @@
         },
         "message": {
           "type": "string"
+        },
+        "next_step_guide": {
+          "type": "string",
+          "description": "적용한 절삭의 동일 쌍을 재검사하지 못했을 때 현재 형상 확인 방법"
         },
         "review_id": {
           "type": "string"
@@ -4125,65 +3464,173 @@
                       "type": "object",
                       "properties": {
                         "include": {
-                          "type": "array",
-                          "minItems": 1,
-                          "maxItems": 1,
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "key": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "any_of": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "minItems": 1,
+                              "maxItems": 1,
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "any_of": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "minItems": 1,
+                                    "maxItems": 64
+                                  }
                                 },
-                                "minItems": 1,
-                                "maxItems": 64
+                                "required": [
+                                  "key",
+                                  "any_of"
+                                ],
+                                "additionalProperties": false
                               }
                             },
-                            "required": [
-                              "key",
-                              "any_of"
-                            ],
-                            "additionalProperties": false
-                          }
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "key"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "minItems": 1,
+                              "maxItems": 64
+                            }
+                          ]
                         },
                         "exclude": {
-                          "type": "array",
-                          "minItems": 1,
-                          "maxItems": 1,
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "key": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "any_of": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "minItems": 1,
+                              "maxItems": 1,
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "any_of": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "minItems": 1,
+                                    "maxItems": 64
+                                  }
                                 },
-                                "minItems": 1,
-                                "maxItems": 64
+                                "required": [
+                                  "key",
+                                  "any_of"
+                                ],
+                                "additionalProperties": false
                               }
                             },
-                            "required": [
-                              "key",
-                              "any_of"
-                            ],
-                            "additionalProperties": false
-                          }
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "key"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "minItems": 1,
+                              "maxItems": 64
+                            }
+                          ]
+                        },
+                        "include_mode": {
+                          "type": "string",
+                          "enum": [
+                            "any",
+                            "all"
+                          ]
+                        },
+                        "exclude_mode": {
+                          "type": "string",
+                          "enum": [
+                            "any",
+                            "all"
+                          ]
                         }
                       },
                       "additionalProperties": false,
-                      "minProperties": 1
+                      "minProperties": 1,
+                      "allOf": [
+                        {
+                          "if": {
+                            "properties": {
+                              "include": {
+                                "minItems": 2
+                              }
+                            },
+                            "required": [
+                              "include"
+                            ]
+                          },
+                          "then": {
+                            "required": [
+                              "include_mode"
+                            ]
+                          },
+                          "else": {
+                            "not": {
+                              "required": [
+                                "include_mode"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "properties": {
+                              "exclude": {
+                                "minItems": 2
+                              }
+                            },
+                            "required": [
+                              "exclude"
+                            ]
+                          },
+                          "then": {
+                            "required": [
+                              "exclude_mode"
+                            ]
+                          },
+                          "else": {
+                            "not": {
+                              "required": [
+                                "exclude_mode"
+                              ]
+                            }
+                          }
+                        }
+                      ]
                     }
                   ],
-                  "description": "배열은 최대 16개 조건을 모두 만족해야 한다. include·exclude는 각각 조건 하나다."
+                  "description": "키 존재 예시는 include: [{key: \"construction_detail\"}]. 빈값 비교에는 any_of: [\"\"]를 붙인다."
                 },
                 "user_dictionary": {
                   "anyOf": [
@@ -4235,101 +3682,225 @@
                       "type": "object",
                       "properties": {
                         "include": {
-                          "type": "array",
-                          "minItems": 1,
-                          "maxItems": 1,
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "source": {
-                                "type": "string",
-                                "enum": [
-                                  "attributes",
-                                  "geometry"
-                                ]
-                              },
-                              "key": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "any_of": {
-                                "type": "array",
-                                "items": {
-                                  "anyOf": [
-                                    {
-                                      "type": "string"
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "minItems": 1,
+                              "maxItems": 1,
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "attributes",
+                                      "geometry"
+                                    ]
+                                  },
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "any_of": {
+                                    "type": "array",
+                                    "items": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "number"
+                                        }
+                                      ]
                                     },
-                                    {
-                                      "type": "boolean"
-                                    },
-                                    {
-                                      "type": "number"
-                                    }
-                                  ]
+                                    "minItems": 1,
+                                    "maxItems": 64
+                                  }
                                 },
-                                "minItems": 1,
-                                "maxItems": 64
+                                "required": [
+                                  "source",
+                                  "key",
+                                  "any_of"
+                                ],
+                                "additionalProperties": false
                               }
                             },
-                            "required": [
-                              "source",
-                              "key",
-                              "any_of"
-                            ],
-                            "additionalProperties": false
-                          }
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "attributes",
+                                      "geometry"
+                                    ]
+                                  },
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "source",
+                                  "key"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "minItems": 1,
+                              "maxItems": 64
+                            }
+                          ]
                         },
                         "exclude": {
-                          "type": "array",
-                          "minItems": 1,
-                          "maxItems": 1,
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "source": {
-                                "type": "string",
-                                "enum": [
-                                  "attributes",
-                                  "geometry"
-                                ]
-                              },
-                              "key": {
-                                "type": "string",
-                                "minLength": 1
-                              },
-                              "any_of": {
-                                "type": "array",
-                                "items": {
-                                  "anyOf": [
-                                    {
-                                      "type": "string"
+                          "anyOf": [
+                            {
+                              "type": "array",
+                              "minItems": 1,
+                              "maxItems": 1,
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "attributes",
+                                      "geometry"
+                                    ]
+                                  },
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "any_of": {
+                                    "type": "array",
+                                    "items": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "number"
+                                        }
+                                      ]
                                     },
-                                    {
-                                      "type": "boolean"
-                                    },
-                                    {
-                                      "type": "number"
-                                    }
-                                  ]
+                                    "minItems": 1,
+                                    "maxItems": 64
+                                  }
                                 },
-                                "minItems": 1,
-                                "maxItems": 64
+                                "required": [
+                                  "source",
+                                  "key",
+                                  "any_of"
+                                ],
+                                "additionalProperties": false
                               }
                             },
-                            "required": [
-                              "source",
-                              "key",
-                              "any_of"
-                            ],
-                            "additionalProperties": false
-                          }
+                            {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "attributes",
+                                      "geometry"
+                                    ]
+                                  },
+                                  "key": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "source",
+                                  "key"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "minItems": 1,
+                              "maxItems": 64
+                            }
+                          ]
+                        },
+                        "include_mode": {
+                          "type": "string",
+                          "enum": [
+                            "any",
+                            "all"
+                          ]
+                        },
+                        "exclude_mode": {
+                          "type": "string",
+                          "enum": [
+                            "any",
+                            "all"
+                          ]
                         }
                       },
                       "additionalProperties": false,
-                      "minProperties": 1
+                      "minProperties": 1,
+                      "allOf": [
+                        {
+                          "if": {
+                            "properties": {
+                              "include": {
+                                "minItems": 2
+                              }
+                            },
+                            "required": [
+                              "include"
+                            ]
+                          },
+                          "then": {
+                            "required": [
+                              "include_mode"
+                            ]
+                          },
+                          "else": {
+                            "not": {
+                              "required": [
+                                "include_mode"
+                              ]
+                            }
+                          }
+                        },
+                        {
+                          "if": {
+                            "properties": {
+                              "exclude": {
+                                "minItems": 2
+                              }
+                            },
+                            "required": [
+                              "exclude"
+                            ]
+                          },
+                          "then": {
+                            "required": [
+                              "exclude_mode"
+                            ]
+                          },
+                          "else": {
+                            "not": {
+                              "required": [
+                                "exclude_mode"
+                              ]
+                            }
+                          }
+                        }
+                      ]
                     }
                   ],
-                  "description": "배열은 최대 16개 조건을 모두 만족해야 한다. include·exclude는 각각 조건 하나다."
+                  "description": "속성 Floor 키 부재 예시는 exclude: [{source: \"attributes\", key: \"Floor\"}]. 빈값 비교에는 any_of: [\"\"]를 붙인다."
                 }
               },
               "additionalProperties": false
@@ -4338,7 +3909,7 @@
               "type": "null"
             }
           ],
-          "description": "layer는 전체 경로 또는 GUID. group은 여러 값일 때 해당 쪽의 mode를 지정한다."
+          "description": "layer는 전체 경로 또는 GUID. group과 메타데이터의 키 존재 조건은 include·exclude 각각 1..64개다.\n한쪽에 2개 이상이면 해당 mode any(하나 이상) 또는 all(모두)이 필수이며 1개면 생략한다. exclude는 조건을 충족한 객체를 뺀다.\n기존 메타데이터 값 배열은 최대 16개 조건을 모두 검사한다. include·exclude의 값 비교는 각각 조건 하나를 받는다."
         },
         "group_ids": {
           "anyOf": [
@@ -4896,7 +4467,7 @@
                           },
                           "face_index": {
                             "type": "integer",
-                            "description": "같은 관찰의 id·geometry_crc와 묶어 model_02-edit_planar_face tool의 object_id·face_index·expected_geometry_crc에 전달"
+                            "description": "같은 관찰의 id·geometry_crc와 묶어 model_03-edit_planar_faces tool의 edits 항목에 전달"
                           },
                           "planar": {
                             "type": "boolean"
@@ -5163,7 +4734,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "최상위 객체 GUID 1..512개, 블록 인스턴스 제외",
+                "description": "최상위 객체 GUID 1..512개. 블록 인스턴스 포함.",
                 "maxItems": 512,
                 "uniqueItems": true
               }
@@ -5214,7 +4785,7 @@
               "type": "null"
             }
           ],
-          "description": "모든 타일의 최상위 객체 GUID 1..4096개, 블록 인스턴스 제외. 타일별 object_ids와 동시 지정 불가.",
+          "description": "모든 타일의 최상위 객체 GUID 1..4096개. 블록 인스턴스 포함. 타일별 object_ids와 동시 지정 불가.",
           "minItems": 1,
           "maxItems": 4096,
           "uniqueItems": true
@@ -8594,95 +8165,6 @@
     },
     "annotations": null
   },
-  "model_02-edit_planar_face": {
-    "name": "model_02-edit_planar_face",
-    "inputSchema": {
-      "properties": {
-        "expected_geometry_crc": {
-          "type": "integer",
-          "description": "면 번호와 같은 관찰에서 얻은 형상 CRC. 형상이 바뀌면 객체 교체 전에 거부.",
-          "minimum": 0,
-          "maximum": 4294967295
-        },
-        "face_index": {
-          "type": "integer",
-          "description": "같은 형상 관찰에서 얻은 평면 인덱스. 0부터 시작.",
-          "minimum": 0,
-          "maximum": 2147483647
-        },
-        "object_id": {
-          "type": "string",
-          "description": "연결 문서에서 관찰한 잠기지 않은 최상위 닫힌 Brep의 GUID"
-        },
-        "translation": {
-          "type": "array",
-          "minItems": 3,
-          "maxItems": 3,
-          "items": {
-            "type": "number"
-          },
-          "description": "문서 단위의 유한한 XYZ 값 3개. 면 법선 방향 성분의 절댓값은 문서 허용오차를 넘어야 한다."
-        },
-        "expected_model_path": {
-          "type": "string",
-          "description": "생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다."
-        }
-      },
-      "required": [
-        "expected_geometry_crc",
-        "face_index",
-        "object_id",
-        "translation"
-      ],
-      "type": "object",
-      "additionalProperties": false
-    },
-    "outputSchema": {
-      "properties": {
-        "result": {
-          "type": "string",
-          "contentMediaType": "application/json",
-          "contentSchema": {
-            "type": "object",
-            "properties": {
-              "error_code": {
-                "type": "string"
-              },
-              "message": {
-                "type": "string"
-              },
-              "mutation_state": {
-                "type": "string"
-              },
-              "requires_reconciliation": {
-                "type": "boolean"
-              },
-              "result": {
-                "type": "object",
-                "properties": {
-                  "edited": {
-                    "type": "boolean"
-                  },
-                  "geometry_crc": {
-                    "type": "number"
-                  }
-                }
-              },
-              "status": {
-                "type": "string"
-              }
-            }
-          }
-        }
-      },
-      "required": [
-        "result"
-      ],
-      "type": "object",
-      "x-fastmcp-wrap-result": true
-    },
-    "annotations": null
-  },
   "model_03-edit_planar_faces": {
     "name": "model_03-edit_planar_faces",
     "inputSchema": {
@@ -8693,13 +8175,20 @@
             "type": "object",
             "properties": {
               "object_id": {
-                "type": "string"
+                "type": "string",
+                "description": "연결 문서에서 관찰한 잠기지 않은 최상위 닫힌 Brep의 GUID."
               },
               "face_index": {
-                "type": "integer"
+                "type": "integer",
+                "description": "geometry_crc와 같은 관찰의 평면 인덱스. 0부터 시작.",
+                "minimum": 0,
+                "maximum": 2147483647
               },
               "expected_geometry_crc": {
-                "type": "integer"
+                "type": "integer",
+                "description": "면 인덱스와 같은 관찰의 geometry_crc.",
+                "minimum": 0,
+                "maximum": 4294967295
               },
               "translation": {
                 "type": "array",
@@ -8707,7 +8196,8 @@
                 "maxItems": 3,
                 "items": {
                   "type": "number"
-                }
+                },
+                "description": "문서 단위의 유한한 XYZ 값 3개. 면 법선 방향 성분의 절댓값은 문서 허용오차를 넘어야 한다."
               }
             },
             "required": [
@@ -8718,17 +8208,22 @@
             ],
             "additionalProperties": false
           },
-          "description": "서로 다른 Brep 1..32개. 각 항목은 model_02-edit_planar_face tool의 입력 조건 적용.",
+          "description": "서로 다른 Brep 1..32개.",
           "minItems": 1,
           "maxItems": 32
         },
+        "stop_on_prepare_error": {
+          "type": "boolean",
+          "description": "true면 준비 실패 시 교체를 시작하지 않는다. false면 준비 실패 항목을 제외하고 적용한다."
+        },
         "expected_model_path": {
           "type": "string",
-          "description": "생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다."
+          "description": "생략 시 연결의 저장 문서 경로를 사용한다. 지정 값은 연결 경로와 일치해야 한다."
         }
       },
       "required": [
-        "edits"
+        "edits",
+        "stop_on_prepare_error"
       ],
       "type": "object",
       "additionalProperties": false
@@ -8741,6 +8236,61 @@
           "contentSchema": {
             "type": "object",
             "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "success",
+                  "error"
+                ]
+              },
+              "excuted": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "적용을 확인한 객체 GUID."
+              },
+              "error": {
+                "type": "object",
+                "properties": {
+                  "message": {
+                    "type": "string"
+                  },
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "object_id": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "rejected",
+                            "failed",
+                            "not_attempted",
+                            "unknown"
+                          ],
+                          "description": "rejected·failed는 미적용, not_attempted는 교체 미시도, unknown은 결과 미확인."
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "object_id",
+                        "status",
+                        "reason"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "message",
+                  "items"
+                ]
+              },
               "error_code": {
                 "type": "string"
               },
@@ -8748,66 +8298,17 @@
                 "type": "string"
               },
               "mutation_state": {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "not_started",
+                  "applied",
+                  "partial",
+                  "unknown"
+                ],
+                "description": "partial 또는 unknown이면 같은 배치를 자동 재실행하지 않는다."
               },
               "requires_reconciliation": {
                 "type": "boolean"
-              },
-              "result": {
-                "type": "object",
-                "properties": {
-                  "applied_count": {
-                    "type": "integer"
-                  },
-                  "complete": {
-                    "type": "boolean"
-                  },
-                  "items": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "geometry_crc": {
-                          "type": "number",
-                          "description": "다음 면 편집 전 면 인덱스와 CRC를 다시 조회"
-                        },
-                        "stage": {
-                          "type": "string",
-                          "enum": [
-                            "prepare",
-                            "recheck",
-                            "replace"
-                          ]
-                        },
-                        "message": {
-                          "type": "string"
-                        },
-                        "status": {
-                          "type": "string",
-                          "enum": [
-                            "applied",
-                            "rejected",
-                            "failed",
-                            "unknown",
-                            "not_attempted"
-                          ]
-                        }
-                      }
-                    },
-                    "description": "입력 순서의 항목별 결과. 실패 단계와 메시지 포함."
-                  },
-                  "mutation_state": {
-                    "type": "string",
-                    "description": "not_started, applied, partial, unknown 등. partial 또는 unknown이면 전체 배치를 자동 재실행하지 않음."
-                  },
-                  "status": {
-                    "type": "string"
-                  }
-                },
-                "description": "객체 교체 중 실패하면 일부 편집이 남을 수 있다."
-              },
-              "status": {
-                "type": "string"
               }
             }
           }
@@ -9015,7 +8516,7 @@
       "properties": {
         "floor": {
           "type": "string",
-          "description": "객체 속성 UserDictionary의 Floor에 기록. 기존 User Text의 floor는 유지."
+          "description": "객체 속성 UserDictionary의 Floor. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록."
         },
         "guids": {
           "type": "array",
@@ -9030,19 +8531,15 @@
         },
         "structural_role": {
           "type": "string",
-          "description": "객체 속성 User Text의 structural_role에 기록하는 모델 분류. 해석 설정은 별도."
-        },
-        "apply_render_material": {
-          "type": "boolean",
-          "description": "기본 true. 재료 레이어(기본 M::<category>::<material_id>)에 배치하며 새 레이어에만 스타일을 적용. false는 메타데이터만 기록."
+          "description": "객체 속성 User Text의 모델 분류. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록."
         },
         "attach_metadata": {
           "type": "boolean",
-          "description": "렌더 재료 적용 시 User Text에 material_id도 기록."
+          "description": "User Text에 material_id도 기록."
         },
         "construction_detail": {
           "type": "string",
-          "description": "생략·공백이면 키가 없는 객체에만 공백 한 칸을 기록."
+          "description": "생략 시 기존 상태 보존. \"\"를 입력하면 빈값을 기록."
         },
         "construction_reference": {
           "anyOf": [
@@ -9064,10 +8561,14 @@
               "additionalProperties": false
             },
             {
+              "type": "string",
+              "const": ""
+            },
+            {
               "type": "null"
             }
           ],
-          "description": "id는 구법 라이브러리의 system_id. 생략 시 키가 없는 객체에만 공백 한 칸을 기록."
+          "description": "id는 구법 라이브러리의 system_id. 생략 시 기존 상태 보존. \"\"를 입력하면 빈값을 기록."
         }
       },
       "required": [
@@ -9106,8 +8607,7 @@
                 "type": "string",
                 "enum": [
                   "created",
-                  "reused",
-                  "not_applied"
+                  "reused"
                 ]
               },
               "layer_changed_guids": {
@@ -9118,15 +8618,8 @@
                 "description": "실제로 다른 레이어로 옮긴 객체 GUID. 같은 레이어에서 ByLayer만 복구했으면 제외."
               },
               "layer_path": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "자동 배정한 전체 레이어 경로. 메타데이터 전용 호출이면 null."
+                "type": "string",
+                "description": "자동 배정한 전체 레이어 경로."
               },
               "material_metadata_attached": {
                 "type": "boolean",
@@ -12169,6 +11662,10 @@
                   }
                 }
               },
+              "run_id": {
+                "type": "integer",
+                "description": "저장에 성공한 실행의 ID. analysis_04-export_structural_report tool에 전달."
+              },
               "status": {
                 "type": "string"
               },
@@ -12618,12 +12115,23 @@
       "properties": {
         "limit": {
           "type": "integer",
-          "description": "최대 500회. · 기본값 50",
+          "description": "run_id 생략 시 최신순으로 최대 500회. · 기본값 50",
           "default": 50
         },
         "path": {
           "type": "string",
           "description": "관리형은 선택한 Plan 산출물 폴더 기준 상대 경로. 기본 reports/structural-validation.md.\n독립 실행의 기본은 사용자 데이터 아래 reports/structural-validation-<timestamp>.md."
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "analysis_02-validate_structure tool의 실행 ID. 지정한 실행 1건만 내보내며, 없는 ID는 오류."
         }
       },
       "type": "object",
@@ -12671,7 +12179,7 @@
     "name": "context_04-get_project_info",
     "inputSchema": {
       "properties": {
-        "sections": {
+        "option": {
           "anyOf": [
             {
               "type": "array",
@@ -12683,7 +12191,7 @@
                   "layer_tree",
                   "named_views",
                   "layouts",
-                  "locations",
+                  "current_plan_loop_step",
                   "runtime"
                 ]
               }
@@ -12691,7 +12199,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "세션 시작 시, `document`조회를 강력히 권한다."
         },
         "include_ids": {
           "type": "boolean",
@@ -12716,7 +12225,7 @@
         "status": {
           "type": "string",
           "enum": [
-            "success",
+            "executed",
             "error"
           ]
         },
@@ -12909,13 +12418,17 @@
         "layer_tree": {
           "anyOf": [
             {
-              "type": "string"
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": true
+              }
             },
             {
               "type": "null"
             }
           ],
-          "description": "한 줄에 한 레이어, 깊이마다 두 칸 들여쓴다. inspect_02-get_objects tool의 레이어 필터에는 부모부터 이름을 ::로 이은 전체 경로를 쓴다."
+          "description": "document를 명시하면 레이어 트리와 이름만 담은 Named View·Layout 목록도 반환한다. 레이어 이름을 키로 쓰고 하위 레이어를 중첩한다. 말단은 {}이며 조회 실패 시 null이다. inspect_02-get_objects tool의 레이어 필터에는 부모부터 이름을 ::로 이은 전체 경로를 쓴다."
         },
         "named_views": {
           "anyOf": [
@@ -12932,8 +12445,7 @@
                   }
                 },
                 "required": [
-                  "name",
-                  "id"
+                  "name"
                 ]
               }
             },
@@ -12941,7 +12453,7 @@
               "type": "null"
             }
           ],
-          "description": "이름과 ID는 capture_04-defined_view tool의 target에 쓸 수 있다."
+          "description": "option을 생략하거나 document 없이 이 목록을 요청하면 ID를 포함한다. 이름과 ID는 capture_04-defined_view tool의 target에 쓸 수 있다."
         },
         "layouts": {
           "anyOf": [
@@ -12958,27 +12470,81 @@
                   }
                 },
                 "required": [
-                  "name",
-                  "id"
+                  "name"
                 ]
               }
             },
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Named View와 같은 ID 규칙을 적용한다."
         },
-        "locations": {
+        "current_plan_loop_step": {
           "type": "object",
           "properties": {
             "database": {
               "type": "string"
             },
-            "plan_id": {
-              "type": "string"
+            "plan": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "goal": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "goal"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "선택된 Plan이 없으면 null이다."
             },
-            "step_id": {
-              "type": "string"
+            "step": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "goal": {
+                      "type": "string"
+                    },
+                    "takeaways": {
+                      "type": "string"
+                    },
+                    "design_rationale": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "goal",
+                    "takeaways",
+                    "design_rationale"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "선택된 Step이 없으면 null이다. 저장된 목표가 없으면 goal은 빈 문자열이다."
             },
             "loop_no": {
               "type": "integer"
@@ -12986,33 +12552,45 @@
             "read_only": {
               "type": "boolean"
             },
-            "plan_artifact_dir": {
-              "anyOf": [
-                {
-                  "type": "string"
+            "produced_location": {
+              "type": "object",
+              "properties": {
+                "plan_artifact_dir": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Plan 전체 폴더"
                 },
-                {
-                  "type": "null"
+                "artifact_dir": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "선택된 작업의 산출물 폴더"
                 }
-              ],
-              "description": "Plan 전체 폴더"
-            },
-            "artifact_dir": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "현재 작업의 산출물 폴더"
+              },
+              "required": [
+                "plan_artifact_dir",
+                "artifact_dir"
+              ]
             }
           },
           "required": [
             "database",
-            "artifact_dir"
-          ]
+            "plan",
+            "step",
+            "produced_location"
+          ],
+          "description": "현재 선택된 Plan·Loop·Step과 산출물 저장 경로를 함께 반환한다. Plan·Step ID는 include_ids=true일 때 제공한다."
         },
         "runtime": {
           "type": "object",
@@ -13096,7 +12674,7 @@
           "properties": {
             "status": {
               "type": "string",
-              "const": "success"
+              "const": "executed"
             },
             "project": {
               "type": "object",
@@ -13287,13 +12865,17 @@
             "layer_tree": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "한 줄에 한 레이어, 깊이마다 두 칸 들여쓴다. inspect_02-get_objects tool의 레이어 필터에는 부모부터 이름을 ::로 이은 전체 경로를 쓴다."
+              "description": "document를 명시하면 레이어 트리와 이름만 담은 Named View·Layout 목록도 반환한다. 레이어 이름을 키로 쓰고 하위 레이어를 중첩한다. 말단은 {}이며 조회 실패 시 null이다. inspect_02-get_objects tool의 레이어 필터에는 부모부터 이름을 ::로 이은 전체 경로를 쓴다."
             },
             "named_views": {
               "anyOf": [
@@ -13310,8 +12892,7 @@
                       }
                     },
                     "required": [
-                      "name",
-                      "id"
+                      "name"
                     ]
                   }
                 },
@@ -13319,7 +12900,7 @@
                   "type": "null"
                 }
               ],
-              "description": "이름과 ID는 capture_04-defined_view tool의 target에 쓸 수 있다."
+              "description": "option을 생략하거나 document 없이 이 목록을 요청하면 ID를 포함한다. 이름과 ID는 capture_04-defined_view tool의 target에 쓸 수 있다."
             },
             "layouts": {
               "anyOf": [
@@ -13336,27 +12917,81 @@
                       }
                     },
                     "required": [
-                      "name",
-                      "id"
+                      "name"
                     ]
                   }
                 },
                 {
                   "type": "null"
                 }
-              ]
+              ],
+              "description": "Named View와 같은 ID 규칙을 적용한다."
             },
-            "locations": {
+            "current_plan_loop_step": {
               "type": "object",
               "properties": {
                 "database": {
                   "type": "string"
                 },
-                "plan_id": {
-                  "type": "string"
+                "plan": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "goal": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "goal"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "선택된 Plan이 없으면 null이다."
                 },
-                "step_id": {
-                  "type": "string"
+                "step": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "goal": {
+                          "type": "string"
+                        },
+                        "takeaways": {
+                          "type": "string"
+                        },
+                        "design_rationale": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "goal",
+                        "takeaways",
+                        "design_rationale"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "선택된 Step이 없으면 null이다. 저장된 목표가 없으면 goal은 빈 문자열이다."
                 },
                 "loop_no": {
                   "type": "integer"
@@ -13364,33 +12999,45 @@
                 "read_only": {
                   "type": "boolean"
                 },
-                "plan_artifact_dir": {
-                  "anyOf": [
-                    {
-                      "type": "string"
+                "produced_location": {
+                  "type": "object",
+                  "properties": {
+                    "plan_artifact_dir": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Plan 전체 폴더"
                     },
-                    {
-                      "type": "null"
+                    "artifact_dir": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "선택된 작업의 산출물 폴더"
                     }
-                  ],
-                  "description": "Plan 전체 폴더"
-                },
-                "artifact_dir": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ],
-                  "description": "현재 작업의 산출물 폴더"
+                  },
+                  "required": [
+                    "plan_artifact_dir",
+                    "artifact_dir"
+                  ]
                 }
               },
               "required": [
                 "database",
-                "artifact_dir"
-              ]
+                "plan",
+                "step",
+                "produced_location"
+              ],
+              "description": "현재 선택된 Plan·Loop·Step과 산출물 저장 경로를 함께 반환한다. Plan·Step ID는 include_ids=true일 때 제공한다."
             },
             "runtime": {
               "type": "object",

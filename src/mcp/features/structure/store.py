@@ -110,13 +110,20 @@ class StructureStore:
             )
             return int(cursor.lastrowid)
 
-    def list_validation_runs(self, limit: int = 50) -> list[dict[str, Any]]:
-        limit = max(1, min(int(limit), 500))
+    def list_validation_runs(self, limit: int = 50, *, run_id: int | None = None) -> list[dict[str, Any]]:
         with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT * FROM validation_runs ORDER BY id DESC LIMIT ?",
-                (limit,),
-            ).fetchall()
+            if run_id is None:
+                limit = max(1, min(int(limit), 500))
+                rows = connection.execute(
+                    "SELECT * FROM validation_runs ORDER BY id DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            else:
+                # Bind as text so even IDs outside SQLite's integer range can miss safely.
+                rows = connection.execute(
+                    "SELECT * FROM validation_runs WHERE id = ?",
+                    (str(run_id),),
+                ).fetchall()
         runs = []
         for row in rows:
             run = {key: row[key] for key in row.keys()}

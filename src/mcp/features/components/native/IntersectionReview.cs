@@ -38,6 +38,11 @@ namespace RhinoAlmondBridge
                 var a = IntersectionAnalysis.ResolveHandle(doc, request["a"] as JObject, out sa);
                 var b = IntersectionAnalysis.ResolveHandle(doc, request["b"] as JObject, out sb, (a, sa));
                 if (a.Key == b.Key) throw new ArgumentException("Choose distinct occurrences.");
+                string pairState = IntersectionAnalysis.PairState(doc, a, b);
+                if ((string)request["pair_state"] != pairState)
+                {
+                    throw new ArgumentException("The pair changed before comparison; start a new review.");
+                }
                 ObjectObservation.ValidateUserText(request["user_text"]);
                 ObjectObservation.ValidateUserDictionary(request["user_dictionary"]);
                 var first = Describe(doc, a, 1, request, out bool firstMatches);
@@ -56,6 +61,7 @@ namespace RhinoAlmondBridge
                         throw new ArgumentException("The current pair has no confirmed positive overlap; query again.");
                     }
                     answer = new JObject { ["status"] = "success", ["objects"] = new JArray(first, second),
+                        ["pair_state"] = pairState,
                         ["overlap"] = observed.Report["overlap"].DeepClone(),
                         ["regions"] = observed.Report["regions"]?.DeepClone(),
                         ["warnings"] = new JArray("Block occurrences are shown as their whole top-level instances; numbered markers identify the intersecting member positions.",

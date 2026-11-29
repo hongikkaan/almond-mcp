@@ -86,9 +86,11 @@ def dispatch(payload, send):
         if not isinstance(context, dict) or context.get("status") != "success":
             raise ValueError("Could not verify the bound Bridge's PlanSection capability.")
         version = context.get("capabilities", {}).get("plan_section")
-        if type(version) is not int or version != 4:
+        # Move does not run extraction or rewrite drawing metadata.
+        compatible = (4, 5) if payload["operation"] == "Move" else (5,)
+        if type(version) is not int or version not in compatible:
             return dict(status="error", error_code="unsupported_plan_section", mutation_state="not_started",
-                        message="120초 취소와 클리핑별 결과를 지원하는 Bridge(plan_section=4)를 로드한 뒤 도면을 생성하세요.")
+                        message=f"Bridge(plan_section={compatible[0]})를 로드한 뒤 다시 요청하세요.")
         dispatched = True
         result = json.loads(send(json.dumps(payload).encode("utf-8"), timeout=600.0))
         if not isinstance(result, dict):
