@@ -67,6 +67,27 @@ class OptionsAndMetadata(unittest.TestCase):
         self.assertEqual(ps.output_attributes(source).values,{'ps:source_layer':'Model','ps:placement':'local'})
         self.assertEqual(source.values,values)
 
+    def test_output_uses_layer_print_properties_and_hatch_layer_style(self):
+        color_source, plot_color_source, plot_weight_source = object(), object(), object()
+        api = NS(ObjectColorSource=NS(ColorFromLayer=color_source),
+                 ObjectPlotColorSource=NS(PlotColorFromLayer=plot_color_source),
+                 ObjectPlotWeightSource=NS(PlotWeightFromLayer=plot_weight_source))
+        with patch.object(ps, 'D', api):
+            for role in ('section', 'elevation', 'hatch'):
+                attrs = ps.output_attributes(Attributes(), role)
+                self.assertIs(attrs.PlotColorSource, plot_color_source)
+                self.assertIs(attrs.PlotWeightSource, plot_weight_source)
+                if role == 'hatch': self.assertIs(attrs.ColorSource, color_source)
+        color = object()
+        layer = NS()
+        with patch.object(ps, 'Color', NS(FromArgb=Mock(return_value=color))) as colors:
+            ps.configure_hatch_layer(layer)
+        colors.FromArgb.assert_called_once_with(26, 26, 26)
+        self.assertIs(layer.Color, color)
+        self.assertIs(layer.PlotColor, color)
+        self.assertEqual(layer.PlotWeight, -1.0)
+        self.assertEqual(ps.output_layer('hatch'), 'Drawing::Hatch')
+
     def test_read_clip_shared_default_and_explicit_update_target(self):
         shared, moved = NS(IsValid=True), NS(IsValid=True)
         doc = NS(Objects=NS(FindId=Mock(return_value=None)),Layers=NS(Count=0))
@@ -94,6 +115,77 @@ class OptionsAndMetadata(unittest.TestCase):
         cp.ClippingPlaneGeometry.PlaneDepthEnabled = False
         with self.assertRaisesRegex(ValueError,'placement'):
             ps.read_clip(NS(),cp,NS(IsValid=False))
+
+
+class PlacementHeight(unittest.TestCase):
+    def test_output_projection_uses_horizontal_plane_at_target_height(self):
+        for height in (0, 100, -3900):
+            with self.subTest(height=height):
+                target = NS(Origin=NS(X=10,Y=20,Z=height))
+                transforms = NS(PlanarProjection=MagicMock(), Mirror=MagicMock(),
+                                PlaneToPlane=MagicMock())
+                class Plane:
+                    WorldXY = NS(Origin=NS(X=0,Y=0,Z=0))
+                    def __init__(self, source): self.Origin = None
+                geometry = NS(Plane=Plane, Transform=transforms,
+                              Point3d=lambda x,y,z:NS(X=x,Y=y,Z=z),
+                              Vector3d=NS(YAxis=object()))
+                with patch.object(ps, 'G', geometry):
+                    ps.drawing_transform('cut', target)
+                projected = transforms.PlanarProjection.call_args.args[0]
+                self.assertEqual(projected.Origin.Z,height)
+
+    def test_move_preview_starts_at_saved_height(self):
+        origin = NS(X=10, Y=20, Z=100)
+        frame = NS(Origin=origin)
+        cp = clipping()
+        obj = NS(Geometry=object(), Attributes=Attributes())
+        geometry = NS(Plane=NS(WorldXY=object()))
+        with patch.object(ps, 'G', geometry), \
+             patch.object(ps, 'drawing_objects', return_value=[obj]), \
+             patch.object(ps, 'saved_placement', return_value=NS(Origin=origin)), \
+             patch.object(ps, 'placement_plane', return_value=frame) as plane, \
+             patch.object(ps, 'pick_placement', return_value=None) as pick:
+            self.assertFalse(ps.reposition_drawing(NS(), cp))
+        plane.assert_called_once_with(geometry.Plane.WorldXY, origin)
+        self.assertIs(pick.call_args.args[1], frame)
+        self.assertIs(pick.call_args.args[3], origin)
+
+    def test_move_between_nonzero_heights_keeps_ids_and_reference_clipping(self):
+        class Point(NS):
+            def __sub__(self, other): return self.X-other.X,self.Y-other.Y,self.Z-other.Z
+        for reference in (False, True):
+            with self.subTest(reference=reference):
+                cp = clipping(reference, {'draft_plane':'original'})
+                before,after = Mock(),Mock(IsValid=True)
+                after.Transform.return_value = True
+                geo = Mock()
+                geo.Duplicate.side_effect = [before,after]
+                attrs = Attributes({'ps:placement':'old','ps:source_layer':'Model'})
+                obj = NS(Id='drawing',Geometry=geo,Attributes=attrs)
+                doc = NS(Objects=NS(Replace=Mock(return_value=True),
+                    FindId=Mock(return_value=obj),ModifyAttributes=Mock(return_value=True)))
+                target = NS(Origin=Point(X=30,Y=50,Z=-3900))
+                geometry = NS(Plane=NS(WorldXY=object()),Point3d=lambda x,y,z:Point(X=x,Y=y,Z=z),
+                              Transform=NS(Translation=lambda vector:vector))
+                with patch.object(ps,'G',geometry), \
+                     patch.object(ps,'drawing_objects',return_value=[obj]), \
+                     patch.object(ps,'saved_placement',return_value=NS(Origin=Point(X=10,Y=20,Z=100))), \
+                     patch.object(ps,'placement_plane',return_value=target), \
+                     patch.object(ps,'plane_json',return_value='new-height'), \
+                     patch.object(ps,'save_drawing_registry') as registry:
+                    self.assertTrue(ps.reposition_drawing(doc,cp,target))
+                after.Transform.assert_called_once_with((20,30,-4000))
+                doc.Objects.Replace.assert_called_once_with('drawing',after,True)
+                changes = doc.Objects.ModifyAttributes.call_args_list
+                self.assertEqual([call.args[0] for call in changes],
+                                 ['drawing'] if reference else ['drawing','clip'])
+                self.assertEqual(changes[0].args[1].GetUserString('ps:placement'),'new-height')
+                self.assertEqual(changes[0].args[1].GetUserString('ps:source_layer'),'Model')
+                self.assertEqual(cp.Attributes.GetUserString('draft_plane'),'original')
+                registry.assert_called_once()
+                before.Dispose.assert_called_once()
+                after.Dispose.assert_called_once()
 
 
 class SourceScope(unittest.TestCase):
@@ -465,7 +557,7 @@ class Workflow(unittest.TestCase):
         cp,other = clipping(reference),clipping()
         other.Id = 'other'
         drawing = dict(objects=[{'geometry':Mock()}],report={})
-        saved,picked,world = object(),object(),object()
+        saved,picked,world = NS(OriginZ=100),object(),NS(OriginZ=0)
         options = dict(mode=mode,hatch=True,elevation=True,pick=pick,small_details=False,
                        near_width=.09,far_width=.04,near_dark=80,far_dark=45)
         doc = Mock()
@@ -491,7 +583,7 @@ class Workflow(unittest.TestCase):
         with patch.multiple(ps,**replacements),patch.object(ps,'R',rhino), \
              patch.object(ps,'G',NS(Plane=NS(WorldXY=world))), \
              patch.dict(sys.modules,{'rhinoscriptsyntax':NS(BrowseForFolder=lambda **kw:'output',
-                 GetString=Mock(side_effect=['User',{'Document':'Create','Files':'Create','Placement':'Move'}.get(mode,mode)]))}), \
+                 GetString=Mock(side_effect=['Project',{'Document':'Create','Files':'Create','Placement':'Move'}.get(mode,mode)]))}), \
              contextlib.redirect_stdout(io.StringIO()):
             ps.main(doc)
         return NS(**replacements,doc=doc,cp=cp,saved=saved,picked=picked,world=world,drawing=drawing,events=events)
@@ -512,6 +604,7 @@ class Workflow(unittest.TestCase):
         run = self.run_mode('Update',pick=True)
         run.generate.assert_called_once()
         self.assertIs(run.generate.call_args.args[4],run.saved)
+        self.assertEqual(run.generate.call_args.args[4].OriginZ,100)
         run.pick_placement.assert_not_called()
         run.bake.assert_called_once()
         run.doc.EndUndoRecord.assert_called_once_with(7)
@@ -574,6 +667,7 @@ class Workflow(unittest.TestCase):
     def test_pdf_uses_world_origin_without_bake_or_undo(self):
         run = self.run_mode('PDF',pick=True)
         self.assertIs(run.generate.call_args.args[4],run.world)
+        self.assertEqual(run.generate.call_args.args[4].OriginZ,0)
         run.export_pdf.assert_called_once()
         run.bake.assert_not_called()
         run.pick_placement.assert_not_called()
