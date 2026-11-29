@@ -92,12 +92,13 @@ Bridge와 AlmondRhino 출력은 위의 각 `plugin-runtime` 폴더다. Engine을
 
 공개 도구명은 `<category>_<NN>-<name>`을 사용하며 기존 이름의 별칭은 등록하지 않는다. DESCRIPTION·입력 설명·후속 안내에서 등록된 도구를 언급할 때는 `<공개 도구명> tool`로 표기한다. Python 함수명·native command·DB 식별자는 공개 호출명과 구분한다.
 
-공개 도구 계약에 영향을 주는 변경을 마무리할 때 구현 함수의 docstring에 있는 도구 설명·입력 안내, [출력 계약](src/mcp/output_contracts.py), [공통 공개 스키마 기준](tests/integration/tool_schemas.json)을 현재 구현과 실제 공개 스키마에 대조하고, 달라진 내용을 갱신한다. 코드 기반 예시와 실제 Rhino 검증 결과를 구분한다.
+공개 도구의 설명·인자·응답을 바꿀 때는 [공개 선언 원본](TOOL-DECLARATIONS-CURRENT.md)과 해당 실행 함수를 함께 수정한다. [개발 검사 안내](tests/README.md)에 따라 패키지의 공용 계약을 생성하고 실제 stdio 응답과 대조한다. 코드 기반 예시와 실제 Rhino 검증 결과를 구분한다.
 
-공개 도구 등록·입력·출력 스키마 또는 문서에 수록된 계약을 바꾸면 같은 변경에서 [현행 툴 선언](TOOL-DECLARATIONS-CURRENT.md)을 갱신한다. 커밋 전 현재 체크아웃의 beyond·RhinoTerminal `tools/list`로 도구 목록·설명·입력·출력 스키마의 일치와 문서의 누락·폐기 도구 여부를 확인한다. `initialize`에서 공통 안내 전달을 확인한 뒤 변경을 함께 커밋한다.
+커밋 전 현재 체크아웃에서 beyond·RhinoTerminal의 `initialize`와 `tools/list`를 수집한다. 공통 시작 안내와 도구 목록·설명·입출력 스키마를 확인하고 [런타임 선언 스냅샷](tests/integration/tool_catalogs.md)과 [공통 스키마 기준](tests/integration/tool_schemas.json)을 같은 변경에 반영한다.
 
 ## 검증
 
+- 전체 오프라인 검사는 `./tests/run_tests.ps1 -Development`로 실행한다. 변경한 영역만 볼 때는 [검사 범위](tests/README.md#변경에-맞는-검사-선택)에서 `-Scope`를 고른다. 회귀 검사는 입력과 관찰 가능한 결과를 연결한다. 같은 실패를 이미 잡는 검사, 내부 호출 순서와 폐기된 코드의 부재만 확인하는 검사는 추가하지 않는다.
 - 변경에 맞는 검사·명령·판정 기준은 [개발 검사 안내](tests/README.md)에서 고른다. 개발 검사는 Rhino와 일상 MCP 호스트를 실행하거나 종료할 필요 없이 수행할 수 있게 유지한다. 체크아웃별 개발 환경을 사용해 일상 venv·호스트·연결 등록을 보존한다. 실행 중 호스트의 소스까지 보호해야 하면 별도 워크트리를 사용한다.
 - C# 오프라인 fixture와 RHP 빌드는 Rhino가 열린 상태에서도 수행할 수 있다. 출력 위치와 교체 절차는 [개발·빌드·반영](#개발빌드반영)을 따른다.
 - Rhino에서만 확인할 수 있는 동작은 개발 검사 범위 밖이다. 통합 오케스트레이터가 허가받아 검수한 경우 실제 Rhino 결과를 별도로 보고한다. 오프라인 fixture에는 전용 입력을 사용한다.

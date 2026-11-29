@@ -78,7 +78,7 @@ Rhino가 없으면 MCP 초기화와 도구 목록은 정상이고 연결 가능�
 
 ## 공통 도구를 수정했을 때
 
-이 파일은 설치·사용·개발 참고 문서이며 MCP의 server description이나 tool description에 주입되지 않는다. `external_host.py`의 서버 설명은 서버 역할로 노출되고, 구현 docstring의 도구 역할 본문은 description, `Args` 항목은 각 inputSchema 필드의 description으로 분리된다. outputSchema는 `output_contracts.py`, 실행 결과의 후속 안내는 `tool_guidance.py`와 각 실행기의 상태별 응답에서 제공한다.
+이 파일은 설치·사용·개발 참고 문서다. `external_host.py`의 서버 설명은 초기화 응답에 실린다. `output_contracts.py`는 공통 공개 선언에서 도구 설명과 입출력 schema를 제공한다. 실행 상태에 따른 사유는 각 도구의 응답에서 확인한다.
 
 Codex 직접 연결에서는 `context_01-get_policy` tool, `connect_01-list_up` tool, `connect_02-session` tool, `connect_03-start_session` tool을 연결 ID 없이 호출한다. 나머지 도구는 매번 `connection_id`를 받는다. 생략하면 `connection_id가 지정되지 않았습니다` 오류로 요청이 중단된다. 연결 해제나 MCP 재시작 뒤 보관된 결과를 조회할 때는 `script_03-get_execution` tool 또는 `connect_05-close_session` tool에 원래의 `connection_id`와 `request_id`를 함께 전달한다.
 
@@ -96,7 +96,7 @@ C#/RHP/DLL 수정은 빌드된 실행 파일을 반영한 뒤 Rhino를 정상 �
 - 여러 beyond stdio adapter가 같은 설치를 사용할 수 있다. 각 Rhino는 한 연결의 소유권을 유지한다. Codex는 각 호출에 지정한 연결 ID로 문서를 찾는다.
   다른 클라이언트가 사용하는 Rhino는 `in_use`로 표시한다. 그 연결을 유지하면서 `connect_03-start_session` tool으로 별도 Rhino를 열 수 있다.
 - 같은 데이터 위치를 사용하는 singleton host가 살아 있으면 새 활성 연결은 차단한다. 기존 작업을 정상 마친 뒤 해당 beyond MCP를 재시작해 새 Python 소스를 로드한다. RHP 안내 문구는 일상 업데이트 후 새 Rhino에서 반영된다. 잠금 파일을 삭제하지 않는다.
-- Rhino 시작 확인이 늦으면 그 창의 알림과 등록 상태를 확인한다. **같은 `request_id`**로 다시 호출하면 같은 프로세스를 재조회한다. 새 ID는 새 Rhino를 여는 별도 요청이다. attach 실패나 결과 불명 오류를 새 ID로 자동 반복하지 않는다. `connect_01-list_up` tool의 `starts`에서 현재 adapter가 시작한 요청·PID·상태를 볼 수 있다.
+- Rhino 시작 확인이 늦으면 응답에 표시된 PID의 창과 등록 상태를 확인한다. 같은 `model_path`와 **같은 `request_id`**로 다시 호출하면 같은 프로세스를 재조회한다. 새 ID는 새 Rhino를 여는 별도 요청이다. attach 실패나 결과 불명 오류를 새 ID로 자동 반복하지 않는다.
 - 새 Rhino의 시작 요청 기록은 현재 MCP adapter 수명에 한정된다. MCP 재시작 후 모델 작업을 계속하려면 `connect_01-list_up` tool로 남은 Rhino를 확인하고 연결한다. 이전 시작 요청을 자동 재실행하지 않는다.
 - 공유 DB 및 같은 연결의 요청 직렬화 잠금 대기는 최대 **10초**다. 대기 초과 호출은 작업을 실행하지 않으며, 기존 실행 중인 작업과 소유권을 유지한다. 실제 모델링 실행시간 제한과 연결 종료 시 native 완료 대기는 별도다. 대기 초과 뒤 수정을 자동 반복하지 않는다.
 - Windows 사용자 세션의 named pipe를 사용한다. 이 진입점은 stdio만 지원하며 원격 URL, SSE/HTTP 서버를 제공하지 않는다.
@@ -111,7 +111,7 @@ C#/RHP/DLL 수정은 빌드된 실행 파일을 반영한 뒤 Rhino를 정상 �
 3. 전환 커밋을 받을 일상 브랜치에서 `git pull --ff-only`를 실행해 `src/beyond/codex_host.py`가 생겼는지 확인한다. 목적지는 각각 `src/beyond/data/execution-locators`와 `src/beyond/data/session-closes`다. 이전 기본 위치에 기록이 있는 종류만 옮긴다. 원본과 목적지의 절대 경로가 일상 폴더 안에 있는지 확인하고, 양쪽에 기록이 있으면 먼저 요청별 내용을 대조해 충돌을 해결한다. 이동 전후에 상대경로별 파일 수와 해시를 확인한다. 호스트 광고·잠금 등 다른 데이터는 기존 위치에 두고, 별도로 지정한 데이터 위치는 그대로 사용한다.
 4. Codex의 자동 생성 등록은 [설치 명령](#한-번-설정하기)으로 전환한다. 직접 관리하는 등록은 `args`의 host 스크립트 인수를 일상 폴더의 `src/beyond/codex_host.py` 절대 경로로 바꾸고 Python·나머지 인수·작업 폴더·호출 제한·환경 변수와 다른 설정을 보존한다. Codex에서는 `codex mcp get rhino --json`으로 주소와 유지할 설정을 확인한다.
 5. Rhino를 시작하기 전에 `./src/rhp/tools/install_runtime.ps1 -VerifyOnly`로 RHP 경로, 현행 명령값, AlmondRhino의 폐기 명령 캐시 두 항목의 잔존 여부를 검사한다. 갱신 또는 제거가 필요하면 Rhino를 닫은 상태에서 `./src/rhp/tools/install_runtime.ps1`을 실행하고 다시 확인한다. 설치 명령은 레지스트리를 백업한 뒤 지정된 폐기 값만 제거하며 다른 명령값을 보존한다.
-6. 일상 클라이언트를 다시 로드한다. `execution-locators`에는 실행 기록을 찾는 정보만 있다. 프로젝트에 원본 실행 기록이 남아 있으면 원래의 `connection_id`와 `request_id`로 `script_03-get_execution` tool에서 결과를 다시 조회할 수 있다. 같은 프로젝트에서 새 연결을 시작하면 이전 실행 기록이 정리될 수 있다. 재조회에 실패하면 3단계의 이동 결과를 확인하고, 원본 실행 기록이 이미 정리됐다면 2단계에서 저장한 파일을 연다. 종료 요청은 옮긴 `session-closes` 아래의 `request.json`에서 원래의 요청 ID·연결 ID와 종료 상태를 확인한다. Rhino에서 `almondconnect`로 문서를 표시하고, 실제 사용할 대화의 `connect_01-list_up` tool에서 그 문서가 보이는지 확인한다. 오프라인 검증은 [실행 기록 이전 테스트](tests/test_execution_recovery_identity.py)와 [세션 종료 테스트](tests/test_session_close.py)를 따른다.
+6. 일상 클라이언트를 다시 로드한다. `execution-locators`에는 실행 기록을 찾는 정보만 있다. 프로젝트에 원본 실행 기록이 남아 있으면 원래의 `connection_id`와 `request_id`로 `script_03-get_execution` tool에서 결과를 다시 조회할 수 있다. 같은 프로젝트에서 새 연결을 시작하면 이전 실행 기록이 정리될 수 있다. 재조회에 실패하면 3단계의 이동 결과를 확인하고, 원본 실행 기록이 이미 정리됐다면 2단계에서 저장한 파일을 연다. 종료 요청은 옮긴 `session-closes` 아래의 `request.json`에서 원래의 요청 ID·연결 ID와 종료 상태를 확인한다. Rhino에서 `almondconnect`로 문서를 표시하고, 실제 사용할 대화의 `connect_01-list_up` tool에서 그 문서가 보이는지 확인한다. [실행 결과 복구 검사](tests/test_execution_contract.py)와 [연결 종료 검사](tests/test_session_contract.py)는 일회용 데이터로 원래 요청의 결과 조회와 연결 종료를 확인한다. 실제로 옮긴 기록은 이 단계의 원래 ID로 확인한다.
 
 ## 일반 업데이트
 

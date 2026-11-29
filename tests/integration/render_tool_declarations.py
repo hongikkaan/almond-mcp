@@ -1,5 +1,6 @@
-"""Publish the beyond and RhinoTerminal stdio catalogs as reproducible Markdown."""
+"""Regenerate the checked-in public contracts from offline stdio routes."""
 import asyncio
+from contextlib import asynccontextmanager
 import hashlib
 import json
 import os
@@ -14,6 +15,13 @@ from almond_mcp import paths
 
 
 ROOT = Path(__file__).resolve().parents[2]
+CATALOG_SNAPSHOT = Path(__file__).with_name("tool_catalogs.md")
+SCHEMA_BASELINE = Path(__file__).with_name("tool_schemas.json")
+SCHEMA_FIELDS = ("name", "inputSchema", "outputSchema", "annotations")
+
+
+def schema_baseline(terminal):
+    return {name: {key: tool.get(key) for key in SCHEMA_FIELDS} for name, tool in terminal.items()}
 
 
 def render_catalogs(beyond, terminal):
@@ -44,10 +52,12 @@ def render_catalogs(beyond, terminal):
 
 def isolated_environment(directory, checkout=ROOT):
     env = dict(os.environ)
-    for variable in ("ALMOND_TEST_MODEL", "ALMOND_TEST_TOKEN", "ALMOND_TEST_SLOT"):
-        env.pop(variable, None)
+    for variable in env.copy():
+        if variable.startswith(("ALMOND_", "ALMONDRHINO_", "RHINO_MCP_")):
+            del env[variable]
     env.update(ALMOND_TEST_ROOT=str(directory), RHINO_MCP_STATE_DB=str(directory / "direct.sqlite3"),
-               PYTHONPATH=os.pathsep.join(str(checkout / path) for path in ("src/mcp", "src/mcp/runtime", "src/beyond")))
+               PYTHONPATH=os.pathsep.join(str(checkout / path) for path in ("src/mcp", "src/mcp/runtime", "src/beyond")),
+               FASTMCP_CHECK_FOR_UPDATES="off")
     for variable in paths.LIBRARY_DIRS:
         location = directory / variable
         location.mkdir(parents=True, exist_ok=True)
@@ -74,9 +84,15 @@ def stdio_parameters(route, directory, checkout=ROOT, *, model_name="disposable.
                                  env=env, cwd=checkout)
 
 
+@asynccontextmanager
+async def open_stdio(params):
+    async with stdio_client(params) as (reader, writer):
+        async with ClientSession(reader, writer, read_timeout_seconds=45.0) as client:
+            yield client, await client.initialize()
+
+
 async def read_catalog(params):
-    async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
-        initialized = await client.initialize()
+    async with open_stdio(params) as (client, initialized):
         tools = {t.name: t.model_dump(mode="json", by_alias=True, exclude_none=True)
                  for t in (await client.list_tools()).tools}
         return initialized, tools
@@ -88,4 +104,7 @@ if __name__ == "__main__":
     with TemporaryDirectory(dir=scratch, prefix="tools-") as temporary:
         _, beyond = asyncio.run(read_catalog(stdio_parameters("beyond", Path(temporary) / "beyond")))
         _, terminal = asyncio.run(read_catalog(stdio_parameters("terminal", Path(temporary) / "terminal")))
-    (ROOT / "TOOL-DECLARATIONS-CURRENT.md").write_text(render_catalogs(beyond, terminal), encoding="utf-8", newline="\n")
+    declarations = render_catalogs(beyond, terminal)
+    schemas = json.dumps(schema_baseline(terminal), ensure_ascii=False, indent=2) + "\n"
+    CATALOG_SNAPSHOT.write_text(declarations, encoding="utf-8", newline="\n")
+    SCHEMA_BASELINE.write_text(schemas, encoding="utf-8", newline="\n")
