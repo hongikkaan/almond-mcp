@@ -17,8 +17,9 @@ namespace RhinoAlmondBridge
     {
         private const int MaxBytes = 2097152;
         private const double MarginMm = 10;
-        private static string IdKey => ModelingMetadata.Key("sheet_id");
-        private static string MetadataKey => ModelingMetadata.Key("sheet_metadata");
+        // Keep the original keys for layouts registered as Sheets.
+        private const string IdKey = "sheet_id";
+        private const string MetadataKey = "sheet_metadata";
 
         private sealed class Binding
         {

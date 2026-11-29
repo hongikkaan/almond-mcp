@@ -79,7 +79,7 @@ AlmondRhino 전용 C# 변경은 이 모듈의 runtime-manifest.json만 갱신한
 
 외부 host는 `codex_host.py`의 서버 설명을 초기화 응답의 `serverInfo.description`과 `instructions` 앞부분에 제공한다. MCP 서버 이름은 `beyond`다.
 이어서 기술 참고 자료 조회 방법과 `guide_version`을 전달한다. 연결을 선택하기 전에도 `context_01-get_policy` tool에서 공개 도구 목록과 기술 참고 자료를 읽을 수 있다. 연결을 선택한 뒤 `context_04-get_project_info` tool로 현재 문서와 실제 Worksession 첨부, DB 파일 목록 및 작업 경로를 조회한다.
-`context_01-get_policy` tool은 연결 선택 전에도 외부 host에서 읽을 수 있다. Rhino-bound worker와 같은 정책 로더를 사용해 JSON text content와 structured content를 전달한다. `metadata`는 Rhino 객체 메타데이터 키·저장·조회 규칙을 반환한다. 카탈로그는 worker와 같은 정책 선택값을 공개하고 개별 도구의 설명 전문을 `tools/list`에 제공한다. 정책 파일·도구 소스·설명 Markdown은 session source fingerprint에 포함한다.
+`context_01-get_policy` tool은 연결 선택 전에도 외부 host에서 읽을 수 있다. Rhino-bound worker와 같은 정책 로더를 사용해 JSON text content와 structured content를 전달한다. `metadata`는 요청 시 참고용 `metadata_library.json`을 읽어 메타데이터 키·저장 위치·값 형식과 문서 해시를 반환한다. 카탈로그는 worker와 같은 정책 선택값을 공개하고 개별 도구의 설명 전문을 `tools/list`에 제공한다. 시작 안내 자료·도구 소스·설명 Markdown은 session source fingerprint에 포함한다. 메타데이터 참고 문서의 버전은 응답의 `source_refs` 해시로 확인한다.
 안내 조회 계약과 갱신 절차는 [MCP SPEC](../mcp/SPEC.md#모델링-안내-전달)을 따른다.
 
 ## Codex와 외부 MCP 클라이언트 사용

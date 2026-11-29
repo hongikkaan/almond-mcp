@@ -1,29 +1,20 @@
-"""Shared metadata names and MCP modeling rules; loading creates no Rhino state."""
+"""MCP modeling rules; loading creates no Rhino state."""
 from __future__ import annotations
 
-import json
 import math
-from pathlib import Path
 
 
-POLICY = json.loads((Path(__file__).resolve().parents[2] / "metadata_policy.json").read_text(encoding="utf-8"))
-
-
-def key(name: str) -> str:
-    for mapping in ("public_object_keys", "internal_object_keys"):
-        if name in POLICY[mapping]:
-            return POLICY[mapping][name]
-    raise KeyError(name)
+_LAYER_ROOT = "M"
 
 
 def validate_layer_path(path: str) -> str:
     if not isinstance(path, str):
         raise ValueError("layer path must be a string")
     parts = path.split("::")
-    if (parts[0] != POLICY["construction_layer_root"]
+    if (parts[0] != _LAYER_ROOT
             or any(not part or part != part.strip() or any(
                 ord(c) < 32 or c == ':' for c in part) for part in parts)):
-        raise ValueError("layer path must contain valid nonempty names beneath M")
+        raise ValueError(f"layer path must contain valid nonempty names beneath {_LAYER_ROOT}")
     return path
 
 
@@ -45,9 +36,8 @@ def validate_material(material: dict) -> dict:
 
 def material_layer(material: dict) -> dict:
     """Resolve the one managed layer and the optional first-creation styles."""
-    root = POLICY["construction_layer_root"]
     category, material_id = material["category"], material["material_id"]
-    default_path = validate_layer_path(f"{root}::{category}::{material_id}")
+    default_path = validate_layer_path(f"{_LAYER_ROOT}::{category}::{material_id}")
     if len(default_path.split("::")) != 3:
         raise ValueError("material category and material_id must each be a single layer name")
     settings = material.get("layer_settings", {})

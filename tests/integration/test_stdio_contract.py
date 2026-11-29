@@ -94,6 +94,9 @@ async def inspect_route(route, directory):
 
 
 def test_metadata_policy(tmp_path):
+    source = "src/mcp/metadata_library.json"
+    raw = (ROOT / source).read_text(encoding="utf-8")
+
     async def read_metadata(route):
         async with open_stdio(stdio_parameters(route, tmp_path / route)) as (client, _):
             result = await client.call_tool(POLICY_TOOL, {"policy": "metadata"})
@@ -101,23 +104,8 @@ def test_metadata_policy(tmp_path):
             content = result.structured_content
             assert json.loads(result.content[0].text) == content
             assert content["selected_policy"] == "metadata"
-            policy = content["policy"]
-            assert policy["public_object_keys"]["floor"] == "Floor"
-            assert policy["material_assignment"]["required"] == {
-                "floor": "attributes.UserDictionary.Floor",
-                "structural_role": "attributes.UserText.structural_role",
-            }
-            assert policy["material_assignment"]["attach_metadata"] == (
-                "Always apply the render material ByLayer. Write material_id to the object attributes User Text "
-                "only when attach_metadata is true. The default is false."
-            )
-            assert policy["object_lookup"]["empty_floor"] == {"user_dictionary": {"include": [
-                {"source": "attributes", "key": "Floor", "any_of": [""]},
-            ]}}
-            assert policy["object_lookup"]["missing_floor"] == {"user_dictionary": {"exclude": [
-                {"source": "attributes", "key": "Floor"},
-            ]}}
-            assert content["source_refs"][0]["path"] == "src/mcp/metadata_policy.json"
+            assert content["policy"] == json.loads(raw)
+            assert content["source_refs"] == [{"path": source, "sha256": sha256(raw.encode("utf-8")).hexdigest()}]
             return content
 
     assert asyncio.run(read_metadata("terminal")) == asyncio.run(read_metadata("beyond"))
