@@ -25,6 +25,7 @@ CAPTURE_SIZE = 128
 ANALYSIS_BEAM = "01020304-0000-0000-0000-000000000004"
 EGRESS_EXIT = "01020304-0000-0000-0000-000000000006"
 ANALYSIS_COLUMN = "01020304-0000-0000-0000-000000000007"
+ANALYSIS_SHELL = "01020304-0000-0000-0000-000000000008"
 HOLON_GROUP_ID = "01020304-0000-0000-0000-000000000004"
 ASSET_INSTANCE = "01020304-0000-0000-0000-000000000002"
 
@@ -57,11 +58,15 @@ def native_transport(model, token, session):
         match operation["type"]:
             case "structure_model":
                 column = operation["guids"] == [ANALYSIS_COLUMN]
-                invalid = [{"guid": guid, "reason": "missing", "message": "Fixture object not found."}
+                invalid = [{"guid": guid, "reason": "unsupported_shell", "message": "Shell needs Karamba."}
+                           if guid == ANALYSIS_SHELL else
+                           {"guid": guid, "reason": "missing", "message": "Fixture object not found."}
                            for guid in operation["guids"] if guid != ANALYSIS_BEAM and not column]
                 if invalid and operation.get("strict_native"):
                     value = {"status": "error", "error_code": "invalid_structure_inputs",
-                             "message": "Invalid structure inputs.", "invalid_objects": invalid}
+                             "message": "Invalid structure inputs.", "invalid_objects": invalid,
+                             **({"can_fallback_to_karamba": True}
+                                if all(item["reason"] == "unsupported_shell" for item in invalid) else {})}
                 else:
                     guid, length, axis, width, height = ((ANALYSIS_COLUMN, 3, [0, 0, 3], 0.05, 0.05) if column
                                                         else (ANALYSIS_BEAM, 2, [2, 0, 0], 0.3, 0.5))

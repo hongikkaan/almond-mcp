@@ -30,6 +30,8 @@ The plugin uses the registered checkout's `src/engine/.venv/Scripts/python.exe` 
 
 `engine="auto"` routes to Karamba for explicit shell, gridshell or membrane validation, or after a strict native rejection that confirms shells are the only reason for rejection. The latter returns a fallback warning. An export timeout, invalid or outdated response, empty line model, or native draw error stops the request without switching engines.
 
+For `analysis_03-visualize_structure` tool, a shell fallback that cannot apply requested imposed or dead floor loads or asset loads returns `unsupported_shell_loads` without switching engines or replacing the existing overlay.
+
 ## Method
 
 - Direct stiffness method, Euler-Bernoulli beams, 6 DOF per node, rigid joints (`src/mcp/features/structure/frame_solver.py`, numpy only, written from the textbook method).

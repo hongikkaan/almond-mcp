@@ -4,7 +4,7 @@ import json
 
 from jsonschema import Draft202012Validator
 
-from bound_server_fixture import ANALYSIS_BEAM, ANALYSIS_COLUMN, EGRESS_EXIT
+from bound_server_fixture import ANALYSIS_BEAM, ANALYSIS_COLUMN, ANALYSIS_SHELL, EGRESS_EXIT
 from render_tool_declarations import ROOT, open_stdio, stdio_parameters
 
 
@@ -29,8 +29,12 @@ async def inspect_analysis(route, directory):
             assert not bound.is_error, bound.content
             connection = {"connection_id": bound.structured_content["connection_id"]}
 
-        schemas = {tool.name: tool.output_schema["properties"]["result"]["contentSchema"]
-                   for tool in (await client.list_tools()).tools if tool.name in {EGRESS, VALIDATE, VISUALIZE}}
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        schemas = {}
+        for name in (EGRESS, VALIDATE, VISUALIZE):
+            schema = tools[name].output_schema
+            assert schema is not None
+            schemas[name] = schema["properties"]["result"]["contentSchema"]
         assert set(schemas[EGRESS]["properties"]["review_status"]["enum"]) == {
             "pass", "fail", "partial_pass", "unreviewed",
         }
@@ -78,7 +82,12 @@ async def inspect_analysis(route, directory):
         assert "max_displacement_mm" not in mode and "run_id" not in mode
         not_drawn = await call(VISUALIZE, error=True, guids=[missing_id], view="buckling")
         assert not_drawn["execution_status"] == "failed" and "run_id" not in not_drawn
-        return partial, passed, failed, outside, invalid, mode, not_drawn, {key: structural[key] for key in (
+        shell_loads = await call(VISUALIZE, error=True, engine="auto", guids=[ANALYSIS_BEAM, ANALYSIS_SHELL],
+                                 floor_dead_kn_m2=1)
+        assert (shell_loads["status"], shell_loads.get("error_code")) == ("error", "unsupported_shell_loads")
+        assert "run_id" not in shell_loads and "overlay_id" not in shell_loads
+        assert "unsupported_shell_loads" in (tools[VISUALIZE].description or "")
+        return partial, passed, failed, outside, invalid, mode, not_drawn, shell_loads, {key: structural[key] for key in (
             "execution_status", "review_status", "checks", "counts", "results",
         )}
 

@@ -1,5 +1,5 @@
 {
-  "source_sha256": "c368b06d092ccfbd79f303c59a736fc99a4804dde2e2bd923e6c177e864bc36d",
+  "source_sha256": "03c6531d2acebde869c9a6018fc846ff3375b2317f2284ea653f995157bc9c21",
   "tools": {
     "connect_01-list_up": {
       "description": "열린 Rhino 문서와 연결 상태를 조회한다. available이면 host_id와 model_path로 connect_02-session tool에 연결을 요청한다. ready이면 connection_id로 바로 작업한다.",
@@ -4044,7 +4044,7 @@
       "wrapped": true
     },
     "analysis_03-visualize_structure": {
-      "description": "구조 해석의 임시 뷰포트 오버레이를 표시한다. `guids`로 현재 모델을 해석하거나 `run_id`로 저장된 native 검증 결과를 재현한다. `reanalyze: false`는 현재 오버레이의 표시만 갱신하고 `clear: true`는 제거한다.",
+      "description": "구조 해석의 임시 뷰포트 오버레이를 표시한다. `guids`로 현재 모델을 해석하거나 `run_id`로 저장된 native 검증 결과를 재현한다. `reanalyze: false`는 현재 오버레이의 표시만 갱신하고 `clear: true`는 제거한다.\n`engine: \"auto\"`에서 셸 때문에 Karamba로 전환해야 하지만 바닥 활하중·고정하중 또는 자산 하중을 적용할 수 없으면 `unsupported_shell_loads` 오류를 반환하고 기존 오버레이를 교체하지 않는다.",
       "input_schema": {
         "type": "object",
         "properties": {

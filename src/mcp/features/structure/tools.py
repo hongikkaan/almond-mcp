@@ -437,6 +437,11 @@ def register(mcp, context):
                                        stability=stability, view=view, fabrication=fabrication)
             if reply is not None:
                 return reply
+            # A confirmed shell fallback must not draw a result that omits requested loads.
+            if floor is not None or spec is not None:
+                return json.dumps(error_payload(
+                    "The model contains shells. The Karamba fallback cannot apply floor or asset loads.",
+                    error_code="unsupported_shell_loads"))
         report = {"warnings": [note]} if note else None
         return _present_overlay(request, 90.0, report)
 

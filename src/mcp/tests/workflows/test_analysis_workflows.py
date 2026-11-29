@@ -49,9 +49,9 @@ def test_panel_buckling_keeps_report_result():
     assert buckling["validation"] == deflection["validation"]
 
 
-def analysis_server(database, bridge):
+def analysis_server(database, bridge, **context):
     server = FastMCP("Analysis workflow")
-    register(server, SimpleNamespace(retrieval_store=AlmondStore(database), _send_and_receive=bridge))
+    register(server, SimpleNamespace(retrieval_store=AlmondStore(database), _send_and_receive=bridge, **context))
     return server
 
 
@@ -219,6 +219,93 @@ def test_auto_preserves_shell_only_fallback_but_native_reports_issue(tmp_path, c
     assert any("Fell back" in warning for warning in fallback["warnings"])
     _, drawing = call_tool(server, VISUALIZE, guids=[guid], engine="auto")
     assert drawing["analysis_method"] == "api" and any("Fell back" in w for w in drawing["warnings"])
+
+
+@pytest.mark.parametrize(("options", "load_kind"), [
+    ({"floor_load_kn_m2": 2, "floor_dead_kn_m2": 1}, "floor"),
+    ({"floor_dead_kn_m2": 1}, "floor"),
+    ({"asset_loads": True}, "asset"),
+])
+def test_shell_view_rejects_unapplied_loads(tmp_path, call_tool, options, load_kind):
+    database = tmp_path / "project.sqlite3"
+    (tmp_path / "structural-loads.json").write_text('{"assets": {}}', encoding="utf-8")
+    calls = []
+    guids = [BEAM_ID, SECOND_MEMBER_ID]
+    overlay_id = "prior-overlay"
+
+    def bridge(raw, **_options):
+        request = json.loads(raw)
+        kind = request["type"]
+        calls.append(kind)
+        if kind == "asset_placements":
+            return json.dumps({"status": "ok", "placements": []})
+        if kind == "structure_model":
+            assert request["strict_native"] and request["guids"] == guids
+            return json.dumps({"status": "error", "error_code": "invalid_structure_inputs",
+                               "message": "The native frame solver does not analyse shell geometry.",
+                               "invalid_objects": [{"guid": SECOND_MEMBER_ID, "reason": "unsupported_shell",
+                                                    "message": "Shell needs Karamba."}],
+                               "can_fallback_to_karamba": True})
+        if kind == "structure_draw":
+            assert request["expected_overlay_id"] == overlay_id
+        return json.dumps({"status": "pass", "analysis_method": "api", "overlay_id": overlay_id})
+
+    server = analysis_server(database, bridge, GENERATED_LIBRARY_DIR=tmp_path,
+                             generated_asset_indexer=SimpleNamespace(get=lambda _: None))
+    prior, _ = call_tool(server, VISUALIZE, guids=guids, engine="auto")
+    assert not prior.is_error and calls == ["structure_model", "structure_view"]
+
+    calls.clear()
+    transport, result = call_tool(server, VISUALIZE, guids=guids, engine="auto", **options)
+    assert transport.is_error and result["status"] == "error"
+    assert result["error_code"] == "unsupported_shell_loads"
+    assert "Karamba" in result["message"] and load_kind in result["message"]
+    expected = ["asset_placements"] if options.get("asset_loads") else []
+    assert calls == [*expected, "structure_model"]
+    assert "run_id" not in result and AlmondStore(database).list_validation_runs() == []
+
+    calls.clear()
+    updated, _ = call_tool(server, VISUALIZE, reanalyze=False)
+    assert not updated.is_error and calls == ["structure_draw"]
+
+
+def test_native_view_applies_requested_loads(tmp_path, call_tool):
+    asset_id = "fixture-chair"
+    (tmp_path / "structural-loads.json").write_text(
+        json.dumps({"assets": {asset_id: {"self_kg": 25, "use_kg": 80}}}), encoding="utf-8")
+    corners = [[0, 0, 0], [2, 0, 0], [2, 2, 0], [0, 2, 0]]
+    guids = [str(UUID(int=i)) for i in range(1, len(corners) + 1)]
+    model = {"status": "ok", "strict_native": True, "anchor_points": corners[:1],
+             "members": [{"source_guids": [guid], "points": [start, end],
+                          "section": {"shape": "solid_rectangle", "width": 0.3, "height": 0.5}}
+                         for guid, start, end in zip(guids, corners, corners[1:] + corners[:1], strict=True)]}
+    draws = []
+
+    def bridge(raw, **_options):
+        request = json.loads(raw)
+        kind = request["type"]
+        if kind == "asset_placements":
+            return json.dumps({"status": "ok", "placements": [
+                {"asset_id": asset_id, "min": [0.75, 0.75, 0], "max": [1.25, 1.25, 1]}]})
+        if kind == "structure_model":
+            return json.dumps(model)
+        assert kind == "structure_draw"
+        draws.append(request)
+        return json.dumps({"status": "pass", "analysis_method": "native"})
+
+    server = analysis_server(tmp_path / "project.sqlite3", bridge, GENERATED_LIBRARY_DIR=tmp_path,
+                             generated_asset_indexer=SimpleNamespace(get=lambda _: None))
+    inputs = dict(guids=guids, engine="auto", stability="off", self_weight=False)
+    _, unloaded = call_tool(server, VISUALIZE, **inputs)
+    transport, result = call_tool(server, VISUALIZE, **inputs,
+                                  floor_load_kn_m2=2, floor_dead_kn_m2=1, asset_loads=True)
+    assert not transport.is_error and result["analysis_method"] == "native"
+    assert result["execution_status"] == "completed", result
+    baseline, loaded = draws
+    assert "load_label" not in baseline
+    assert "floor 3 kN/m2 x 4 m2" in loaded["load_label"]
+    assert "1 assets 1.0 kN" in loaded["load_label"]
+    assert result["max_displacement_mm"] > unloaded["max_displacement_mm"]
 
 
 @pytest.mark.parametrize("tool", [VALIDATE, VISUALIZE])

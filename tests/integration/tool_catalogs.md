@@ -2,8 +2,8 @@
 
 beyond와 RhinoTerminal의 `tools/list`에서 읽은 설명과 입출력 스키마다. 공통 값은 한 번만 표시한다. 각 해시는 도구를 이름순으로 정렬하고 객체 키를 정렬한 뒤, 공백과 유니코드 이스케이프 없이 UTF-8 JSON으로 직렬화한 전체 배열에서 계산한다.
 
-- beyond 도구 72개, 선언 SHA-256 `f7650c77c4d408ac490b2fb8dcf554278fe980f023da7685a97ae7e23c6b751b`
-- RhinoTerminal 도구 67개, 선언 SHA-256 `284d1765cc0e44f24878adc3fe3e4abbe686157b5bdb3f9301aab72c1ff0a48d`
+- beyond 도구 72개, 선언 SHA-256 `3dc5fb291f2ea5e3c108f5bd47d6fb27022974d1f2ac74a4fbcaf68e2359905d`
+- RhinoTerminal 도구 67개, 선언 SHA-256 `b657dd26a07217cdd84a04847d911b99a5672b6fa45f275ec1b9affe1ea5ddee`
 
 ### 1. analysis_01-list_design_codes
 
@@ -972,6 +972,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. Native 해석�
 
 ```txt
 구조 해석의 임시 뷰포트 오버레이를 표시한다. `guids`로 현재 모델을 해석하거나 `run_id`로 저장된 native 검증 결과를 재현한다. `reanalyze: false`는 현재 오버레이의 표시만 갱신하고 `clear: true`는 제거한다.
+`engine: "auto"`에서 셸 때문에 Karamba로 전환해야 하지만 바닥 활하중·고정하중 또는 자산 하중을 적용할 수 없으면 `unsupported_shell_loads` 오류를 반환하고 기존 오버레이를 교체하지 않는다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
