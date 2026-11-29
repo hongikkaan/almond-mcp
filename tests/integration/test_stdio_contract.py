@@ -255,6 +255,57 @@ def test_asset_structured_stdio_roundtrip(tmp_path, route):
     asyncio.run(check())
 
 
+def test_beyond_lists_tools_during_project_connection(tmp_path):
+    params = stdio_parameters("beyond_asset_fixture", tmp_path)
+    params.args.append("--gate-describe")
+    assert params.env is not None
+    params.env["RHINO_MCP_DRAWING_ASSET_DIR"] = "library"
+
+    def manifest(directory, library_id, category):
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "manifest.json").write_text(json.dumps({
+            "library_id": library_id, "assets": [{"category": category}],
+        }), encoding="utf-8")
+
+    manifest(tmp_path / "RHINO_MCP_GENERATED_ASSET_DIR", "generated_assets", "Shared")
+
+    async def check():
+        async with open_stdio(params) as (client, _):
+            async def catalog(expected):
+                # Listing must finish while describe is still held at the gate.
+                async with asyncio.timeout(10):
+                    tools = (await client.list_tools()).tools
+                schemas = {tool.name: tool.model_dump(mode="json") for tool in tools}
+                for name in ("asset_00-search_list", "asset_04-register"):
+                    category = schemas[name]["input_schema"]["properties"]["category"]
+                    assert category.pop("examples") == expected
+                return schemas
+
+            baseline = await catalog(["Shared"])
+            for index in (1, 2):
+                project = tmp_path / f"p{index}"
+                host = f"fixture-{index}"
+                connect = asyncio.create_task(client.call_tool("connect_02-session", {
+                    "host_id": host, "model_path": str(project / f"{host}.3dm"),
+                }))
+                try:
+                    async with asyncio.timeout(10):
+                        while not (project / "describing").exists():
+                            await asyncio.sleep(0.02)
+                    assert not connect.done()
+                    manifest(project / "library", "drawing_assets", f"Project {index}")
+                    expected = ["Shared"] if index == 1 else ["Project 1", "Shared"]
+                    assert await catalog(expected) == baseline
+                finally:
+                    (project / "resume").touch()
+                    attached = await connect
+                assert not attached.is_error, attached.content
+                expected = ["Project 1", "Shared"] if index == 1 else ["Shared"]
+                assert await catalog(expected) == baseline
+
+    asyncio.run(check())
+
+
 def test_construction_guidance_lookup_by_object_system_id(tmp_path):
     tool_name = "research_01-get_construction_guidance"
     system_id = "wood-joist-floor"

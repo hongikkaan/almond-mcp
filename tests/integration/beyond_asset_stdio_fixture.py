@@ -14,11 +14,24 @@ sys.path.insert(0, str(ROOT / "src/beyond/tests"))
 import offline_rhino
 
 
-async def run(root):
+class PendingRhino(offline_rhino.OfflineRhino):
+    async def request(self, action, **fields):
+        if action == "describe":
+            # Hold attach before the broker knows the document path.
+            (self.model.parent / "describing").touch()
+            async with asyncio.timeout(30):
+                while not (self.model.parent / "resume").exists():
+                    await asyncio.sleep(0.02)
+        return await super().request(action, **fields)
+
+
+async def run(root, *, targets=None):
     terminal = stdio_parameters("terminal", root / "worker")
-    for name in terminal.env:
-        if name.startswith("RHINO_MCP_"):
-            os.environ[name] = terminal.env[name]
+    if targets is None:
+        targets = [offline_rhino.OfflineRhino(root / "host-model", "asset-fixture", pid=2999952)]
+        for name, value in (terminal.env or {}).items():
+            if name.startswith("RHINO_MCP_"):
+                os.environ[name] = value
 
     async with open_stdio(terminal) as (worker_client, _):
         class StdioWorker(offline_rhino.WorkerDouble):
@@ -28,8 +41,7 @@ async def run(root):
 
         offline_rhino.WorkerDouble = StdioWorker
         catalog = offline_rhino.CATALOG = await asyncio.to_thread(codex_host.load_catalog)
-        target = offline_rhino.OfflineRhino(root / "host-model", "asset-fixture", pid=2999952)
-        async with offline_rhino.broker_for(root / "host", [target]) as broker:
+        async with offline_rhino.broker_for(root / "host", targets) as broker:
             adapter = codex_host.SessionAdapter
             codex_host.SessionAdapter = lambda catalog, data: adapter(
                 catalog, data, broker_factory=lambda *_args, **_kwargs: broker,
@@ -38,4 +50,8 @@ async def run(root):
 
 
 if __name__ == "__main__":
-    asyncio.run(run(Path(os.environ["ALMOND_TEST_ROOT"])))
+    root = Path(os.environ["ALMOND_TEST_ROOT"])
+    pending = None
+    if "--gate-describe" in sys.argv[1:]:
+        pending = [PendingRhino(root / f"p{i}", f"fixture-{i}", pid=2999952 + i) for i in (1, 2)]
+    asyncio.run(run(root, targets=pending))

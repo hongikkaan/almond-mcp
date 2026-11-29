@@ -756,7 +756,11 @@ class SessionAdapter:
     def list_tools(self):
         projects = set()
         if self.broker is not None:
-            projects = {Path(conn.binding["model_path"]).parent for conn in self.broker.connections.values()}
+            # Attach registers connections before their model paths are known.
+            projects = {
+                Path(model_path).parent for conn in self.broker.connections.values()
+                if isinstance(model_path := conn.binding.get("model_path"), str) and model_path.strip()
+            }
         project = next(iter(projects)) if len(projects) == 1 else None
         categories = category_examples(bound_library_dirs(), relative_base=project)
         return [
