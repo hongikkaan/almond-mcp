@@ -13,7 +13,8 @@ import json
 import math
 from pathlib import Path
 
-from almond_mcp import __version__, asset_loads, design_codes, native_structure, paths
+from almond_mcp import __version__, paths
+from . import asset_loads, design_codes, native_structure
 
 PROTOCOL = 1
 

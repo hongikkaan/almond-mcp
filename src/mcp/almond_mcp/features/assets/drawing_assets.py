@@ -14,7 +14,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from almond_mcp import drafting
+from almond_mcp.features.assets import drafting
 
 
 @contextmanager

@@ -23,7 +23,8 @@ from pathlib import Path
 
 from almond_mcp import paths
 
-BUILT_IN = Path(__file__).resolve().parent / "code_profiles"
+# Profiles remain at the package resource path used by existing installations.
+BUILT_IN = Path(__file__).resolve().parents[2] / "code_profiles"
 DEFAULT = "eurocode"
 OFF = "off"
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")

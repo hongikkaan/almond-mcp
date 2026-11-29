@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from almond_mcp import modeling_policy
+from almond_mcp.features.modeling import modeling_policy
 
 
 def literal(value) -> str:

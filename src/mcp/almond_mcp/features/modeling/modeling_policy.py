@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 
-POLICY = json.loads(Path(__file__).with_name("modeling_policy.json").read_text(encoding="utf-8"))
+POLICY = json.loads((Path(__file__).resolve().parents[2] / "modeling_policy.json").read_text(encoding="utf-8"))
 
 
 def key(name: str) -> str:

@@ -13,7 +13,7 @@ So the file carries geometry, and an *asset contract* travelling beside it
 carries meaning. Because the contract names an Almond ``material_id``, the
 receiving application can restore metadata, correct the colours from the
 canonical library, and collapse duplicate materials. This module builds and
-reads those contracts; the Rhino-side execution lives in server.py.
+reads those contracts; the Rhino-side execution lives in tools.py.
 """
 from __future__ import annotations
 

@@ -14,9 +14,9 @@ from urllib.parse import quote, urlsplit
 
 from almond_mcp import __version__, paths
 
-UI_ROOT = Path(__file__).with_name("library_ui")
+UI_ROOT = Path(__file__).resolve().parents[2] / "library_ui"
 if not UI_ROOT.is_dir():
-    UI_ROOT = Path(__file__).resolve().parents[3] / "src" / "rhp" / "Asset_Panel" / "web"
+    UI_ROOT = Path(__file__).resolve().parents[5] / "src" / "rhp" / "Asset_Panel" / "web"
 
 
 def read_json(path: Path, default=None):
