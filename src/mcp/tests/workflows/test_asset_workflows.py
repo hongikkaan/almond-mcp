@@ -984,7 +984,8 @@ def test_2d_and_diagram_placement_omit_floor(tmp_path, call_tool, tool, root_var
     else:
         assert result["status"] == "success" and result["object_guid"] == "marker-guid"
     request, = requests
-    assert request["type"] == "place_drawing_asset"
+    assert request["type"] == ("place_diagram_asset" if library == "diagram_assets" else "place_drawing_asset")
+    assert Path(request["file_path"]).resolve() == (root / "marker.svg").resolve()
     assert "floor" not in request and "floor" not in request["metadata"]
 
 

@@ -10,9 +10,9 @@ def send_placement(
     rotation_degrees: float, scale: float, library_id: str, action: str,
     extra_metadata: dict | None = None, floor: str | None = None,
 ) -> dict:
-    """Send the native block placement request shared by both asset libraries."""
+    """Send block placement to the native handler for the selected library."""
     request = {
-        "type": "place_drawing_asset",
+        "type": "place_diagram_asset" if library_id == "diagram_assets" else "place_drawing_asset",
         "asset_id": asset_id,
         "file_path": asset["_resolved_file"],
         "name": f"{asset.get('product', '')} {asset.get('variant', '')}".strip(),

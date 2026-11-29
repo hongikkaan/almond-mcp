@@ -1651,7 +1651,7 @@
     },
     "/style.css": {
       "path": "ui/style.css",
-      "sha256": "8071de5ddee02ed226f6dc7a2513678769868de5b14fa2b31cd21e482556f70f",
+      "sha256": "a2ae74e409989570caf19c05d7935696a3ab0c7dc69fe087853a8893d375c601",
       "mime": "text/css; charset=utf-8"
     },
     "/vendor/LICENSE": {
