@@ -351,10 +351,11 @@ namespace RhinoAlmondBridge
             if (HasReferences(removeRefs)) { return ReferencedDuplicate(removeRefs); }
 
             var keepRefs = IntersectionAnalysis.DirectReferences(doc, keep, scenes, snapshot);
-            if (state != IntersectionAnalysis.DuplicateState(doc, keep, remove, keepRefs, removeRefs))
+            string current = IntersectionAnalysis.DuplicateState(doc, keep, remove, keepRefs, removeRefs);
+            if (current == null || state != current)
             {
                 return Error("stale_duplicate_metadata",
-                    new ArgumentException("Duplicate metadata or affiliations changed. Compare these objects again."), false);
+                    new ArgumentException("Duplicate metadata or affiliations changed or could not be verified. Inspect both objects and compare again."), false);
             }
             return null;
         }

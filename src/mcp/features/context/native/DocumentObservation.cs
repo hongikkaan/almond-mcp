@@ -97,6 +97,7 @@ namespace RhinoAlmondBridge
                     ["capture_output_size"] = 1, ["display_mode_menu"] = 1,
                     ["face_edit_batch"] = 2, ["intersection_queries"] = 2, ["intersection_tools"] = 1,
                     ["intersection_review"] = 3, ["intersection_user_text"] = 1, ["intersection_user_dictionary"] = 1,
+                    ["intersection_duplicate_metadata"] = 1,
                     ["view_manipulation"] = 1, ["drawing_style_protection"] = 1,
                     ["drawing_asset_linked"] = 1, [FurnitureAssetManager.FloorCapability] = 1, ["material_layer_assignment"] = 1, ["material_assignment_metadata"] = ModelingMaterials.AssignmentMetadataVersion, ["view_capture"] = 1, ["plan_section"] = 5,
                     ["step_temp_cleanup"] = 1 },

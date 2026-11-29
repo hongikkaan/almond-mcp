@@ -261,8 +261,13 @@ namespace RhinoAlmondBridge
                 {
                     obj = ((InstanceObject)obj).InstanceDefinition.GetObjects().Single(item => item.Id == id);
                 }
-                var detail = ObjectObservation.IntersectionMetadata(obj);
-                // Bind both displayed objects to their metadata and affiliations.
+                var digest = ObjectObservation.IntersectionMetadataDigest(obj);
+                if (digest == null)
+                {
+                    return null;
+                }
+                // Bind both objects to full metadata and current affiliations, not the display summary.
+                var detail = new JObject { ["metadata_digest"] = digest };
                 detail["groups"] = new JArray((obj.Attributes.GetGroupList() ?? Array.Empty<int>())
                     .Select(index => doc.Groups[index]).Where(group => group != null && !group.IsDeleted)
                     .OrderBy(group => group.Id).Select(group => new JArray(group.Id, Short(group.Name, 160))));

@@ -17,7 +17,7 @@ import uuid
 from types import MappingProxyType
 from almond_mcp.features.planning.output import STEP_HANDOFF_FIELDS
 from almond_mcp.managed_paths import ASSET_LIBRARY_PATHS, VERBATIM_FIELDS, project_path, relative_output
-from almond_mcp.tool_response import error_payload, transform_response
+from almond_mcp.tool_response import error_payload, transform_response, wrapped_json_error
 from almond_mcp.public_names import internal_tool_name
 from storage_cleanup import (
     DUPLICATE_MARKER, duplicate_removal_settled, plain_descendant, process_identity_alive, remove_owned_tree, rhinocode_settled,
@@ -52,6 +52,8 @@ FILE_TOOLS = frozenset({"execute_rhino_script", "save_rhino_document", "execute_
     "capture_rhino_inspection"})
 OUTPUT_TOOLS = frozenset({"execute_project_python", "export_structural_report"})
 DUPLICATE_OPERATION = "remove_duplicate"
+_DUPLICATE_PENDING = "duplicate_removal_pending"
+_DUPLICATE_GUIDE = "Wait for it to finish or end the earlier connection normally before continuing."
 
 
 def writes_artifacts(name, arguments):
@@ -160,6 +162,10 @@ def _object_keys(values):
     return identities
 
 
+class _DuplicateRemovalPending(RuntimeError):
+    pass
+
+
 def validate_duplicate_removals(storage, model_path, identities, *, own_token=None):
     """Call with the store lease before a Scene add or another duplicate removal."""
     if not identities:
@@ -171,8 +177,7 @@ def validate_duplicate_removals(storage, model_path, identities, *, own_token=No
             path.unlink(missing_ok=True)
             continue
         if marker["token"] == own_token or (model_key == marker["model_path"] and marker["object_id"] in identities):
-            raise RuntimeError("An earlier duplicate removal for this object has no confirmed native completion. "
-                               "Wait for it to finish or end the earlier connection normally before continuing.")
+            raise _DuplicateRemovalPending("An earlier duplicate removal for this object has no confirmed native completion.")
 
 
 def output_arguments(name: str, arguments: dict, operation_dir: Path, *, relative_only=False, create=True) -> dict:
@@ -356,8 +361,8 @@ class ProjectRuntime(Middleware):
             model_path = _model_key(self.locations["model_path"])
             try:
                 validate_duplicate_removals(self.locations["storage"], model_path, identities, own_token=self.args.token)
-            except RuntimeError as exc:
-                return json.dumps({**error_payload(str(exc), error_code="duplicate_removal_pending"),
+            except _DuplicateRemovalPending as exc:
+                return json.dumps({**error_payload(f"{exc} {_DUPLICATE_GUIDE}", error_code=_DUPLICATE_PENDING),
                                    "mutation_state": "not_started"})
             object_id = next(iter(identities))
 
@@ -513,6 +518,10 @@ class ProjectRuntime(Middleware):
                     arguments = context.message.arguments or {}
                     validate_duplicate_removals(self.locations["storage"], self.locations["model_path"],
                                                 _object_keys(arguments.get("object_ids")))
+            except _DuplicateRemovalPending as exc:
+                # The existing Scene error shape carries recovery guidance in message.
+                body = error_payload(f"{exc} {_DUPLICATE_GUIDE}", error_code=_DUPLICATE_PENDING)
+                return wrapped_json_error(json.dumps(body))
             except (OSError, RuntimeError) as exc:
                 if not context.message.name.startswith("asset_"):
                     raise

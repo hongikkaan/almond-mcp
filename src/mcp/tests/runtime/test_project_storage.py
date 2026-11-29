@@ -9,7 +9,9 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from fastmcp import Client, FastMCP
 
+from almond_mcp.features.scenes.tools import register as register_scenes
 from almond_mcp.retrieval_store import AlmondStore
 from mcp_server import main as run_worker
 from project import (
@@ -183,37 +185,63 @@ def test_duplicate_timeout_fences_scene_add(tmp_path, monkeypatch, settled_by):
               "sequence": 1, "pending": 0, "completion_status": "completed"}
     write_json(session / "native.json", native)
 
-    def admitted(model_name, name, requested):
+    store = AlmondStore(tmp_path / "scene.sqlite3")
+
+    def add_objects(model_name, requested, *, blocked=False):
         other_token, other_paths = _connect(tmp_path, model_name, "B")
         write_json(Path(other_paths["session_dir"]) / "worker.json", identity)
         receiver = ProjectRuntime(SimpleNamespace(token=other_token), identity, other_paths)
         monkeypatch.setattr(receiver, "validate", lambda: None)
+        monkeypatch.setenv("ALMOND_MODEL_PATH", other_paths["model_path"])
+        scene = store.create_scene("Review")
+        native_calls = []
 
-        async def record(*args):
-            return "admitted"
+        def observe(raw):
+            request = json.loads(raw)
+            native_calls.append(request)
+            if request["type"] == "get_rhino_context":
+                return json.dumps({"status": "success", "capabilities": {"object_observation": 2}})
+            assert request["type"] == "get_rhino_objects"
+            return json.dumps({"status": "success", "model_path": other_paths["model_path"],
+                               "editing": {"stable": True}, "complete": True,
+                               "objects": [{"id": guid, "object_type": "Brep"} for guid in request["object_ids"]]})
 
-        monkeypatch.setattr(receiver, "_owned_call", record)
-        context = SimpleNamespace(message=SimpleNamespace(name=name, arguments={"object_ids": requested}))
-        return asyncio.run(receiver.on_call_tool(context, None))
+        server = FastMCP("Scene admission")
+        register_scenes(server, SimpleNamespace(retrieval_store=store, _send_and_receive=observe))
+        server.add_middleware(receiver)
 
-    assert admitted("Study.3dm", "scene_06-get_objects", [object_id]) == "admitted"
-    assert admitted("Courtyard.3dm", "scene_01-add_objects", [object_id]) == "admitted"
-    assert admitted("Study.3dm", "scene_01-add_objects", [other_id]) == "admitted"
-    with pytest.raises(RuntimeError, match="duplicate removal"):
-        admitted("Study.3dm", "scene_01-add_objects", [object_id.upper()])
+        async def request():
+            async with Client(server) as client:
+                return await client.call_tool("scene_01-add_objects", {"scene_id": scene["scene_id"],
+                                              "object_ids": requested}, raise_on_error=False)
+
+        reply = asyncio.run(request())
+        assert reply.structured_content is not None
+        evidence = json.loads(reply.structured_content["result"])
+        count = store.get_scene(scene["scene_id"])["direct_objects"]
+        if blocked:
+            assert reply.is_error and evidence["error_code"] == "duplicate_removal_pending"
+            assert evidence["status"] == "error" and "end the earlier connection normally" in evidence["message"]
+            assert native_calls == [] and count == 0
+        else:
+            assert not reply.is_error and evidence["status"] != "error"
+            assert native_calls and count == 1
+
+    add_objects("Study.3dm", [object_id.upper()], blocked=True)
+    add_objects("Courtyard.3dm", [object_id])
+    add_objects("Study.3dm", [other_id])
 
     if settled_by == "exact_receipt":
         native.update(request_id=wire["request_id"], sequence=2, pending=1, phase="sending")
         write_json(session / "native.json", native)
-        with pytest.raises(RuntimeError, match="duplicate removal"):
-            admitted("Study.3dm", "scene_01-add_objects", [object_id])
+        add_objects("Study.3dm", [object_id], blocked=True)
         native.update(sequence=3, pending=0, phase="listening")
     elif settled_by == "drain":
         native.update(phase="stopped")
     else:
         monkeypatch.setattr("storage_cleanup.process_identity_alive", lambda record: False if record == identity else None)
     write_json(session / "native.json", native)
-    assert admitted("Study.3dm", "scene_01-add_objects", [object_id]) == "admitted"
+    add_objects("Study.3dm", [object_id])
     assert not (session / "duplicate-removal.json").exists()
 
 

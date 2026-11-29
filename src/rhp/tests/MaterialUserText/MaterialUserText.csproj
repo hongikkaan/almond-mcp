@@ -12,6 +12,7 @@
     <Compile Include="../../../mcp/rhino/AttributeUserText*.cs" />
     <Compile Include="../../../mcp/rhino/MaterialAssignmentMetadata.cs" />
     <Compile Include="../../../mcp/features/context/native/ObjectMetadataFilters.cs" />
+    <Compile Include="../../../mcp/features/context/native/ObjectObservation.IntersectionMetadata.cs" />
     <Reference Include="Newtonsoft.Json">
       <HintPath>$(MSBuildBinPath)/Newtonsoft.Json.dll</HintPath>
     </Reference>

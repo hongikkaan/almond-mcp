@@ -81,8 +81,13 @@ namespace RhinoAlmondBridge
                         ["warnings"] = new JArray("Block occurrences are shown as their whole top-level instances.") };
                     if (duplicate)
                     {
-                        answer["duplicate_state"] = IntersectionAnalysis.DuplicateState(doc, a, b,
+                        string metadataState = IntersectionAnalysis.DuplicateState(doc, a, b,
                             (JObject)first["direct_references"], (JObject)second["direct_references"]);
+                        answer["duplicate_state"] = metadataState;
+                        if (metadataState == null)
+                        {
+                            ((JArray)answer["warnings"]).Add("Duplicate metadata could not be verified. Skip this pair or inspect both objects before comparing again.");
+                        }
                     }
                     if (!referencesComplete) { ((JArray)answer["warnings"]).Add("Some Holon references could not be verified."); }
                 }
@@ -258,8 +263,16 @@ namespace RhinoAlmondBridge
                 blocks.Add(new JObject { ["instance_id"] = obj.Id.ToString("D"), ["name"] = instance.InstanceDefinition.Name });
                 obj = instance.InstanceDefinition.GetObjects().Single(o => o.Id == id);
             }
-            matches = ObjectObservation.MatchesObjectMetadata(obj, request["user_text"], request["user_dictionary"]);
-            var detail = ObjectObservation.IntersectionMetadata(obj);
+            JObject detail;
+            try
+            {
+                matches = ObjectObservation.MatchesObjectMetadata(obj, request["user_text"], request["user_dictionary"]);
+                detail = ObjectObservation.IntersectionMetadata(obj);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException("Object metadata could not be read. Inspect both objects before comparing again.", ex);
+            }
             detail["guid"] = member.RootId.ToString("D");
             detail["member_id"] = obj.Id.ToString("D");
             detail["handle"] = member.Info["handle"].DeepClone();

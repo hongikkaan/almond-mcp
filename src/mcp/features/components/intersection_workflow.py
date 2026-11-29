@@ -21,6 +21,7 @@ from almond_mcp.tool_response import error_payload
 
 
 REVIEW_VERSION = 3
+DUPLICATE_METADATA_CAPABILITY = "intersection_duplicate_metadata"
 DUPLICATE = "duplicate"
 OVERLAP = "overlap"
 
@@ -97,7 +98,6 @@ class Workflow:
         self.scope = None
         self.pending = None
         self.skipped = set()
-        self.unassessed = set()
         self.number = 0
         self.blocked = False
         self.lock = Lock()
@@ -133,7 +133,6 @@ class Workflow:
             normalized = object_ids(ids, 512, required=True)
             self.scope = (path, normalized, include_block, user_text, user_dictionary)
             self.pending, self.skipped, self.number, self.blocked = None, set(), 0, False
-            self.unassessed.clear()
         if self.scope is None or self.scope[0] != path:
             raise ValueError("Start a review with current object_ids in this bound document.")
         if self.blocked:
@@ -206,6 +205,11 @@ class Workflow:
             self.pending = pending
             return error_payload("완전 중복 제거는 최상위 일반 객체 두 개를 비교할 때만 가능합니다.",
                                  error_code="unsupported_block_duplicate_removal"), None
+        if pending["duplicate_state"] is None:
+            self.pending = pending
+            return {**error_payload("두 객체의 메타데이터를 확인할 수 없습니다. 건너뛰거나 확인 후 다시 비교하세요.",
+                                    error_code="stale_duplicate_metadata"),
+                    "mutation_state": "not_started", "review_id": pending["review_id"]}, None
         identity = remove["object_id"]
         response = None
         try:
@@ -230,7 +234,8 @@ class Workflow:
                             message="제거 결과를 확인하지 못했습니다. 다시 선택하기 전에 두 객체를 확인하세요.")
         if response.get("status") != "success":
             self.blocked = bool(response.get("requires_reconciliation") or response.get("mutation_state") == "unknown")
-            if not self.blocked and response.get("error_code") in ("duplicate_referenced", "duplicate_target_protected"):
+            if not self.blocked and response.get("error_code") in (
+                    "duplicate_referenced", "duplicate_target_protected", "unsupported_intersection_review"):
                 self.pending = pending
                 response["review_id"] = pending["review_id"]
             return response, None
@@ -248,6 +253,11 @@ class Workflow:
             if observed.get("status") != "success" or type(version) is not int or version != REVIEW_VERSION:
                 return error_payload(f"Load the matching Bridge with intersection_review={REVIEW_VERSION}.",
                                      error_code="unsupported_intersection_review")
+            if payload.get("operation") == "remove_duplicate":
+                capability = observed["capabilities"].get(DUPLICATE_METADATA_CAPABILITY)
+                if type(capability) is not int or capability != 1:
+                    return error_payload(f"Load a Bridge with {DUPLICATE_METADATA_CAPABILITY}=1 before removing duplicates.",
+                                         error_code="unsupported_intersection_review")
             for key in ("user_text", "user_dictionary"):
                 capability = f"intersection_{key}"
                 if key in payload and observed["capabilities"].get(capability) != 1:
@@ -276,6 +286,8 @@ class Workflow:
         path, ids, include_block, user_text, user_dictionary = self.scope
         cursor, seen = "", set()
         offset, scope_state, unsupported = 0, None, []
+        # A continuation rechecks live geometry. Only this scan can leave pairs unassessed.
+        unassessed = set()
         # Native code stops at the first reviewable pair in its bounded candidate order.
         for _ in range(20001):
             try:
@@ -310,7 +322,7 @@ class Workflow:
                     return incomplete_intersection({**error, "failed_pairs": [pair], "unsupported_objects": []}, page)
                 key = _pair_key(handles)
                 if status == "unknown":
-                    self.unassessed.add(key)
+                    unassessed.add(key)
                     continue
                 if key in self.skipped:
                     continue
@@ -339,6 +351,7 @@ class Workflow:
                     self.blocked = bool(review.get("requires_reconciliation"))
                     return review
                 objects = review.get("objects")
+                has_duplicate_state = "duplicate_state" in review
                 duplicate_state = review.pop("duplicate_state", None)
                 try:
                     if not isinstance(objects, list) or len(objects) != 2 or not isinstance(review.get("image"), dict):
@@ -348,7 +361,8 @@ class Workflow:
                         raise ValueError("Comparison object identities differ from the queried pair.")
                     if review.get("pair_kind") != kind:
                         raise ValueError("Comparison kind differs from the queried pair.")
-                    if kind == DUPLICATE and not _valid_state(duplicate_state):
+                    if kind == DUPLICATE and (not has_duplicate_state or
+                                              (duplicate_state is not None and not _valid_state(duplicate_state))):
                         raise ValueError("Duplicate comparison omitted its current metadata state.")
                     if review.pop("pair_state", None) != state:
                         raise ValueError("Comparison geometry differs from the queried pair.")
@@ -369,7 +383,7 @@ class Workflow:
                 self.pending = None
                 response = {"status": "success", "state": "completed", "skipped_pairs": len(self.skipped),
                             "message": "현재 범위와 조건에서 검토할 확인된 겹침이 더 없습니다."}
-                return partial_intersection(response, page, len(self.unassessed), unsupported)
+                return partial_intersection(response, page, len(unassessed), unsupported)
             seen.add(next_cursor)
             cursor = next_cursor
         return incomplete_intersection(error_payload("Intersection review exceeded the candidate bound.",

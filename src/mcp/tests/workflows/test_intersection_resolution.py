@@ -3,6 +3,7 @@ import io
 import json
 import sqlite3
 from types import SimpleNamespace
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -206,19 +207,25 @@ def test_review_continues_past_unassessed_pair(tmp_path, monkeypatch, call_tool,
 
 @pytest.mark.parametrize("choice", [0, 1])
 @pytest.mark.parametrize("protected", ["none", "scene", "holon", "both", "changed_metadata",
-                                       "new_target_scene", "new_peer_scene", "unchanged_peer_scene", "next_refs_failed"])
+                                       "new_target_scene", "new_peer_scene", "unchanged_peer_scene", "next_refs_failed",
+                                       "unknown_target", "unknown_peer", "unconfirmed_metadata", "legacy_bridge"])
 def test_duplicate_choice(tmp_path, monkeypatch, call_tool, choice, protected):
     model = str(tmp_path / "Rails.3dm")
     monkeypatch.setenv("ALMOND_MODEL_PATH", model)
     monkeypatch.setenv("ALMOND_PROJECT_ROOT", str(tmp_path))
     monkeypatch.setenv("ALMOND_ARTIFACT_DIR", "design")
     store = AlmondStore(tmp_path / "state.sqlite3")
-    handles = [{"object_id": guid(10), "path": []}, {"object_id": guid(11), "path": []}]
-    ids = [entry["object_id"] for entry in handles]
+    ids = [guid(10), guid(11)]
+    handles = [{"object_id": identity, "path": []} for identity in ids]
     target, keep = ids[choice], ids[1 - choice]
+    unknown_id = guid(14)
+    unknown_object = {"object_id": unknown_id, "path": []}
+    if protected in ("unknown_target", "unknown_peer"):
+        ids.append(unknown_id)
     if protected == "next_refs_failed":
-        next_object = {"object_id": guid(13), "path": []}
-        ids.append(next_object["object_id"])
+        next_id = guid(13)
+        next_object = {"object_id": next_id, "path": []}
+        ids.append(next_id)
         duplicate_refs = store.duplicate_refs
 
         def fail_next_lookup(path, roots, operation):
@@ -259,15 +266,31 @@ def test_duplicate_choice(tmp_path, monkeypatch, call_tool, choice, protected):
         request = json.loads(raw)
         match request["type"]:
             case "get_rhino_context":
-                return json.dumps({"status": "success", "capabilities": {"intersection_review": 3}})
+                capabilities = {"intersection_review": 3}
+                if protected != "legacy_bridge":
+                    capabilities["intersection_duplicate_metadata"] = 1
+                return json.dumps({"status": "success", "capabilities": capabilities})
             case "get_object_intersections":
                 assert set(request["object_ids"]) == objects
                 first, second = handles
                 if protected == "next_refs_failed" and native_removals:
                     first, second = handles[1 - choice], next_object
-                pair = {"a": {"handle": first}, "b": {"handle": second}, "pair_index": 0,
-                        "overlap": {"status": "identical_geometry"}, "pair_state": BEFORE}
-                return json.dumps({"status": "success", "pairs": [pair] if len(objects) >= 2 else [],
+                duplicate = {"a": {"handle": first}, "b": {"handle": second},
+                             "overlap": {"status": "identical_geometry"}, "pair_state": BEFORE}
+                pairs: list[dict[str, Any]] = [duplicate] if len(objects) >= 2 else []
+                if protected in ("unknown_target", "unknown_peer"):
+                    unknown = handles[choice if protected == "unknown_target" else 1 - choice]
+                    evidence = {"a": {"handle": unknown}, "b": {"handle": unknown_object},
+                                "overlap": {"status": "unknown"}}
+                    if not native_removals:
+                        pairs.insert(0, evidence)
+                    elif protected == "unknown_peer":
+                        pairs = [evidence]
+                    else:
+                        pairs = [{**evidence, "a": {"handle": handles[1 - choice]},
+                                  "overlap": {"status": "zero_volume"}}]
+                return json.dumps({"status": "success", "pairs": [{**pair, "pair_index": index}
+                                                                    for index, pair in enumerate(pairs)],
                                    "unsupported_objects": [], "offset": 0, "scope_state": "scope",
                                    "pagination_complete": True})
             case "intersection_review":
@@ -276,7 +299,7 @@ def test_duplicate_choice(tmp_path, monkeypatch, call_tool, choice, protected):
                             keep: protected == "unchanged_peer_scene"}
                 assert {identity: bool(refs) for identity, refs in scenes.items()} == expected
                 return json.dumps({"status": "success", "image": picture, "pair_state": BEFORE, "pair_kind": "duplicate",
-                                   "duplicate_state": AFTER,
+                                   "duplicate_state": None if protected == "unconfirmed_metadata" else AFTER,
                                    "objects": [{"number": i, "handle": entry} for i, entry in enumerate(handles)]})
             case "intersection_resolve":
                 native_removals.append(request)
@@ -309,6 +332,14 @@ def test_duplicate_choice(tmp_path, monkeypatch, call_tool, choice, protected):
         object_id = target if protected == "new_target_scene" else keep
         store.change_scene_objects(scene["scene_id"], model, [object_id], True, pytest.fail, native_objects)
     reply, evidence = call_tool(server, "intersect_02-resolve", review_id=review_id, choice=choice)
+    if protected in ("unconfirmed_metadata", "legacy_bridge"):
+        expected = "stale_duplicate_metadata" if protected == "unconfirmed_metadata" else "unsupported_intersection_review"
+        assert reply.is_error and evidence["error_code"] == expected
+        assert not native_removals and objects == set(ids)
+        reply, evidence = call_tool(server, "intersect_02-resolve", review_id=review_id, choice="skip")
+        assert not reply.is_error and evidence["previous_result"]["status"] == "skipped"
+        assert not native_removals and objects == set(ids)
+        return
     if includes_scene or includes_holon:
         assert reply.is_error and evidence["error_code"] == "duplicate_referenced"
         assert objects == set(ids)
@@ -328,6 +359,14 @@ def test_duplicate_choice(tmp_path, monkeypatch, call_tool, choice, protected):
         assert evidence["previous_result"]["status"] == "removed"
         assert evidence["previous_result"]["removed_id"] == target
         assert objects == {keep, next_object["object_id"]}
+    elif protected in ("unknown_target", "unknown_peer"):
+        assert not reply.is_error and evidence["state"] == "completed"
+        assert evidence["previous_result"]["status"] == "removed"
+        assert objects == {keep, unknown_id}
+        if protected == "unknown_target":
+            assert "assessment" not in evidence and "unassessed_pairs" not in evidence
+        else:
+            assert evidence["assessment"] == "incomplete" and evidence["unassessed_pairs"] == 1
     else:
         assert not reply.is_error and evidence["state"] == "completed"
         assert evidence["previous_result"]["status"] == "removed"
