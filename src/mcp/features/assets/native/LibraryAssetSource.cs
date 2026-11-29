@@ -25,7 +25,9 @@ namespace RhinoAlmondBridge
             var matches = (manifest["assets"] as JArray ?? new JArray()).OfType<JObject>()
                 .Where(asset => (string)asset["asset_id"] == assetId).ToArray();
             if (matches.Length != 1)
-                throw new InvalidDataException("This model has no unique registered 3DM. Convert and register its source with prepare_drawing_asset before placement.");
+            {
+                throw new InvalidDataException("This model has no unique registered 3DM. Convert the source to 3DM if needed and use asset_04-register tool before placement.");
+            }
             var record = (JObject)matches[0].DeepClone();
             string relative = (string)record["file"];
             if (String.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative))

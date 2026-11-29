@@ -18,9 +18,11 @@ from almond_mcp.features.assets.asset_passport import read_glb_chunks
 
 ENGINE_VERSION = 2
 MAX_TRIANGLES = 250_000
+PLAN_SCALE = 50
+FRONT_LIMITATION = "Front is the declared coordinate direction, not a verified product front."
 LIMITATIONS = [
     "Projected silhouettes only: internal visible/hidden edges and construction layers are not inferred.",
-    "Front is the declared coordinate direction, not a verified product front.",
+    FRONT_LIMITATION,
     "Dimensions describe mesh geometry, not a manufacturer-verified product.",
 ]
 
@@ -286,9 +288,19 @@ def sheet_svg(views, scale, metadata, title):
 
 def create_package(model: Path, output: Path, *, asset_id: str, name: str,
                    units: str, up_axis: str = "y", scales=(50, 100),
-                   references=(), source_record=None, triangles_mm=None) -> dict:
+                   references=(), source_record=None, triangles_mm=None, plan_stem: str | None = None) -> dict:
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", asset_id) or asset_id in {".", ".."}:
         raise ValueError("Invalid asset ID")
+    # Registered 3DMs ship one plan. Legacy pilot generation retains its view set.
+    plan_only = plan_stem is not None
+    view_axes = {"plan": "X,Y"}
+    limitations = [item for item in LIMITATIONS if item != FRONT_LIMITATION]
+    if plan_only:
+        scales = (PLAN_SCALE,)
+    else:
+        view_axes.update(front="X,Z; looking +Y", right="-Y,Z; looking -X")
+        limitations = LIMITATIONS
+
     if not scales or len(scales) > 4 or len(set(scales)) != len(scales) or any(type(s) is not int or s < 5 or s > 1000 for s in scales):
         raise ValueError("Supply 1-4 distinct integer scale denominators between 5 and 1000")
     if len(references) > 30:
@@ -316,7 +328,7 @@ def create_package(model: Path, output: Path, *, asset_id: str, name: str,
     meta = {"asset_id": asset_id, "geometry_sha256": geometry_hash(triangles),
             "model_sha256": sha(data), "units": "mm", "input_units": units,
             "input_up_axis": up_axis, "coordinate_transform": "X,-Z,Y" if up_axis == "y" else "identity",
-            "view_axes": {"plan": "X,Y", "front": "X,Z; looking +Y", "right": "-Y,Z; looking -X"},
+            "view_axes": view_axes,
             "dimension_basis": "measured_mesh_geometry", "engine_version": ENGINE_VERSION,
             "method": "triangle_union_or_dense_mesh_raster_projection; see per-view method and resolution",
             "source_references": refs,
@@ -325,18 +337,20 @@ def create_package(model: Path, output: Path, *, asset_id: str, name: str,
             "attribution": "Almond generated asset library" if source_record and source_record.get("declared_license") else "User-supplied mesh; rights unverified",
             "derived_asset_license": source_record.get("declared_license", "unknown") if source_record else "unknown",
             "generation_record": source_record,
-            "limitations": LIMITATIONS}
+            "limitations": limitations}
     if triangles_mm is not None:
         meta["source_format"] = "3dm"
         meta["attribution"] = "Prepared user-supplied 3DM; source terms apply"
     meta["dimensions_mm"] = dimensions
     files, representations = {}, []
     for scale in scales:
-        views = [project(triangles, v, min(0.05*scale, 5.0)) for v in ("plan", "front", "right")]
+        views = [project(triangles, v, min(0.05*scale, 5.0)) for v in view_axes]
         for view in views:
-            key = f'{view["view"]}-1-{scale}'
+            key = plan_stem if plan_only else f'{view["view"]}-1-{scale}'
             files[f"{key}.svg"] = svg_view(view, scale, {**meta, "drawing_view": {k:v for k,v in view.items() if k != "rings"}})
             representations.append({**view, "scale": scale, "svg": f"{key}.svg", "dxf": f"{key}.dxf"})
+        if plan_only:
+            continue
         try:
             files[f"sheet-A3-1-{scale}.svg"] = sheet_svg(views, scale, {**meta, "drawing_views": [{k:v for k,v in v.items() if k != "rings"} for v in views]}, name)
         except ValueError as exc:

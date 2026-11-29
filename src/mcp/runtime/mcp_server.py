@@ -58,9 +58,9 @@ async def configure_project_context(mcp, args, binding, locations, *, sender=Non
         verify_process(current)
 
     @public_tool(mcp)
-    def project_info(sections: list[str] | None = None, include_ids: StrictBool = False,
+    def project_info(option: list[str] | None = None, include_ids: StrictBool = False,
                      files_limit: StrictInt = 50, files_offset: StrictInt = 0) -> dict:
-        return query_project_info(sections, include_ids, files_limit, files_offset,
+        return query_project_info(option, include_ids, files_limit, files_offset,
                                   verify_binding=verify_current_binding, binding=binding,
                                   locations=locations, sender=sender, runtime=runtime)
 

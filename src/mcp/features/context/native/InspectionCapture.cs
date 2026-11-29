@@ -88,22 +88,6 @@ namespace RhinoAlmondBridge
                 if (!EditingContext.CanObserve(editor))
                     return Error("editing_context_unverified", "Detached inspection requires a verified model or supported group/block editor context.");
                 var modelObjects = ObjectObservation.ModelObjects(doc);
-                var explicitScopes = sharedScope ? new[] { sharedIds } : idsByTile;
-                if (explicitScopes.Any(ids => ids.Length > 0))
-                {
-                    var blockIds = modelObjects.OfType<InstanceObject>().Select(o => o.Id).ToHashSet();
-                    var invalidInputs = new List<string>();
-                    for (int index = 0; index < explicitScopes.Length; index++)
-                    {
-                        var unsupported = explicitScopes[index].Where(blockIds.Contains).ToArray();
-                        if (unsupported.Length == 0) continue;
-                        string path = sharedScope ? "object_ids" : $"views[{index}].object_ids";
-                        invalidInputs.Add(path + ": " + String.Join(", ", unsupported));
-                    }
-                    if (invalidInputs.Count > 0)
-                        return Error("unsupported_block_filter", "Remove these explicitly selected top-level block instances from the capture inputs: " +
-                            String.Join("; ", invalidInputs));
-                }
                 var baseline = modelObjects.Where(o => o.Visible).ToArray();
                 var baselineIds = new HashSet<Guid>(baseline.Select(o => o.Id));
                 string beforeContent = ObjectObservation.SnapshotToken(doc, new JObject(), modelObjects, editor);
@@ -132,6 +116,7 @@ namespace RhinoAlmondBridge
                         {
                             var requested = sharedScope ? sharedIds : idsByTile[index];
                             bool explicitFilter = requested.Length != 0;
+                            var scopeKind = explicitFilter ? ScopeKind.Explicit : ScopeKind.Visible;
                             var filter = new HashSet<Guid>(requested);
                             var objects = explicitFilter ? baseline.Where(o => filter.Contains(o.Id)).ToArray() : baseline;
                             var actualIds = new HashSet<Guid>(objects.Select(o => o.Id));
@@ -143,7 +128,8 @@ namespace RhinoAlmondBridge
                                 ["eligible_object_ids"] = new JArray(objects.Take(512).Select(o => o.Id.ToString())),
                                 ["eligible_ids_truncated"] = objects.Length > 512,
                                 ["excluded_requested_ids"] = new JArray(excluded.Select(id => id.ToString())),
-                                ["group_expansion"] = false, ["block_definition_filtering"] = "unsupported",
+                                ["group_expansion"] = false,
+                                ["block_definition_filtering"] = explicitFilter ? "top_level_occurrence" : "document_visible_baseline",
                                 ["visibility_evidence"] = "document visibility eligibility, not frustum, occlusion or pixel visibility",
                                 ["complete"] = excluded.Length == 0
                             };
@@ -167,12 +153,9 @@ namespace RhinoAlmondBridge
                                 throw new CaptureException("display_mode_not_found", "The display mode is missing from the View Display Mode Menu or ambiguous. Use a GUID from display_modes.");
                             if (mode.DisplayAttributes.RealtimeDisplayId != Guid.Empty)
                                 throw new CaptureException("unsupported_display_mode", "Realtime display modes are unsupported by detached inspection capture.");
-                            var bounds = BoundingBox.Empty;
-                            foreach (var obj in objects) bounds.Union(obj.Geometry.GetBoundingBox(true));
-                            if (!bounds.IsValid)
-                                throw new CaptureException("invalid_bounds", "The scope has no frameable bounds.");
+                            var bounds = ScopeBounds(objects, scopeKind);
                             using (var bitmap = Capture(doc, source.ActiveViewport, objects, bounds, (string)tile["direction"],
-                                mode, new Size(width, height - HeaderHeight), explicitFilter,
+                                mode, new Size(width, height - HeaderHeight), scopeKind,
                                 (bool?)tileRequest["frame_objects"] ?? false, tile))
                                 graphics.DrawImageUnscaled(bitmap, rectangle.X, rectangle.Y + HeaderHeight);
                             tile["status"] = "success";
@@ -219,7 +202,7 @@ namespace RhinoAlmondBridge
                                 ["document_visible_count"] = baseline.Length, ["live_state_preserved"] = true,
                                 ["editing_context"] = editor.DeepClone() },
                             ["limitations"] = new JArray("Scopes describe document-visible eligible objects, not proof that every object produced visible pixels.",
-                                "Groups never expand the supplied object IDs. Explicit block occurrence/definition filtering is unsupported.",
+                                "Groups do not expand supplied IDs. Scoped block members belong to the selected top-level occurrences.",
                                 "Existing non-object display conduits may draw overlays; clipping participation belongs to the detached viewport.",
                                 "Captures do not establish geometric or architectural correctness.")
                         };
@@ -241,8 +224,32 @@ namespace RhinoAlmondBridge
             catch (Exception ex) { return Error("inspection_capture_failed", ex.Message); }
         }
 
+        enum ScopeKind { Visible, Explicit }
+
+        static BoundingBox ScopeBounds(RhinoObject[] objects, ScopeKind scope)
+        {
+            var bounds = BoundingBox.Empty;
+            if (scope == ScopeKind.Explicit && objects.Any(o => o is InstanceObject))
+            {
+                // Rhino's object bounds resolve the full nested placement in world space.
+                if (!RhinoObject.GetTightBoundingBox(objects, out bounds))
+                {
+                    throw new CaptureException("invalid_bounds", "Could not resolve the scoped block occurrence bounds.");
+                }
+            }
+            else
+            {
+                foreach (var obj in objects) { bounds.Union(obj.Geometry.GetBoundingBox(true)); }
+            }
+            if (!bounds.IsValid)
+            {
+                throw new CaptureException("invalid_bounds", "The scope has no frameable bounds.");
+            }
+            return bounds;
+        }
+
         static Bitmap Capture(RhinoDoc doc, RhinoViewport source, RhinoObject[] objects, BoundingBox bounds,
-            string direction, DisplayModeDescription mode, Size size, bool explicitFilter, bool frameObjects, JObject metadata)
+            string direction, DisplayModeDescription mode, Size size, ScopeKind scope, bool frameObjects, JObject metadata)
         {
             using (var control = new DocumentObservation.CaptureViewportControl { Visible = false, Size = size })
             {
@@ -266,7 +273,7 @@ namespace RhinoAlmondBridge
                     if (!viewport.ZoomBoundingBox(bounds))
                         throw new InvalidOperationException("Could not frame the chosen scope.");
                 }
-                var conduit = new ScopeConduit(doc.RuntimeSerialNumber, viewport.Id, objects.Select(o => o.Id), explicitFilter);
+                var conduit = new ScopeConduit(doc.RuntimeSerialNumber, viewport.Id, objects, scope);
                 DisplayPipeline pipeline = null;
                 try
                 {
@@ -292,6 +299,11 @@ namespace RhinoAlmondBridge
                     {
                         bitmap.Dispose();
                         throw new CaptureException("scope_filter_unverified", "No scoped culling callback was observed; no unverified image was returned.");
+                    }
+                    if (conduit.UnverifiedMember)
+                    {
+                        bitmap.Dispose();
+                        throw new CaptureException("scope_filter_unverified", "A block draw could not be attributed to a selected top-level occurrence.");
                     }
                     if (conduit.RenderedModeId != appliedMode.Id)
                     {
@@ -336,29 +348,52 @@ namespace RhinoAlmondBridge
             readonly Guid viewportId;
             readonly HashSet<Guid> ids;
             readonly bool explicitFilter;
+            readonly HashSet<Guid> blockIds;
             public int Observed { get; private set; }
             public int Excluded { get; private set; }
             public Guid RenderedModeId { get; private set; }
-            public ScopeConduit(uint serial, Guid viewport, IEnumerable<Guid> objects, bool explicitIds)
-            { documentSerial = serial; viewportId = viewport; ids = new HashSet<Guid>(objects); explicitFilter = explicitIds; }
+            public bool UnverifiedMember { get; private set; }
+            public ScopeConduit(uint serial, Guid viewport, RhinoObject[] objects, ScopeKind scope)
+            {
+                documentSerial = serial;
+                viewportId = viewport;
+                ids = objects.Select(o => o.Id).ToHashSet();
+                explicitFilter = scope == ScopeKind.Explicit;
+                blockIds = explicitFilter ? objects.OfType<InstanceObject>().Select(o => o.Id).ToHashSet() : new HashSet<Guid>();
+            }
             public void ResetObservation()
             {
                 Observed = 0;
                 Excluded = 0;
                 RenderedModeId = Guid.Empty;
+                UnverifiedMember = false;
             }
             protected override void ObjectCulling(CullObjectEventArgs e)
             {
-                if (e.RhinoDoc == null || e.RhinoDoc.RuntimeSerialNumber != documentSerial || e.Viewport.Id != viewportId) return;
+                if (!AppliesTo(e)) { return; }
                 var obj = e.RhinoObject;
                 if (obj == null) return;
                 if (Observed == 0)
                     RenderedModeId = e.Display.DisplayPipelineAttributes?.Id ?? Guid.Empty;
                 Observed++;
-                // Let Rhino render whole block occurrences only for an unfiltered visible baseline.
-                bool keep = obj.IsInstanceDefinitionGeometry ? !explicitFilter : ids.Contains(obj.Id);
+                // Cull roots by occurrence ID. Shared definition members are checked in their draw context.
+                bool keep = obj.IsInstanceDefinitionGeometry ? !explicitFilter || blockIds.Count != 0 : ids.Contains(obj.Id);
                 if (!keep) { e.CullObject = true; Excluded++; }
             }
+
+            protected override void PreDrawObject(DrawObjectEventArgs e)
+            {
+                if (!explicitFilter || !AppliesTo(e) || e.RhinoObject?.IsInstanceDefinitionGeometry != true) { return; }
+                var root = e.Display.ActiveTopLevelObject;
+                if (root is InstanceObject && !root.IsInstanceDefinitionGeometry && blockIds.Contains(root.Id)) { return; }
+
+                // Reject the bitmap if Rhino could not prove which placement owns the draw.
+                e.DrawObject = false;
+                UnverifiedMember = true;
+            }
+
+            bool AppliesTo(DrawEventArgs e) =>
+                e.RhinoDoc?.RuntimeSerialNumber == documentSerial && e.Viewport.Id == viewportId;
         }
 
         static Vector3d Direction(string value)

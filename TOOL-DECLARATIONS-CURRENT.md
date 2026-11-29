@@ -1,6 +1,6 @@
 # 현행 툴 선언
 
-이 문서는 beyond에서 호출하는 81개 도구의 공개 계약 원본이다. RhinoTerminal은 연결 관리 도구 5개를 제외한 76개를 현재 문서에 연결해 제공하며 `connection_id`를 받지 않는다. `Integer`는 정수다. `JsonResult<T>`는 `CallToolResult<{ result: string }>`이며, `result`를 JSON으로 파싱하면 `T`를 얻는다. 실제 두 경로의 스키마는 [런타임 선언 스냅샷](tests/integration/tool_catalogs.md)에서 확인한다.
+이 문서는 beyond에서 호출하는 74개 도구의 공개 계약 원본이다. RhinoTerminal은 연결 관리 도구 5개를 제외한 69개를 현재 문서에 연결해 제공하며 `connection_id`를 받지 않는다. `Integer`는 정수다. `JsonResult<T>`는 `CallToolResult<{ result: string }>`이며, `result`를 JSON으로 파싱하면 `T`를 얻는다. 실제 두 경로의 스키마는 [런타임 선언 스냅샷](tests/integration/tool_catalogs.md)에서 확인한다.
 
 `connection_id`는 `connect_02-session` 또는 `connect_03-start_session`에서 받은 소문자 16진수 32자리 문자열이다. 필요한 도구에는 필수 인자로 표시했다.
 
@@ -101,7 +101,7 @@ declare const tools: {
 
 ### context_01-get_policy
 
-Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 자료 목록, `metadata`는 객체 메타데이터 키 사전, `rhino_scripting`은 스크립팅 문서, `rhinocode`는 실행 지침이다.
+Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 자료 목록, `metadata`는 객체 메타데이터 키·저장·조회 규칙, `rhino_scripting`은 스크립팅 문서, `rhinocode`는 실행 지침이다.
 
 ```ts
 type PolicyName = "basic" | "metadata" | "rhino_scripting" | "rhinocode";
@@ -121,23 +121,24 @@ declare const tools: {
 
 ### context_04-get_project_info
 
-연결한 문서와 프로젝트를 조회한다. 기본 조회에는 레이어 트리, Named View, Layout, 작업 경로가 포함된다. sections로 일부만 고를 수 있고 runtime은 요청할 때만 읽는다.
+연결한 문서와 프로젝트를 조회한다. 조회 옵션(`option`)은 `project`, `document`, `layer_tree`, `named_views`, `layouts`, `current_plan_loop_step`, `runtime`까지 7개가 있다.
 
 ```ts
-type ProjectSection = "project" | "document" | "layer_tree" | "named_views" | "layouts" | "locations" | "runtime";
-type ViewRef = { name: string; id: string };
+type ProjectOption = "project" | "document" | "layer_tree" | "named_views" | "layouts" | "current_plan_loop_step" | "runtime";
+type ViewRef = { name: string; id?: string };
 
 declare const tools: {
   mcp__rhino__context_04_get_project_info(args: {
     connection_id: string;
-    sections?: ProjectSection[] | null;
+    // 세션 시작 시, `document`조회를 강력히 권한다.
+    option?: ProjectOption[] | null;
     // Plan·Step ID, 문서 실행 번호와 RhinoCode pipe ID도 조회한다.
     include_ids?: boolean;
     // 등록 파일만 페이지로 읽는다. 기본 50개, 범위 1~500. offset에 읽은 개수를 더해 total까지 조회한다.
     files_limit?: Integer;
     files_offset?: Integer;
   }): Promise<CallToolResult<{
-    status: "success";
+    status: "executed";
     project?: {
       project_root: string;
       file_name: string | null;
@@ -158,19 +159,25 @@ declare const tools: {
       object_count: Integer | null;
       runtime_serial_number?: Integer | null;
     };
-    // 한 줄에 한 레이어, 깊이마다 두 칸 들여쓴다. inspect_02-get_objects tool의 레이어 필터에는 부모부터 이름을 ::로 이은 전체 경로를 쓴다.
-    layer_tree?: string | null;
-    // 이름과 ID는 capture_04-defined_view tool의 target에 쓸 수 있다.
+    // document를 명시하면 레이어 트리와 이름만 담은 Named View·Layout 목록도 반환한다. 레이어 이름을 키로 쓰고 하위 레이어를 중첩한다. 말단은 {}이며 조회 실패 시 null이다. inspect_02-get_objects tool의 레이어 필터에는 부모부터 이름을 ::로 이은 전체 경로를 쓴다.
+    layer_tree?: Record<string, Record<string, unknown>> | null;
+    // option을 생략하거나 document 없이 이 목록을 요청하면 ID를 포함한다. 이름과 ID는 capture_04-defined_view tool의 target에 쓸 수 있다.
     named_views?: ViewRef[] | null;
+    // Named View와 같은 ID 규칙을 적용한다.
     layouts?: ViewRef[] | null;
-    locations?: {
+    // 현재 선택된 Plan·Loop·Step과 산출물 저장 경로를 함께 반환한다. Plan·Step ID는 include_ids=true일 때 제공한다.
+    current_plan_loop_step?: {
       database: string;
-      plan_id?: string;
-      step_id?: string;
+      // 선택된 Plan이 없으면 null이다.
+      plan: { name: string; id?: string; goal: string } | null;
+      // 선택된 Step이 없으면 null이다. 저장된 목표가 없으면 goal은 빈 문자열이다.
+      step: { name: string; id?: string; goal: string; takeaways: string; design_rationale: string } | null;
       loop_no?: Integer;
       read_only?: boolean;
-      plan_artifact_dir?: string | null;  // Plan 전체 폴더
-      artifact_dir: string | null;       // 현재 작업의 산출물 폴더
+      produced_location: {
+        plan_artifact_dir: string | null;  // Plan 전체 폴더
+        artifact_dir: string | null;       // 선택된 작업의 산출물 폴더
+      };
     };
     runtime?: {
       slot: string;
@@ -921,10 +928,16 @@ type ObservedObject = {
   user_dictionary?: { attributes?: ObjectMetadata; geometry?: ObjectMetadata };
 };
 type Terms = { include?: string[]; exclude?: string[] };
+type TextKey = { key: string };
 type TextTest = { key: string; any_of: string[] };
+type DictionaryKey = { source: "attributes" | "geometry"; key: string };
 type DictionaryTest = { source: "attributes" | "geometry"; key: string; any_of: Array<string | boolean | number> };
 // 배열은 최대 16개 조건을 모두 만족해야 한다. include·exclude는 각각 조건 하나다.
 type MetadataFilter<T> = T[] | { include?: [T]; exclude?: [T] };
+type InspectMetadataFilter<T, K> = T[] | {
+  include?: [T] | K[]; exclude?: [T] | K[];
+  include_mode?: "any" | "all"; exclude_mode?: "any" | "all";
+};
 
 declare const tools: {
   mcp__rhino__inspect_02_get_objects(args: {
@@ -943,13 +956,17 @@ declare const tools: {
     face_offset?: Integer;
     // 1개 이상 선택: id, name, layer_path, object_type, geometry_kind, geometry_crc, visible, selected, hidden, locked, bounds, groups, user_dictionary, user_text, geometry_valid, solid, manifold, volume, faces, face_count. 형상 상세와 faces는 objects 모드에서만 사용. summary에서는 fields 지정 불가.
     fields?: string[] | null;
-    // layer는 전체 경로 또는 GUID. group은 여러 값일 때 해당 쪽의 mode를 지정한다.
+    // layer는 전체 경로 또는 GUID. group과 메타데이터의 키 존재 조건은 include·exclude 각각 1..64개다.
+    // 한쪽에 2개 이상이면 해당 mode any(하나 이상) 또는 all(모두)이 필수이며 1개면 생략한다. exclude는 조건을 충족한 객체를 뺀다.
+    // 기존 메타데이터 값 배열은 최대 16개 조건을 모두 검사한다. include·exclude의 값 비교는 각각 조건 하나를 받는다.
     filters?: {
       layer?: Terms; block?: Terms; material?: Terms; name?: Terms; object_type?: Terms;
       name_contains?: string;
       group?: Terms & { include_mode?: "any" | "all"; exclude_mode?: "any" | "all" };
-      user_text?: MetadataFilter<TextTest>;
-      user_dictionary?: MetadataFilter<DictionaryTest>;
+      // 키 존재 예시는 include: [{key: "construction_detail"}]. 빈값 비교에는 any_of: [""]를 붙인다.
+      user_text?: InspectMetadataFilter<TextTest, TextKey>;
+      // 속성 Floor 키 부재 예시는 exclude: [{source: "attributes", key: "Floor"}]. 빈값 비교에는 any_of: [""]를 붙인다.
+      user_dictionary?: InspectMetadataFilter<DictionaryTest, DictionaryKey>;
     } | null;
     // 서로 다른 Rhino 그룹 GUID 1..64개. 모든 scope에서 사용 가능, object_ids와 동시 지정 불가.
     group_ids?: string[] | null;
@@ -1007,7 +1024,7 @@ declare const tools: {
       faces?: Array<{
         // 기본 편집 조건만 확인한 값. 실제 편집 전에 형상 버전을 다시 검사.
         face_edit_supported?: boolean;
-        // 같은 관찰의 id·geometry_crc와 묶어 model_02-edit_planar_face tool의 object_id·face_index·expected_geometry_crc에 전달
+        // 같은 관찰의 id·geometry_crc와 묶어 model_03-edit_planar_faces tool의 edits 항목에 전달
         face_index?: Integer; planar?: boolean; normal?: XYZ | null; plane_origin?: XYZ | null; bounds?: Bounds | null;
       }>;
       faces_truncated?: boolean;
@@ -1137,31 +1154,29 @@ declare const tools: {
 declare const tools: {
   mcp__rhino__model_01_assign_material(args: {
     connection_id: string;
-    // 객체 속성 UserDictionary의 Floor에 기록. 기존 User Text의 floor는 유지.
+    // 객체 속성 UserDictionary의 Floor. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.
     floor: string;
     // 현재 Rhino 객체 GUID
     guids: string[];
     // model_04-list_materials tool의 materials[].material_id
     material_id: string;
-    // 객체 속성 User Text의 structural_role에 기록하는 모델 분류. 해석 설정은 별도.
+    // 객체 속성 User Text의 모델 분류. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.
     structural_role: string;
-    // 기본 true. 재료 레이어(기본 M::<category>::<material_id>)에 배치하며 새 레이어에만 스타일을 적용. false는 메타데이터만 기록.
-    apply_render_material?: boolean;
-    // 렌더 재료 적용 시 User Text에 material_id도 기록.
+    // User Text에 material_id도 기록.
     attach_metadata?: boolean;
-    // 생략·공백이면 키가 없는 객체에만 공백 한 칸을 기록.
+    // 생략 시 기존 상태 보존. ""를 입력하면 빈값을 기록.
     construction_detail?: string;
-    // id는 구법 라이브러리의 system_id. 생략 시 키가 없는 객체에만 공백 한 칸을 기록.
-    construction_reference?: { kind: "construction_system"; id: string } | null;
+    // id는 구법 라이브러리의 system_id. 생략 시 기존 상태 보존. ""를 입력하면 빈값을 기록.
+    construction_reference?: { kind: "construction_system"; id: string } | "" | null;
   }): Promise<JsonResult<{
     applied_guids?: string[];
     changed_guids?: string[];
     error_code?: string;
-    layer_action?: "created" | "reused" | "not_applied";
+    layer_action?: "created" | "reused";
     // 실제로 다른 레이어로 옮긴 객체 GUID. 같은 레이어에서 ByLayer만 복구했으면 제외.
     layer_changed_guids?: string[];
-    // 자동 배정한 전체 레이어 경로. 메타데이터 전용 호출이면 null.
-    layer_path?: string | null;
+    // 자동 배정한 전체 레이어 경로.
+    layer_path?: string;
     // 렌더 재료와 함께 material_id를 기록하고 확인한 대상이 있는지 표시
     material_metadata_attached?: boolean;
     message?: string;
@@ -1174,72 +1189,47 @@ declare const tools: {
 };
 ```
 
-### model_02-edit_planar_face
-
-일반 모델에서 닫힌 Brep의 평면 한 면을 PushPull Extend로 이동한다. 편집 후 후속 작업에 필요한 faces와 geometry_crc를 다시 조회한다.
-
-```ts
-declare const tools: {
-  mcp__rhino__model_02_edit_planar_face(args: {
-    connection_id: string;
-    // 면 번호와 같은 관찰에서 얻은 형상 CRC. 형상이 바뀌면 객체 교체 전에 거부.
-    expected_geometry_crc: Integer;
-    // 같은 형상 관찰에서 얻은 평면 인덱스. 0부터 시작.
-    face_index: Integer;
-    // 연결 문서에서 관찰한 잠기지 않은 최상위 닫힌 Brep의 GUID
-    object_id: string;
-    // 문서 단위의 유한한 XYZ 값 3개. 면 법선 방향 성분의 절댓값은 문서 허용오차를 넘어야 한다.
-    translation: [number, number, number];
-    // 생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.
-    expected_model_path?: string;
-  }): Promise<JsonResult<{
-    error_code?: string;
-    message?: string;
-    mutation_state?: string;
-    requires_reconciliation?: boolean;
-    result?: {
-      edited?: boolean;
-      geometry_crc?: number;
-    };
-    status?: string;
-  }>>;
-};
-```
-
 ### model_03-edit_planar_faces
 
-일반 모델에서 서로 다른 닫힌 Brep의 평면을 한 면씩 단일 Undo 기록으로 이동한다. 준비 단계에서 한 항목이라도 거부되면 객체 교체를 시작하지 않는다.
+일반 모델에서 서로 다른 닫힌 Brep의 평면을 한 면씩 단일 Undo 기록으로 이동한다. 한 면도 edits 배열에 넣고, 같은 객체를 다시 편집하기 전에 면과 geometry_crc를 다시 조회한다.
 
 ```ts
 declare const tools: {
   mcp__rhino__model_03_edit_planar_faces(args: {
     connection_id: string;
-    // 서로 다른 Brep 1..32개. 각 항목은 model_02-edit_planar_face tool의 입력 조건 적용.
-    edits: Array<{ object_id: string; face_index: Integer; expected_geometry_crc: Integer; translation: [number, number, number] }>;
-    // 생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.
+    // 서로 다른 Brep 1..32개.
+    edits: Array<{
+      // 연결 문서에서 관찰한 잠기지 않은 최상위 닫힌 Brep의 GUID.
+      object_id: string;
+      // geometry_crc와 같은 관찰의 평면 인덱스. 0부터 시작.
+      face_index: Integer;
+      // 면 인덱스와 같은 관찰의 geometry_crc.
+      expected_geometry_crc: Integer;
+      // 문서 단위의 유한한 XYZ 값 3개. 면 법선 방향 성분의 절댓값은 문서 허용오차를 넘어야 한다.
+      translation: [number, number, number];
+    }>;
+    // true면 준비 실패 시 교체를 시작하지 않는다. false면 준비 실패 항목을 제외하고 적용한다.
+    stop_on_prepare_error: boolean;
+    // 생략 시 연결의 저장 문서 경로를 사용한다. 지정 값은 연결 경로와 일치해야 한다.
     expected_model_path?: string;
   }): Promise<JsonResult<{
+    status?: "success" | "error";
+    // 적용을 확인한 객체 GUID.
+    excuted?: string[];
+    error?: {
+      message: string;
+      items: Array<{
+        object_id: string;
+        // rejected·failed는 미적용, not_attempted는 교체 미시도, unknown은 결과 미확인.
+        status: "rejected" | "failed" | "not_attempted" | "unknown";
+        reason: string;
+      }>;
+    };
     error_code?: string;
     message?: string;
-    mutation_state?: string;
+    // partial 또는 unknown이면 같은 배치를 자동 재실행하지 않는다.
+    mutation_state?: "not_started" | "applied" | "partial" | "unknown";
     requires_reconciliation?: boolean;
-    // 객체 교체 중 실패하면 일부 편집이 남을 수 있다.
-    result?: {
-      applied_count?: Integer;
-      complete?: boolean;
-      // 입력 순서의 항목별 결과. 실패 단계와 메시지 포함.
-      items?: Array<{
-        // 다음 면 편집 전 면 인덱스와 CRC를 다시 조회
-        geometry_crc?: number;
-        stage?: "prepare" | "recheck" | "replace";
-        message?: string;
-        status?: "applied" | "rejected" | "failed" | "unknown" | "not_attempted";
-      }>;
-      // not_started, applied, partial, unknown 등. partial 또는 unknown이면 전체 배치를 자동 재실행하지 않음.
-      mutation_state?: string;
-      status?: string;
-    };
-    status?: string;
   }>>;
 };
 ```
@@ -1299,7 +1289,7 @@ declare const tools: {
 
 ### intersect_01-find
 
-닫힌 솔리드 사이에 양의 부피가 겹치는 쌍을 센다. assessment=incomplete이면 전체 건수는 미확정이다.
+닫힌 솔리드에서 양의 부피가 겹치는 쌍을 센다. 확인된 완전 포함도 센다. assessment=incomplete이면 전체 건수는 미확정이다.
 
 ```ts
 declare const tools: {
@@ -1331,15 +1321,15 @@ declare const tools: {
 
 ### intersect_02-resolve
 
-겹치는 쌍을 비교해 선택한 객체에서 겹친 부분을 제거한다. 비교 시 실제 카메라와 선택이 바뀐다. 다음 검사에 실패하면 previous_result에서 직전 편집을 확인한다.
+겹치는 쌍을 비교해 선택한 일반 솔리드에서 겹친 부분을 제거한다. 비교 시 실제 카메라와 선택이 바뀐다. 절삭 후 같은 쌍의 교집합 계산이 null이면 previous_result에서 적용 결과를 확인하고 next_step_guide에 따라 현재 형상을 확인한다.
 
 ```ts
 declare const tools: {
   mcp__rhino__intersect_02_resolve(args: {
     connection_id: string;
-    // review_id와 함께 지정. 1·2는 해당 번호 객체의 겹친 부분 제거, skip은 두 객체 유지.
+    // review_id와 함께 지정. 1·2는 해당 번호의 일반 솔리드에서 겹친 부분 제거, skip은 두 객체 유지.
     choice?: 1 | 2 | "skip" | null;
-    // true이면 중첩 블록 구성원도 비교. 이 도구에서 블록에 속한 쌍은 skip만 지원.
+    // true이면 중첩 블록 구성원도 비교하고 절삭 기준으로 사용한다. 블록 정의와 배치는 보존한다.
     include_block?: boolean;
     // 새 검토에만 서로 다른 최상위 객체 GUID 1..512개 지정.
     object_ids?: string[] | null;
@@ -1357,6 +1347,8 @@ declare const tools: {
     // 미판정 쌍과 사유
     failed_pairs?: Array<Record<string, unknown>> | null;
     message?: string;
+    // 적용한 절삭의 동일 쌍을 재검사하지 못했을 때 현재 형상 확인 방법
+    next_step_guide?: string;
     review_id?: string;
     image_file?: { path?: string; status?: string };
     previous_result?: { status?: "resolved" | "skipped"; edited?: boolean; trim_id?: string; keep_id?: string; geometry_crc?: Integer };
@@ -1777,6 +1769,8 @@ declare const tools: {
       span_m?: number;
       utilization_ratio?: number;
     };
+    // 저장에 성공한 실행의 ID. analysis_04-export_structural_report tool에 전달.
+    run_id?: Integer;
     status?: string;
     warnings?: string[];
     // 사용률 상위 최대 5개. 시각화의 `display_guids`에 전달.
@@ -1851,11 +1845,13 @@ declare const tools: {
 declare const tools: {
   mcp__rhino__analysis_04_export_structural_report(args: {
     connection_id: string;
-    // 최대 500회. · 기본값 50
+    // run_id 생략 시 최신순으로 최대 500회. · 기본값 50
     limit?: Integer;
     // 관리형은 선택한 Plan 산출물 폴더 기준 상대 경로. 기본 reports/structural-validation.md.
     // 독립 실행의 기본은 사용자 데이터 아래 reports/structural-validation-<timestamp>.md.
     path?: string;
+    // analysis_02-validate_structure tool의 실행 ID. 지정한 실행 1건만 내보내며, 없는 ID는 오류.
+    run_id?: Integer | null;
   }): Promise<JsonResult<{
     error_code?: string;
     latest_method?: string;
@@ -2390,7 +2386,7 @@ declare const tools: {
       // current에서 범위 객체에 맞게 확대. object_ids 필요.
       frame_objects?: boolean;
       label?: string; // 120자 이하
-      object_ids?: string[]; // 최상위 객체 GUID 1..512개, 블록 인스턴스 제외
+      object_ids?: string[]; // 최상위 객체 GUID 1..512개. 블록 인스턴스 포함.
     }>;
     // 1..뷰 개수. 생략 시 자동 격자.
     columns?: Integer | null;
@@ -2400,7 +2396,7 @@ declare const tools: {
     height?: Integer;
     // 활성화 없이 사용할 모델 뷰포트 GUID. Layout·Detail에서도 지정 가능.
     model_view_id?: string;
-    // 모든 타일의 최상위 객체 GUID 1..4096개, 블록 인스턴스 제외. 타일별 object_ids와 동시 지정 불가.
+    // 모든 타일의 최상위 객체 GUID 1..4096개. 블록 인스턴스 포함. 타일별 object_ids와 동시 지정 불가.
     object_ids?: string[] | null;
     // 타일당 128..2048픽셀. 결합 이미지 제한도 적용. · 기본값 640
     width?: Integer;
@@ -2897,81 +2893,70 @@ declare const tools: {
 
 ## asset
 
-### asset_01-audit_drawing
+### asset_00-search_list
 
-저장된 도면 패키지의 SVG·DXF를 파일 해시 목록과 대조. 빈 해시 목록, 누락·변경 파일, 패키지 외부 경로, 파일시스템 링크는 오류. 원본을 찾으면 원본 변경도 검사.
+2D 자산·3D 모델의 목록과 배치·도면 상태를 조회. 검색어가 비어 있으면 전체 목록을 조회한다. query가 정확한 ID면 해당 자산을 찾고, 일반 검색은 모든 검색어가 일치하는 결과를 반환한다. 최대 치수를 지정한 축에는 확인 가능한 등록 치수가 있어야 한다. next_offset이 있으면 같은 조건으로 다음 페이지를 요청한다. 상세 정보와 원본 경로는 반환된 asset_id를 asset_01-get tool에 전달해 조회한다.
 
-```ts
-type AssetFieldGroup = "dimensions" | "source" | "paths" | "drawing" | "metadata" | "audit" | "all";
-type AssetPage = { total?: Integer; next_offset?: Integer | null };
-
-declare const tools: {
-  mcp__rhino__asset_01_audit_drawing(args: {
-    connection_id: string;
-    // 도면 생성·조회 응답의 package_dir 사용. 관리형은 프로젝트와 설정된 도면 라이브러리·drawing-runs의 패키지, 독립 실행은 절대 경로.
-    package_dir: string;
-    // 원본이 바뀌었는지 비교할 GLB. 관리형은 프로젝트 상대 경로, 독립 실행은 절대 경로. 라이브러리에서 원본을 찾을 수 있으면 생략 가능.
-    source_glb?: string;
-  }): Promise<CallToolResult<{
-    // 파일 해시 검사 건수. 시각 검토는 별도.
-    checked_files?: Integer;
-    error_code?: string;
-    failures?: Array<unknown>;
-    message?: string;
-    // not_checked이면 파일만 검사했다.
-    source_geometry?: "current" | "source_file_current" | "stale" | "not_checked";
-    status?: string;
-  }>>;
-};
-```
-
-### asset_02-generate_drawing_views
-
-등록 3DM 또는 삼각형 GLB(정적·비압축, 최대 100 MB·250,000 삼각형)에서 평면·정면·우측면 실루엣을 생성한다. GLB 경로는 관리형에서 프로젝트 상대 경로, 독립 실행에서 절대 경로다. 기본 위쪽 축은 y이고 (X, -Z, Y)로 변환한다. 실물 크기 mm DXF와 축척 SVG를 출력. 세 뷰가 A3에 들어가면 시트 SVG도 생성하며, 시트 없이도 성공 가능.
-
-정면은 좌표계 기준. 실루엣에 단면·내부 가시선·은선은 없으며 축척별 단순화로 작은 윤곽이 달라질 수 있음. 결과는 별도 drawing-runs에 저장하고 등록 자산의 도면은 갱신하지 않음.
+저장된 도면 파일, 축척, 치수, 출처와 SVG 리소스 주소를 보려면 asset_id만 전달한다. 현재 3DM과 도면의 일치 여부는 asset_01-get tool의 drawing_ready로 확인한다.
 
 ```ts
-type DrawingSourceReference = {
-  source_id: string; title: string; url: string; publisher: string; locator: string;
-  accessed_on: string; used_for: string; terms_url: string;
-  relationship: "background_reading" | "dimensional_reference" | "assembly_reference" | "post_generation_reference";
+type AssetSearchFilters = {
+    asset_id?: never;
+    // 3D 원본만 있거나 2D 도면이 파생된 모델은 3d. · 기본값 "all"
+    asset_dimension?: "2d" | "3d" | "all";
+    // 대소문자를 구분하지 않는 정확 일치. 빈 값은 전체 분류.
+    category?: string;
+    // 페이지당 1~100개. · 기본값 10
+    limit?: Integer;
+    // mm. 양수일 때 필터 적용. · 기본값 0
+    max_depth_mm?: number;
+    // mm. 양수일 때 필터 적용. · 기본값 0
+    max_height_mm?: number;
+    // mm. 양수일 때 필터 적용. · 기본값 0
+    max_width_mm?: number;
+    // 페이지의 시작 위치(0부터). · 기본값 0
+    offset?: Integer;
+    // ID·이름·제품·설명·시리즈·분류·재료·태그·도면 역할 등을 공백으로 나눈 검색어로 부분 검색. 대소문자를 구분하지 않음.
+    query?: string;
 };
 
-declare const tools: {
-  mcp__rhino__asset_02_generate_drawing_views(args: {
-    connection_id: string;
-    scales?: Integer[];  // 서로 다른 5~1000 범위의 분모 1~4개. 기본 [50, 100].
-    source_references?: DrawingSourceReference[];
-  } & (
-    | { asset_id: string; source_glb?: never; input_units?: never; up_axis?: never }
-    | { asset_id?: never; source_glb: string; input_units: "mm" | "m"; up_axis?: "y" | "z" }
-  )): Promise<CallToolResult<{
-    error_code?: string;
-    manifest?: Record<string, unknown>;
-    message?: string;
-    // asset_01-audit_drawing tool의 package_dir에 그대로 전달. 관리형은 프로젝트 상대 경로이며 다른 드라이브의 라이브러리는 절대 경로 유지.
-    package_dir?: string;
-    status?: string;
-  }>>;
-};
-```
-
-### asset_03-get_drawings
-
-등록 자산의 저장 도면 패키지 조회. 도면은 배치 인스턴스 변환을 적용하지 않은 자산 원본 형상의 투영. manifest에서 파일·축척·치수·출처·투영 한계를 확인.
-
-```ts
-declare const tools: {
-  mcp__rhino__asset_03_get_drawings(args: {
-    connection_id: string;
-    // 목록·검색이 반환한 asset_id.
+type AssetDrawingLookup = {
+    // 저장 도면 패키지 조회용 정확한 ID.
     asset_id: string;
-  }): Promise<CallToolResult<{
+    asset_dimension?: never;
+    category?: never;
+    limit?: never;
+    max_depth_mm?: never;
+    max_height_mm?: never;
+    max_width_mm?: never;
+    offset?: never;
+    query?: never;
+};
+
+declare const tools: {
+  mcp__rhino__asset_00_search_list(args: { connection_id: string } & (AssetSearchFilters | AssetDrawingLookup)): Promise<JsonResult<{
+    assets?: {
+      asset_id: string;
+      name?: string;
+      product?: string;
+      category: string;
+      asset_dimension: "2d" | "3d";
+      dimensions_mm?: Record<string, number>;
+      model_status: string;
+      drawing_status: string;
+      drawing_ready: boolean;
+      source_only?: boolean;
+      source_available?: boolean;
+      next_tool?: string;
+      conversion_target?: string;
+      verification_issue?: string;
+    }[];
+    total?: Integer;
+    next_offset?: Integer | null;
     error_code?: string;
-    manifest?: Record<string, unknown>;
     message?: string;
-    // asset_01-audit_drawing tool에 전달.
+    manifest?: Record<string, unknown>;
+    // 저장된 도면 패키지 경로. 관리형은 프로젝트 상대 경로이며 다른 드라이브의 라이브러리는 절대 경로 유지.
     package_dir?: string;
     plan_svg_uri?: string;
     status?: string;
@@ -2979,28 +2964,38 @@ declare const tools: {
 };
 ```
 
-### asset_04-get
+### asset_01-get
 
-모델·2D 자산의 등록 정보와 사용 가능 상태 조회. field_groups에 paths를 지정하면 원본·모델 경로를 확인.
+모델·2D 자산의 등록 정보와 사용 가능 상태 조회. field_groups를 생략하면 요약을 반환한다. paths는 원본·모델 경로, audit는 검증 근거와 기록 시각을 추가한다. 관리형의 원본·모델 경로는 프로젝트 기준이며 다른 드라이브의 라이브러리는 절대 경로로 표시한다.
 
 ```ts
 type ModelAsset = {
-  asset_id: string; product?: string; category?: string; variant?: string;
+  name?: string; product?: string; category?: string; variant?: string;
+  asset_dimension?: "2d" | "3d"; format?: string; match_status?: string;
   source_available?: boolean; file_available?: boolean; source_only?: boolean;
-  model_status?: string; drawing_status?: string;
-  source_path?: string; model_path?: string;
-  next_tool?: string;  // 변환이나 갱신이 필요할 때 호출할 도구.
+  model_status?: string; drawing_status?: string; drawing_ready?: boolean; verification_issue?: string;
+  next_tool?: string;  // 갱신이 필요할 때 호출할 도구.
+  conversion_target?: "3dm";
   dimensions_mm?: Record<string, number>; spatial?: Record<string, unknown>;
+  dimension_basis?: string; bounds_mm?: number[]; clearance_mm?: Record<string, unknown>;
+  source?: Record<string, unknown> | string; source_url?: string; warehouse_url?: string;
+  license?: string; provenance?: Record<string, unknown>; sha256?: string;
+  file?: string; source_path?: string; model_path?: string;
+  drawing_package?: string; drawing_roles?: string[]; lod?: string;
+  metadata?: Record<string, unknown>; description?: string; tags?: string[]; series?: string;
+  material_id?: string; render_material_id?: string; passport?: Record<string, unknown>;
+  verification_basis?: string; created_at?: string; updated_at?: string; generated_at?: string; refreshed_at?: string;
 };
+type AssetFieldGroup = "dimensions" | "source" | "paths" | "drawing" | "metadata" | "audit" | "all";
 
 declare const tools: {
-  mcp__rhino__asset_04_get(args: {
+  mcp__rhino__asset_01_get(args: {
     connection_id: string;
     // 목록·검색이 반환한 asset_id.
     asset_id: string;
     field_groups?: AssetFieldGroup[];
   }): Promise<JsonResult<{
-    asset?: Omit<ModelAsset, "asset_id">;
+    asset?: ModelAsset;
     error_code?: string;
     message?: string;
     status?: string;
@@ -3008,40 +3003,18 @@ declare const tools: {
 };
 ```
 
-### asset_05-list
+### asset_02-place
 
-모델·2D 자산 목록과 배치 준비 상태 조회. asset_id는 상세 조회와 배치에 사용한다.
-next_offset이 있으면 같은 조건으로 다음 페이지를 조회한다.
-
-```ts
-declare const tools: {
-  mcp__rhino__asset_05_list(args: {
-    connection_id: string;
-    // 빈 값은 전체 분류.
-    category?: string;
-    field_groups?: AssetFieldGroup[];
-    // 기본값 20
-    limit?: Integer;
-    // 페이지의 시작 위치(0부터). · 기본값 0
-    offset?: Integer;
-  }): Promise<JsonResult<AssetPage & {
-    assets?: ModelAsset[];
-    error_code?: string;
-    message?: string;
-  }>>;
-};
-```
-
-### asset_06-place
-
-모델·2D 자산을 Rhino 문서에 블록으로 배치. 3DM은 원본에 연결되며 정의를 갱신하면 같은 정의를 사용하는 기존 배치에 반영.
+모델·2D 자산을 Rhino 문서에 블록으로 배치. 3DM은 원본에 연결되며 정의를 갱신하면 같은 정의를 사용하는 기존 배치에 반영. 3D 배치의 층은 블록 인스턴스에 저장.
 
 ```ts
 declare const tools: {
-  mcp__rhino__asset_06_place(args: {
+  mcp__rhino__asset_02_place(args: {
     connection_id: string;
     // 목록·검색이 반환한 asset_id.
     asset_id: string;
+    // 3D 자산에만 필수. 미정이면 "" 입력. 2D 자산은 생략.
+    floor?: string;
     // 월드 Z축 기준. · 기본값 0
     rotation_degrees?: number;
     // 균일 배치 축척(0 초과 100 이하). · 기본값 1
@@ -3064,8 +3037,10 @@ declare const tools: {
     mutation_state?: string;
     // 삽입한 최상위 블록 GUID. inspect_02-get_objects tool 또는 Scene 구성원 입력에 재사용.
     object_guid?: string;
-    // 3DM 변환이 필요한 원본의 준비 도구.
-    next_tool?: "asset_07-prepare";
+    // 배치 전에 원본을 변환해 등록해야 하는 형식.
+    conversion_target?: "3dm";
+    // 등록 3DM에 저장한 변경을 반영한 뒤 배치할 때 호출.
+    next_tool?: "asset_03-refresh";
     // true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지.
     requires_reconciliation?: boolean;
     status?: string;
@@ -3073,66 +3048,15 @@ declare const tools: {
 };
 ```
 
-### asset_07-prepare
+### asset_03-refresh
 
-inspect는 원본을 보존하고 미리보기를 만든다. 3DM은 내장 단위를 쓰고 다른 형식은 입력 단위를 지정한다. 새 normalize에는 검토를 제출한다. 이미 끝난 단계는 같은 job_dir로 조회할 수 있다. 첫 verify에서 받은 최종 이미지와 해시를 확인한 뒤 같은 job_dir로 검토를 제출한다. ready면 source_3dm과 job_dir를 등록에 사용한다. status는 저장된 근거만 읽는다. 관리형 경로는 프로젝트 상대 경로, 독립 실행에서는 절대 경로다.
-
-```ts
-type PrepareFieldGroup = "summary" | "parts" | "previews" | "provenance" | "all";
-type NormalizeReview = {
-  vision_reviewed: true;
-  inspected_sha256: string;
-  rotation_degrees_xyz?: [number, number, number];
-  translation?: [number, number, number];  // 원본 단위
-  remove?: { object_id: string; reason: string }[];
-};
-type FinalAssetReview = { vision_reviewed: true; final_sha256: string; name: string; asset_id: string };
-
-declare const tools: {
-  mcp__rhino__asset_07_prepare(args: {
-    connection_id: string;
-    // 생략 시 미리보기 포함, []는 요약. limit·offset은 parts에만 적용.
-    field_groups?: PrepareFieldGroup[];
-    include_ids?: boolean;
-    limit?: Integer;  // 1~200, 기본 50
-    offset?: Integer;
-  } & (
-    | { stage: "inspect"; source_file: string; input_units?: "mm" | "cm" | "m" | "in" | "ft"; job_dir?: never; review?: never }
-    | { stage: "normalize"; job_dir: string; review?: NormalizeReview; source_file?: never; input_units?: never }
-    | { stage: "verify"; job_dir: string; review?: FinalAssetReview; source_file?: never; input_units?: never }
-    | { stage: "status"; job_dir: string; review?: never; source_file?: never; input_units?: never }
-  )): Promise<CallToolResult<AssetPage & {
-    error_code?: string;
-    // 이후 단계에 전달. asset_09-register tool에는 preparation_job으로 전달.
-    job_dir?: string;
-    message?: string;
-    // verified 상태에서 verify를 호출할 때는 최종 이미지 검토를 제출. ready면 source_3dm으로 등록.
-    next_stage?: "verify" | null;
-    previews?: string[];
-    provenance?: Record<string, unknown>;
-    review_targets?: { inspected_sha256?: string; normalized_sha256?: string; final_sha256?: string };
-    summary?: { units?: string; dimensions_mm?: Record<string, number>; object_count?: Integer; limitations?: string[] };
-    parts?: Array<Record<string, unknown>>;
-    // 검토를 마친 최종 3DM. 검토한 name·asset_id와 함께 asset_09-register tool에 전달.
-    source_3dm?: string;
-    // ready는 해당 해시의 이미지 검토가 기록됐다는 뜻이다.
-    state?: "new" | "running" | "inspected" | "normalized" | "verified" | "ready" | "failed" | "unconfirmed";
-    // passed는 단계 검사 통과. 등록에는 state가 ready일 때의 source_3dm을 쓴다.
-    status?: "pending" | "passed" | "error";
-    requires_reconciliation?: boolean;
-  }>>;
-};
-```
-
-### asset_08-refresh
-
-편집·저장한 등록 3DM을 다시 측정해 평면·입면 도면을 새 리비전으로 발행. 원본 경로와 이전 도면은 보존. 내부 가시선·은선·레이어 표시는 생성 범위에서 제외.
+편집을 마치고 저장한 등록 3DM을 갱신한다. 재질과 객체·블록의 표시 상태를 보존해 기존 경로에 저장하고, 전체 형상에서 Top 평면 실루엣을 추출한다. 등록 3DM과 같은 이름의 실물 크기 mm DXF와 1:50 SVG를 각각 1개 발행하며 이전 도면을 보존한다. 내부 가시선과 은선은 그리지 않는다.
 
 열린 Rhino 문서의 연결 블록 갱신·저장은 별도. 공유 정의를 갱신하면 기존 인스턴스에 반영되며 배치 당시 메타데이터는 유지.
 
 ```ts
 declare const tools: {
-  mcp__rhino__asset_08_refresh(args: {
+  mcp__rhino__asset_03_refresh(args: {
     connection_id: string;
     asset_id: string;
   }): Promise<CallToolResult<{
@@ -3142,7 +3066,11 @@ declare const tools: {
     message?: string;
     model_path?: string;
     package_dir?: string;
-    // 변경이 미확정이면 모델과 라이브러리를 확인한 뒤 재시도한다.
+    manifest_path?: string;
+    source_path_preserved?: boolean;
+    previous_files_retained?: boolean;
+    rhino_linked_instances_updated?: boolean;
+    // 발행이 미확정이면 true. 재시도 전에 메시지의 리비전 경로와 연결된 3DM을 대조한다.
     requires_reconciliation?: boolean;
     registration_applied?: boolean | null;
     status?: string;
@@ -3150,26 +3078,25 @@ declare const tools: {
 };
 ```
 
-### asset_09-register
+### asset_04-register
 
-검토한 3DM을 모델 라이브러리에 등록하고 치수·평면·입면 실루엣 도면을 생성. 내부 가시선·은선·레이어 표시는 생성 범위에서 제외. 준비를 마쳤어도 파생 메시가 250,000 삼각형을 넘으면 등록 실패. 등록 결과는 asset_04-get tool에서 확인.
+완성한 3DM을 이름과 ID로 등록한다. 분류·태그·설명은 아는 값만 입력한다. 재질과 객체·블록의 표시 상태를 보존하고 전체 형상에서 치수와 Top 평면 실루엣을 추출한다. 등록 3DM과 같은 기본 이름으로 실물 크기 mm DXF와 1:50 SVG를 각각 1개 저장한다. 내부 가시선과 은선은 그리지 않는다. 3DM은 최대 100 MB, 파생 메시는 최대 250,000개 삼각형이다. 등록 결과는 asset_01-get tool에서 확인한다.
 
 ```ts
 declare const tools: {
-  mcp__rhino__asset_09_register(args: {
+  mcp__rhino__asset_04_register(args: {
     connection_id: string;
-    // preparation_job을 지정하면 준비 단계에서 검토한 ID와 일치해야 함.
+    // 영문·숫자·점·밑줄·하이픈 1~100자. 점 한 개와 두 개는 사용 불가.
     asset_id: string;
-    // preparation_job을 지정하면 준비 단계에서 검토한 이름과 일치해야 함.
     name: string;
-    // 관리형은 프로젝트 상대 경로, 독립 실행은 절대 경로. preparation_job을 지정하면 준비 단계 응답의 source_3dm 사용.
+    // 관리형은 프로젝트 상대 경로, 독립 실행은 절대 경로.
     source_3dm: string;
     // 기본값 "other"
     category?: string;
     description?: string;
-    // 완료한 준비 작업의 job_dir. 검토를 거친 다중 형식 변환 등록에 필수. 관리형은 프로젝트 상대 경로, 독립 실행은 절대 경로.
+    // 기존 준비 작업의 검토 기록을 연결할 job_dir. 검토한 ID·이름·3DM이 일치해야 한다. 관리형은 프로젝트 상대 경로, 독립 실행은 절대 경로.
     preparation_job?: string;
-    // true일 때만 같은 ID의 기존 자산 교체.
+    // true일 때만 같은 ID의 기존 자산 교체. · 기본값 false
     replace_existing?: boolean;
     source_url?: string;
     tags?: string[] | null;
@@ -3181,73 +3108,17 @@ declare const tools: {
     live_index_refreshed?: boolean;
     message?: string;
     model_path?: string;
+    manifest_path?: string;
+    source_path_preserved?: boolean;
     // DXF와 치수는 mm 단위.
     package_dir?: string;
-    // 교체 전 원본·도면·매니페스트 백업 보존 여부.
+    // 교체 전 원본과 도면 보존 여부.
     previous_files_retained?: boolean;
     previous_source_sha256?: string | null;
-    // 게시 결과가 불명확하면 null과 requires_reconciliation 반환. 상태 확인 없이 재시도 금지.
+    // 발행이 미확정이면 true. 재시도 전에 메시지의 리비전 경로와 연결된 3DM을 대조한다.
     requires_reconciliation?: boolean;
     registration_applied?: boolean | null;
     status?: string;
-  }>>;
-};
-```
-
-### asset_10-search_repository
-
-모델·2D 요소 아카이브 검색. 후보가 limit에서 잘리면 검색어나 유형을 좁혀 다시 조회. 원본만 있는 자산은 변환이 필요할 수 있으며 asset_id를 asset_04-get tool에 전달해 상세 정보·경로를 조회한다.
-
-```ts
-declare const tools: {
-  mcp__rhino__asset_10_search_repository(args: {
-    connection_id: string;
-    drawing_ready?: boolean;
-    field_groups?: AssetFieldGroup[];
-    // all, element, model. · 기본값 "all"
-    kind?: "all" | "model" | "element";
-    // 1..100으로 보정. · 기본값 20
-    limit?: Integer;
-    // 이름·ID·분류·variant·재료 ID·태그·역할에서 대소문자 구분 없이 공백으로 나눈 모든 단어 검색.
-    query?: string;
-  }): Promise<CallToolResult<{
-    assets?: (Pick<ModelAsset, "model_status" | "drawing_status" | "source_only" | "source_available" | "dimensions_mm"> & { asset_id: string; name?: string; kind?: "model" | "element"; available?: boolean; drawing_ready?: boolean })[];
-    error_code?: string;
-    message?: string;
-    // limit 적용 전 전체 일치 건수. 다음 페이지 없음.
-    total?: Integer;
-  }>>;
-};
-```
-
-### asset_11-search
-
-모델·2D 자산을 검색어·분류·최대 치수로 검색. 단어가 하나라도 일치하면 포함하고 일치 단어가 많은 순으로 반환. 치수 필터는 등록 치수를 비교하며 해당 치수가 없는 자산도 포함할 수 있음. asset_id를 asset_04-get tool에 전달해 상세 조회.
-next_offset이 있으면 같은 조건으로 다음 페이지를 조회한다.
-
-```ts
-declare const tools: {
-  mcp__rhino__asset_11_search(args: {
-    connection_id: string;
-    // 대소문자를 구분하지 않는 정확 일치. 빈 값은 전체 분류.
-    category?: string;
-    field_groups?: AssetFieldGroup[];
-    // 페이지당 1~100개. · 기본값 10
-    limit?: Integer;
-    // 양수일 때만 필터 적용. · 기본값 0
-    max_depth_mm?: number;
-    // 양수일 때만 필터 적용. · 기본값 0
-    max_height_mm?: number;
-    // 양수일 때만 필터 적용. · 기본값 0
-    max_width_mm?: number;
-    // 페이지의 시작 위치(0부터). · 기본값 0
-    offset?: Integer;
-    // 이름·설명·제품·분류·태그 등에서 대소문자 구분 없이 부분 일치 검색.
-    query?: string;
-  }): Promise<JsonResult<AssetPage & {
-    assets?: ModelAsset[];
-    error_code?: string;
-    message?: string;
   }>>;
 };
 ```

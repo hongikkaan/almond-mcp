@@ -8,10 +8,10 @@ _PLACEMENT_TIMEOUT = 90.0
 def send_placement(
     send, *, asset_id: str, asset: dict, position: tuple[float, float, float],
     rotation_degrees: float, scale: float, library_id: str, action: str,
-    extra_metadata: dict | None = None,
+    extra_metadata: dict | None = None, floor: str | None = None,
 ) -> dict:
     """Send the native block placement request shared by both asset libraries."""
-    payload = json.dumps({
+    request = {
         "type": "place_drawing_asset",
         "asset_id": asset_id,
         "file_path": asset["_resolved_file"],
@@ -29,7 +29,10 @@ def send_placement(
             "lod": asset.get("lod"),
             **(extra_metadata or {}),
         },
-    }).encode("utf-8")
+    }
+    if floor is not None:
+        request["floor"] = floor
+    payload = json.dumps(request).encode("utf-8")
     return send_mutation(send, payload, timeout=_PLACEMENT_TIMEOUT, action=action)
 
 

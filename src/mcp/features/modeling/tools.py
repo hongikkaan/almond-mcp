@@ -59,25 +59,12 @@ def register(mcp, context):
 
 
     @public_tool(mcp, errors=True)
-    def edit_planar_face(object_id: str, face_index: StrictInt, expected_geometry_crc: StrictInt,
-                         translation: list[StrictFloat | StrictInt], expected_model_path: str = "") -> str:
+    def edit_planar_faces(edits: list[dict], stop_on_prepare_error: StrictBool, expected_model_path: str = "") -> str:
         try:
-            payload = face_edit.request(object_id, face_index, expected_geometry_crc, translation,
-                                        bound_model_path(expected_model_path))
+            payload = face_edit.batch_request(edits, stop_on_prepare_error, bound_model_path(expected_model_path))
         except (ValueError, TypeError, OverflowError) as exc:
-            return json.dumps({**error_payload(str(exc), error_code="invalid_arguments"),
-                               "mutation_state": "not_started"})
+            return json.dumps(face_edit.invalid_arguments(edits, str(exc)), ensure_ascii=False)
         return json.dumps(face_edit.dispatch(payload, context._send_and_receive), ensure_ascii=False)
-
-
-    @public_tool(mcp, errors=True)
-    def edit_planar_faces(edits: list[dict], expected_model_path: str = "") -> str:
-        try:
-            payload = face_edit.batch_request(edits, bound_model_path(expected_model_path))
-        except (ValueError, TypeError, OverflowError) as exc:
-            return json.dumps({**error_payload(str(exc), error_code="invalid_arguments"),
-                               "mutation_state": "not_started"})
-        return json.dumps(face_edit.dispatch(payload, context._send_and_receive, batch=True), ensure_ascii=False)
 
 
     @public_tool(mcp, annotations={'destructiveHint': False})
@@ -128,10 +115,9 @@ def register(mcp, context):
         material_id: str,
         floor: str,
         structural_role: str,
-        apply_render_material: bool = True,
         attach_metadata: bool = False,
-        construction_detail: str = "",
-        construction_reference: dict | None = None,
+        construction_detail: str | None = None,
+        construction_reference: dict | Literal[""] | None = None,
     ) -> str:
         material = context.material_library.get(material_id)
         if not material:
@@ -149,13 +135,7 @@ def register(mcp, context):
             return json.dumps(error_payload("guids must not be empty."))
 
         warnings = []
-        for name, value in (("floor", floor), ("construction_detail", construction_detail),
-                            ("structural_role", structural_role)):
-            if not isinstance(value, str):
-                return json.dumps(error_payload(f"{name} must be a string."))
-        if not floor.strip() or not structural_role.strip():
-            return json.dumps(error_payload("floor and structural_role must both be nonempty."))
-        if construction_reference is not None:
+        if construction_reference not in (None, ""):
             if (not isinstance(construction_reference, dict)
                     or set(construction_reference) != {"kind", "id"}
                     or construction_reference.get("kind") != "construction_system"
@@ -175,17 +155,17 @@ def register(mcp, context):
                     f"{construction_system} (typical: {', '.join(typical)}).")
 
         extra_strings = {"Floor": floor, "structural_role": structural_role}
-        if construction_detail.strip():
+        if construction_detail is not None:
             extra_strings["construction_detail"] = construction_detail
-        if construction_reference:
-            extra_strings["construction_reference"] = json.dumps(construction_reference, ensure_ascii=True, separators=(",", ":"))
+        if construction_reference is not None:
+            extra_strings["construction_reference"] = "" if construction_reference == "" else json.dumps(
+                construction_reference, ensure_ascii=True, separators=(",", ":")
+            )
         try:
-            script = modeling_setup.material_script(material, guid_list, apply_render_material,
-                                                   attach_metadata, extra_strings)
+            script = modeling_setup.material_script(material, guid_list, attach_metadata, extra_strings)
         except ValueError as exc:
             return json.dumps(error_payload(str(exc)))
-        response = modeling_setup.dispatch(script, context._send_and_receive,
-                                           require_material_layer=apply_render_material)
+        response = modeling_setup.dispatch(script, context._send_and_receive)
         if response.get("status") != "success":
             return json.dumps(response)
         if response.get("result_error"):
@@ -200,25 +180,23 @@ def register(mcp, context):
         if native.get("metadata_attached") is not bool(applied):
             return json.dumps({"status": "error", "error_code": "material_metadata_unconfirmed", "mutation_state": "unknown",
                                "message": "Could not confirm assignment metadata. Inspect the target objects before retrying."})
-        layer_path, layer_action, layer_changed = None, "not_applied", []
-        if apply_render_material:
-            layer_path = native.get("layer_path")
-            layer_action = native.get("layer_action")
-            layer_changed = native.get("layer_changed_guids")
-            expected_path = modeling_policy.material_layer(material)["path"]
-            changed = native.get("changed_guids")
-            actual = layer_path.casefold().split("::") if isinstance(layer_path, str) else []
-            expected = expected_path.casefold().split("::")
-            if (len(actual) != 3 or not actual[-1] or actual[:2] != expected[:2]
-                    or layer_action not in ("created", "reused")
-                    or (layer_action == "created" and actual != expected)
-                    or native.get("render_material_applied") is not True
-                    or not isinstance(layer_changed, list) or not isinstance(changed, list)
-                    or any(not isinstance(g, str) or g not in applied or g not in changed for g in layer_changed)
-                    or len(layer_changed) != len(set(layer_changed))):
-                return json.dumps({"status": "error", "error_code": "material_layer_result_unavailable",
-                                   "mutation_state": "unknown",
-                                   "message": "Could not confirm material layer assignment. Inspect Rhino before retrying."})
+        layer_path = native.get("layer_path")
+        layer_action = native.get("layer_action")
+        layer_changed = native.get("layer_changed_guids")
+        expected_path = modeling_policy.material_layer(material)["path"]
+        changed = native.get("changed_guids")
+        actual = layer_path.casefold().split("::") if isinstance(layer_path, str) else []
+        expected = expected_path.casefold().split("::")
+        if (len(actual) != 3 or not actual[-1] or actual[:2] != expected[:2]
+                or layer_action not in ("created", "reused")
+                or (layer_action == "created" and actual != expected)
+                or native.get("render_material_applied") is not True
+                or not isinstance(layer_changed, list) or not isinstance(changed, list)
+                or any(not isinstance(g, str) or g not in applied or g not in changed for g in layer_changed)
+                or len(layer_changed) != len(set(layer_changed))):
+            return json.dumps({"status": "error", "error_code": "material_layer_result_unavailable",
+                               "mutation_state": "unknown",
+                               "message": "Could not confirm material layer assignment. Inspect Rhino before retrying."})
         status = "success"
         if not applied:
             status = "executed"
@@ -233,8 +211,8 @@ def register(mcp, context):
             "requested_count": len(guid_list),
             "applied_guids": applied,
             "metadata_attached": bool(applied),
-            "material_metadata_attached": bool(applied) and attach_metadata and apply_render_material,
-            "render_material_applied": apply_render_material,
+            "material_metadata_attached": bool(applied) and attach_metadata,
+            "render_material_applied": True,
             "layer_path": layer_path,
             "layer_action": layer_action,
             "layer_changed_guids": layer_changed,
@@ -248,7 +226,7 @@ def register(mcp, context):
             result.update(floor=floor, structural_role=structural_role)
             if "construction_detail" in extra_strings:
                 result["construction_detail"] = construction_detail
-            if construction_reference:
+            if "construction_reference" in extra_strings:
                 result["construction_reference"] = construction_reference
         if warnings:
             result["warnings"] = warnings
@@ -258,7 +236,6 @@ def register(mcp, context):
     return {
         "plan_section": plan_section,
         "execute_rhino_script": execute_rhino_script,
-        "edit_planar_face": edit_planar_face,
         "edit_planar_faces": edit_planar_faces,
         "save_rhino_document": save_rhino_document,
         "list_materials": list_materials,

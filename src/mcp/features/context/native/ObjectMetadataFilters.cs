@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using Rhino.Collections;
@@ -9,100 +10,195 @@ namespace RhinoAlmondBridge
 {
     public static partial class ObjectObservation
     {
-        static void ValidateMetadataFilter(JToken token, string key, Action<JToken> validate)
+        const int MaxMetadataConditions = 16;
+        const int MaxDictionaryValues = 4096;
+        const int MaxSideTerms = 64;
+        static readonly string[] FilterSides = { "include", "exclude" };
+
+        enum MetadataSource { Text, Dictionary }
+        enum MetadataShape { Values, KeysOrValues }
+        enum MetadataTerm { Key, Value }
+
+        // Explicit modes apply to each side independently. A single term needs no mode.
+        static void ValidateSideMode(JToken mode, int count, string path)
         {
-            if (token == null) return;
-            if (!(token is JObject sides)) { validate(token); return; }
-            if (sides.Count == 0) throw new ArgumentException($"filters.{key} requires include or exclude.");
-            foreach (var side in sides.Properties())
+            if (count <= 1 && mode != null)
             {
-                if ((side.Name != "include" && side.Name != "exclude") || !(side.Value is JArray list) || list.Count != 1)
-                    throw new ArgumentException($"filters.{key}.{side.Name} requires one include or exclude condition.");
-                validate(list);
+                throw new ArgumentException($"{path}_mode is valid only with multiple values.");
+            }
+            if (count > 1 && (mode?.Type != JTokenType.String || ((string)mode != "all" && (string)mode != "any")))
+            {
+                throw new ArgumentException($"Multiple {path} values require {path}_mode=any or all.");
             }
         }
 
-        static void ValidateDictionary(JToken token)
+        static void ValidateMetadataFilter(JToken token, string key, MetadataSource source, MetadataShape shape)
         {
-            if (!(token is JArray conditions) || conditions.Count > 16) throw new ArgumentException("user_dictionary must contain at most 16 conditions.");
-            foreach (var item in conditions)
+            if (token == null)
             {
-                var c = item as JObject;
-                if (c == null || c.Properties().Any(p => p.Name != "source" && p.Name != "key" && p.Name != "any_of") ||
-                    ((string)c["source"] != "attributes" && (string)c["source"] != "geometry") ||
-                    c["key"]?.Type != JTokenType.String || String.IsNullOrEmpty((string)c["key"]) ||
-                    !(c["any_of"] is JArray values) || values.Count < 1 || values.Count > 64 || values.Any(v => !Scalar(v)))
-                    throw new ArgumentException("Each dictionary condition requires source=attributes|geometry, key and 1..64 scalar any_of values.");
+                return;
+            }
+            if (!(token is JObject sides))
+            {
+                ValidateMetadataValues(token, key, source);
+                return;
+            }
+
+            string path = "filters." + key;
+            if (sides.Count == 0 || sides.Properties().Any(p =>
+                !FilterSides.Contains(p.Name) &&
+                (shape == MetadataShape.Values || !FilterSides.Any(side => p.Name == side + "_mode"))))
+            {
+                throw new ArgumentException($"{path} requires include or exclude and permits only the corresponding side modes.");
+            }
+
+            foreach (string side in FilterSides)
+            {
+                var mode = sides[side + "_mode"];
+                if (sides[side] == null && mode == null)
+                {
+                    continue;
+                }
+                if (!(sides[side] is JArray list) || list.Count < 1 || list.Count > MaxSideTerms)
+                {
+                    throw new ArgumentException($"{path}.{side} requires 1..{MaxSideTerms} conditions.");
+                }
+                ValidateSideMode(mode, list.Count, path + "." + side);
+                if (list.Count == 1 && list[0] is JObject value && value["any_of"] != null)
+                {
+                    ValidateMetadataValues(list, key, source);
+                }
+                else if (shape != MetadataShape.KeysOrValues || list.Any(term => !ValidMetadataTerm(term, source, MetadataTerm.Key)))
+                {
+                    throw new ArgumentException($"{path}.{side} requires key-only conditions or one any_of comparison.");
+                }
             }
         }
 
-        internal static void ValidateUserDictionary(JToken token) => ValidateMetadataFilter(token, "user_dictionary", ValidateDictionary);
+        static void ValidateMetadataValues(JToken token, string key, MetadataSource source)
+        {
+            if (!(token is JArray conditions) || conditions.Count > MaxMetadataConditions)
+            {
+                throw new ArgumentException($"filters.{key} must be an array of up to {MaxMetadataConditions} conditions.");
+            }
 
-        internal static bool MatchesObjectMetadata(RhinoObject obj, JToken userText, JToken userDictionary) =>
-            MatchesMetadata(userText, terms => MatchesUserText(obj.Attributes.GetUserString, terms)) &&
-            MatchesMetadata(userDictionary, terms => MatchesDictionary(obj, terms));
+            if (conditions.Any(term => !ValidMetadataTerm(term, source, MetadataTerm.Value)))
+            {
+                string format = source == MetadataSource.Text ? "key and string" : "source=attributes|geometry, key and scalar";
+                throw new ArgumentException($"Each {key} condition requires {format} any_of values (1..{MaxSideTerms}).");
+            }
+        }
 
-        static bool Scalar(JToken token) => token.Type == JTokenType.String || token.Type == JTokenType.Boolean ||
-            token.Type == JTokenType.Integer || token.Type == JTokenType.Float;
+        static bool ValidMetadataTerm(JToken token, MetadataSource source, MetadataTerm kind)
+        {
+            if (!(token is JObject term) || term["key"]?.Type != JTokenType.String ||
+                String.IsNullOrEmpty((string)term["key"]))
+            {
+                return false;
+            }
+            if (source == MetadataSource.Dictionary && (term["source"]?.Type != JTokenType.String ||
+                ((string)term["source"] != "attributes" && (string)term["source"] != "geometry")))
+            {
+                return false;
+            }
+            // Required fields and an exact member count reject unknown properties.
+            int keyFields = source == MetadataSource.Text ? 1 : 2;
+            if (kind == MetadataTerm.Key)
+            {
+                return term.Count == keyFields;
+            }
+            return term.Count == keyFields + 1 &&
+                (term["any_of"] is JArray values && values.Count >= 1 && values.Count <= MaxSideTerms &&
+                 values.All(value => source == MetadataSource.Text ? value.Type == JTokenType.String : Scalar(value)));
+        }
+
         internal static void ValidateUserText(JToken token)
         {
             if (token != null)
             {
-                if (!(token is JArray textConditions) || textConditions.Count > 16)
-                    throw new ArgumentException("filters.user_text must be an array of up to 16 conditions.");
-                foreach (var item in textConditions)
-                {
-                    if (!(item is JObject condition) || condition.Properties().Any(p => p.Name != "key" && p.Name != "any_of") ||
-                        condition["key"]?.Type != JTokenType.String || String.IsNullOrEmpty((string)condition["key"]) ||
-                        !(condition["any_of"] is JArray options) || options.Count < 1 || options.Count > 64 ||
-                        options.Any(value => value.Type != JTokenType.String))
-                        throw new ArgumentException("Each user_text condition requires a nonempty key and 1..64 strings in any_of.");
-                }
+                ValidateMetadataValues(token, "user_text", MetadataSource.Text);
             }
-        }
-        internal static bool MatchesUserText(Func<string, string> read, JArray conditions)
-        {
-            foreach (var condition in conditions)
-            {
-                string actual = read((string)condition["key"]);
-                if (actual == null || !condition["any_of"].Values<string>().Contains(actual, StringComparer.Ordinal))
-                    return false;
-            }
-            return true;
-        }
-        static bool MatchesMetadata(JToken filter, Func<JArray, bool> matches)
-        {
-            if (filter is JArray legacy) return matches(legacy);
-            if (!(filter is JObject sides)) return true;
-            return (!(sides["include"] is JArray include) || matches(include)) &&
-                   (!(sides["exclude"] is JArray exclude) || !matches(exclude));
         }
 
-        static bool MatchesDictionary(RhinoObject obj, JArray conditions)
+        internal static void ValidateUserDictionary(JToken token) =>
+            ValidateMetadataFilter(token, "user_dictionary", MetadataSource.Dictionary, MetadataShape.Values);
+
+        internal static bool MatchesObjectMetadata(RhinoObject obj, JToken userText, JToken userDictionary)
         {
-            foreach (var c in conditions)
+            if (userText != null && !(userText is JArray { Count: 0 }))
             {
-                var dictionary = ExistingDictionary((string)c["source"] == "attributes" ? (Rhino.Runtime.CommonObject)obj.Attributes : obj.Geometry);
-                string key = (string)c["key"];
-                if (dictionary == null || !dictionary.ContainsKey(key)) return false;
-                var raw = dictionary[key];
-                object[] values;
-                if (!(raw is string) && raw is IEnumerable sequence && !(raw is ArchivableDictionary))
+                var text = AttributeUserText.Read(obj.Attributes);
+                if (!MatchesMetadata(userText, term => text.TryGetValue((string)term["key"], out var actual) &&
+                    (!(term["any_of"] is JArray expected) || expected.Values<string>().Contains(actual, StringComparer.Ordinal))))
                 {
-                    values = sequence.Cast<object>().Take(4097).ToArray();
-                    if (values.Length > 4096) throw new ArgumentException("Dictionary filter value exceeds 4096 items; narrow the object set.");
+                    return false;
                 }
-                else values = new[] { raw };
-                if (!values.Select(ScalarValue).Where(v => v != null).Any(v => ((JArray)c["any_of"]).Any(expected => JToken.DeepEquals(v, expected)))) return false;
             }
-            return true;
+
+            if (userDictionary == null || userDictionary is JArray { Count: 0 })
+            {
+                return true;
+            }
+            // Each storage location is read at most once, and only if a term uses it.
+            var attributes = new Lazy<ArchivableDictionary>(() => ExistingDictionary(obj.Attributes));
+            var geometry = new Lazy<ArchivableDictionary>(() => ExistingDictionary(obj.Geometry));
+            return MatchesMetadata(userDictionary, term => MatchesDictionary(
+                (string)term["source"] == "attributes" ? attributes.Value : geometry.Value, term));
+        }
+
+        static bool Scalar(JToken token) => token.Type == JTokenType.String || token.Type == JTokenType.Boolean ||
+            token.Type == JTokenType.Integer || token.Type == JTokenType.Float;
+
+        static bool MatchesSide<T>(IEnumerable<T> terms, string mode, Func<T, bool> matches) =>
+            mode == "any" ? terms.Any(matches) : terms.All(matches);
+
+        static bool MatchesMetadata(JToken filter, Func<JToken, bool> matches)
+        {
+            if (filter is JArray legacy)
+            {
+                return legacy.All(matches);
+            }
+            var sides = (JObject)filter;
+            return (!(sides["include"] is JArray include) || MatchesSide(include, (string)sides["include_mode"], matches)) &&
+                   (!(sides["exclude"] is JArray exclude) || !MatchesSide(exclude, (string)sides["exclude_mode"], matches));
+        }
+
+        static bool MatchesDictionary(ArchivableDictionary dictionary, JToken term)
+        {
+            string key = (string)term["key"];
+            if (dictionary == null || !dictionary.ContainsKey(key))
+            {
+                return false;
+            }
+            if (!(term["any_of"] is JArray expected))
+            {
+                return true;
+            }
+
+            var raw = dictionary[key];
+            object[] values;
+            if (!(raw is string) && raw is IEnumerable sequence && !(raw is ArchivableDictionary))
+            {
+                values = sequence.Cast<object>().Take(MaxDictionaryValues + 1).ToArray();
+                if (values.Length > MaxDictionaryValues)
+                {
+                    throw new ArgumentException($"Dictionary filter value exceeds {MaxDictionaryValues} items; narrow the object set.");
+                }
+            }
+            else
+            {
+                values = new[] { raw };
+            }
+            return values.Select(ScalarValue).Any(value => value != null && expected.Any(option => JToken.DeepEquals(value, option)));
         }
 
         static JToken ScalarValue(object value)
         {
             if (value is string || value is bool || value is byte || value is short || value is int || value is long ||
                 value is sbyte || value is ushort || value is uint || value is ulong || value is float || value is double || value is decimal)
+            {
                 return JToken.FromObject(value);
+            }
             return null;
         }
     }

@@ -169,6 +169,24 @@ def test_holon_sync_requests_missing_parent(tmp_path, monkeypatch, call_tool):
     assert "Align the missing Holon IDs explicitly first" in evidence["next_action"]
 
 
+@pytest.mark.parametrize("operation", ["Create", "Update"])
+def test_old_section_bridge_cannot_replace_drawing(tmp_path, monkeypatch, call_tool, operation):
+    monkeypatch.setenv("ALMOND_MODEL_PATH", str(tmp_path / "Courtyard.3dm"))
+    calls = []
+
+    def bridge(raw, **_options):
+        request = json.loads(raw)
+        calls.append(request["type"])
+        return json.dumps({"status": "success", "capabilities": {"plan_section": 4}})
+
+    server = with_bridge(modeling_tools.register, bridge)
+    reply, evidence = call_tool(server, "drawing_06-generate_plan_section",
+                                operation=operation, clipping_ids=[FIRST])
+    assert calls == ["get_rhino_context"]
+    assert reply.is_error and evidence["error_code"] == "unsupported_plan_section"
+    assert evidence["mutation_state"] == "not_started"
+
+
 def test_lost_section_reply(tmp_path, monkeypatch, call_tool):
     model = str(tmp_path / "Courtyard.3dm")
     monkeypatch.setenv("ALMOND_MODEL_PATH", model)
@@ -177,7 +195,7 @@ def test_lost_section_reply(tmp_path, monkeypatch, call_tool):
     def bridge(raw, **_options):
         request = json.loads(raw)
         if request["type"] == "get_rhino_context":
-            return json.dumps({"status": "success", "capabilities": {"plan_section": 4}})
+            return json.dumps({"status": "success", "capabilities": {"plan_section": 5}})
         received.append(request)
         raise TimeoutError("Lost reply while drawing was in progress")
 

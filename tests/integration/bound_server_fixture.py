@@ -15,6 +15,8 @@ from shared_store import ProjectRuntime
 
 
 DISPLAY_MODE_ID = "01020304-0000-0000-0000-000000000001"
+NAMED_VIEW = {"id": "01020304-0000-0000-0000-000000000002", "name": "Entrance"}
+LAYOUT = {"id": "01020304-0000-0000-0000-000000000003", "name": "Sheet 01"}
 CAPTURE_SIZE = 128
 
 
@@ -28,15 +30,45 @@ def native_transport(model, token, session):
         match operation["type"]:
             case "get_rhino_context":
                 value = {"status": "success", "capabilities": {
-                    "view_capture": 1, "display_mode_menu": 1, "context_sections": 2,
+                    "view_capture": 1, "display_mode_menu": 1, "context_sections": 2, "face_edit_batch": 2,
                 }}
                 sections = operation["sections"]
                 if "document" in sections:
                     value["document"] = {"name": model.name, "path": str(model), "runtime_serial_number": 1}
                 if "worksession_files" in sections:
                     value["worksession_files"] = []
+                if "layer_tree" in sections:
+                    value["layer_tree"] = [
+                        {"id": "c", "parent_id": "b", "name": "object_id"},
+                        {"id": "a", "parent_id": None, "name": "건축"},
+                        {"id": "b", "parent_id": "a", "name": "error"},
+                        {"id": "d", "parent_id": None, "name": r"Z:\models\facade"},
+                        {"id": "e", "parent_id": "d", "name": "__proto__"},
+                    ]
+                if "named_views" in sections:
+                    value["named_views"] = [NAMED_VIEW]
+                if "layouts" in sections:
+                    value["layouts"] = [LAYOUT]
                 if "display_modes" in sections:
                     value["display_modes"] = [{"id": DISPLAY_MODE_ID, "name": "Fixture mode"}]
+            case "edit_planar_faces" if Path(operation["expected_model_path"]) == model:
+                edits = operation["edits"]
+                stale = any(edit["expected_geometry_crc"] != 123 for edit in edits)
+                items = []
+                for edit in edits:
+                    guid = edit["object_id"]
+                    if edit["expected_geometry_crc"] != 123:
+                        items.append({"object_id": guid, "status": "rejected",
+                                      "reason": "이전 상태에서 조회한 면을 입력해 이 항목을 적용하지 않았습니다. 조작할 면을 다시 조회하세요."})
+                    elif stale and operation["stop_on_prepare_error"]:
+                        items.append({"object_id": guid, "status": "not_attempted",
+                                      "reason": "다른 항목의 실패로 이 객체의 교체를 시도하지 않았습니다."})
+                    else:
+                        items.append({"object_id": guid, "status": "applied", "edited": True,
+                                      "previous_geometry_crc": 123, "geometry_crc": 456})
+                value = {"status": "error" if stale else "success", "result": {"items": items}}
+                if stale:
+                    value["error_code"] = "face_edit_batch_preparation_failed"
             case "get_defined_viewcapture" if (Path(operation["expected_model_path"]) == model
                                               and operation["display_mode"] == DISPLAY_MODE_ID):
                 output = io.BytesIO()
