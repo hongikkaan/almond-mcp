@@ -78,7 +78,7 @@ Almond schema에 맞춘 UI 목록을 유지하지 않는다. 기존 store의 초
 
 ### 공개 도구 위치
 
-package는 69개, 문서 전용 runtime은 7개를 더한 공통 76개 도구를 공개한다. 외부 host는 연결 관리 5개를 더해 81개를 노출한다. 공개 호출명은 `<category>_<NN>-<name>`이며 `features/*/tools.py`와 `runtime/mcp_server.py`의 `public_tool` 등록, 외부 관리 도구는 `src/cos/external_host.py`를 기준으로 한다. Python 함수·native command·DB 식별자는 유지하며 `public_names.py`가 공개 호출과 내부 실행 정책을 연결한다. 기존 이름의 별칭은 등록하지 않는다. 도구 설명과 입력 안내는 구현 함수의 docstring, 출력 계약은 [output_contracts.py](output_contracts.py), 공통 공개 입출력 스키마는 [통합 검사 기준](../../tests/integration/tool_schemas.json)을 따른다.
+package는 70개, 문서 전용 runtime은 7개를 더한 공통 77개 도구를 공개한다. 외부 host는 연결 관리 5개를 더해 82개를 노출한다. 공개 호출명은 `<category>_<NN>-<name>`이며 `features/*/tools.py`와 `runtime/mcp_server.py`의 `public_tool` 등록, 외부 관리 도구는 `src/cos/external_host.py`를 기준으로 한다. Python 함수·native command·DB 식별자는 유지하며 `public_names.py`가 공개 호출과 내부 실행 정책을 연결한다. 기존 이름의 별칭은 등록하지 않는다. 도구 설명과 입력 안내는 구현 함수의 docstring, 출력 계약은 [output_contracts.py](output_contracts.py), 공통 공개 입출력 스키마는 [통합 검사 기준](../../tests/integration/tool_schemas.json)을 따른다.
 
 | 기능 | 공개 도구 |
 |---|---|
@@ -171,7 +171,7 @@ Phase는 Plan의 상위 묶음이고 Plan 안에 Step을 둔다. Plan의 Scene �
 Phase·Plan·Step 상태는 `pending`, `running`, `paused`, `completed`, `failed`, `blocked`다. 작업을 중단·전환·재개할 수 있으며 선행 작업 완료나 뒤 단계 무효화를 강제하지 않는다.
 Plan 상태는 Step 상태와 독립적으로 기록하며 Step 변경으로 자동 재집계하지 않는다. Plan 완료 여부는 사용자가 판단한다. `plan_12-update` tool의 request.target="plan" 또는 "step"으로 수정하며 Step 변경도 해당 Plan의 현재 Loop revision을 공유한다. Step의 request.status·input_refs·output_refs는 각각 선택 입력이며 함께 변경해도 revision은 한 번만 증가한다. status 생략은 현재 상태를 유지한다. `expected_revision`도 선택 입력이며 실제 Loop 실행 후에는 관측한 loop_no와 함께 사용한다. 번호는 서버가 자동 부여하므로 에이전트가 계산하지 않는다.
 
-수정 도구의 Phase/Plan depends_on과 Step input_refs/output_refs는 string[] add/remove 객체를 받는다. 충돌·중복·없는 값·잘못된 종류 ID 등 문자열 항목 문제는 해당 항목만 보고하고 정상 변경을 적용한다. 같은 값의 동시 add/remove는 양쪽을 건너뛴다. 일반 필드·대상·예상 revision·자료형/입력 구조 오류는 전체 미적용이다. 실제 변경은 한 transaction과 한 Plan revision으로 기록하며 무변경은 revision을 유지한다. 응답은 changed와 issues, success/partial_success/no_change를 구분한다. 상세 조회는 plan_05-get tool의 request.target과 대상 ID를 사용한다. 과거 요약의 상세 조회는 같은 loop_no/revision을 유지한다.
+수정 도구의 Phase/Plan depends_on과 Step input_refs/output_refs는 string[] add/remove 객체를 받는다. 충돌·중복·없는 값·잘못된 종류 ID 등 문자열 항목 문제는 해당 항목만 보고하고 정상 변경을 적용한다. 같은 값의 동시 add/remove는 양쪽을 건너뛴다. 일반 필드·대상·예상 revision·자료형/입력 구조 오류는 전체 미적용이다. 실제 변경은 한 transaction과 한 Plan revision으로 기록하며 무변경은 revision을 유지한다. 응답은 실제 변경과 건너뛴 항목에 따라 updated/no_change/partial_success를 반환하고 changed와 issues를 함께 제공한다. 상세 조회는 plan_05-get tool의 request.target과 대상 ID를 사용한다. 과거 요약의 상세 조회는 같은 loop_no/revision을 유지한다.
 
 실제 Plan·Step 메타데이터 변경을 commit할 때마다 전체 상태를 immutable revision으로 저장한다. 번호와 로그는 (plan_id, loop_no, revision)으로 식별하며 기존 BEGIN IMMEDIATE 안에서 해당 Plan+Loop의 MAX(revision)+1을 할당한다. 일반 Rhino/Python 호출 로그와 전역 카운터는 추가하지 않는다. `expected_revision`으로 오래된 상태의 수정을 거절하며, 관계·상태·참조 변경과 revision 보관은 같은 DB transaction에서 처리한다. revision은 회차 안의 메타데이터 변경 순서이며 Rhino 형상이나 파일 바이트를 백업하지 않는다. 기존 Plan에는 migration baseline을 남기되 과거 이력을 만들어내지 않는다.
 
@@ -189,7 +189,7 @@ Phase는 `generation_phase_files`에서 순서 있는 여러 등록 파일명을
 
 ## 재료·도면·자산
 
-재료 등록·구축 레이어 준비·객체 재료 적용은 MCP가 recipe를 해석하고 공통 native 구현을 호출한다. `model_01-assign_material` tool은 객체 레이어를 유지한다. 세부 recipe·레이어·메타데이터 계약은 [구법 안내](features/guidance/construction-guide.md#재료구축-레이어-구현), 종료된 Sheet 등록과 기존 Layout 보존은 [자산 안내](features/assets/SPEC.md#layoutsheet-호환)를 따른다.
+재료 등록·구축 레이어 준비·객체 재료 적용은 MCP가 recipe를 해석하고 공통 native 구현을 호출한다. `model_01-assign_material` tool은 렌더 재료를 적용할 때 지정한 객체를 재료 전용 레이어에 배치해 ByLayer로 지정한다. 세부 recipe·레이어·메타데이터 계약은 [구법 안내](features/guidance/construction-guide.md#재료구축-레이어-구현), 종료된 Sheet 등록과 기존 Layout 보존은 [자산 안내](features/assets/SPEC.md#layoutsheet-호환)를 따른다.
 
 저장소 `asset/`, wheel `almond_mcp/data/`, AppData 라이브러리의 배치는 다르다. 명시적 `RHINO_MCP_*_DIR`이 우선하며 기존 사용자 파일·manifest 상대 경로·계약/모델 해시를 보존한다. 다운로드한 community model과 원시 생성 파일은 기본 패키지에 포함하지 않는다. 자산·도면 도구와 단위·출처 계약은 [자산 안내](features/assets/SPEC.md)를 따른다.
 

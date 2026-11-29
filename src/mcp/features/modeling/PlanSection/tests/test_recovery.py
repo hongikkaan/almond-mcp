@@ -7,6 +7,28 @@ import pytest
 from test_logic import ps, Attributes, clipping
 
 
+def test_move_deadline_during_preparation_disposes_both_copies_before_first_write():
+    before, after = Mock(), Mock(IsValid=True)
+    token = NS(expired=False)
+    def prepare(_):
+        token.expired = True
+        return True
+    after.Transform.side_effect = prepare
+    obj = NS(Id='drawing', Geometry=Mock(), Attributes=Attributes())
+    obj.Geometry.Duplicate.side_effect = [before, after]
+    doc, result = Mock(), {}
+    target = NS(Origin=1)
+    with patch.object(ps, 'drawing_objects', return_value=[obj]), patch.object(ps, 'saved_placement', return_value=target), \
+         patch.object(ps, 'placement_plane', return_value=target), patch.object(ps,'save_drawing_registry') as registry:
+        assert not ps.reposition_drawing(doc,clipping(),target,lambda:token.expired,result)
+    before.Dispose.assert_called_once()
+    after.Dispose.assert_called_once()
+    doc.Objects.Replace.assert_not_called()
+    doc.Objects.ModifyAttributes.assert_not_called()
+    registry.assert_not_called()
+    assert result == {}
+
+
 @pytest.mark.parametrize('failed_at', [2, 3])
 def test_move_recovery_attempts_every_object_attribute_after_replace_throws(failed_at):
     class Point(NS):
@@ -78,6 +100,7 @@ def test_layer_recovery_restores_existing_and_removes_only_owned_created_paths()
 def test_registry_mutation_then_exception_restores_owned_layer_snapshot():
     from test_output_space import LayerTable
     layers = LayerTable()
+    index = layers.AddPath(ps.DRAWING_ROOT)
     doc = NS(Layers=layers)
     cp = NS(Id='clip')
     original_modify = layers.Modify
@@ -92,10 +115,11 @@ def test_registry_mutation_then_exception_restores_owned_layer_snapshot():
     journal = ps.DrawingRecovery()
     with pytest.raises(ValueError):
         ps.save_drawing_registry(doc, cp, '["new"]', journal)
-    assert layers[0].GetUserString('ps:clip:clip') == '["new"]'
+    assert layers[index].GetUserString('ps:clip:clip') == '["new"]'
     journal.restore_layers(doc)
-    assert layers[0].GetUserString('ps:clip:clip') == 'old-registry'
-    assert journal.attempts == [dict(action='layer', target='Drawing', status='restored')]
+    assert layers[index].GetUserString('ps:clip:clip') == 'old-registry'
+    assert journal.attempts == [dict(action='layer', target=layer, status='restored')
+                                for layer in (ps.DRAWING_ROOT, 'D')]
 
 
 def test_layer_restore_failure_does_not_skip_remaining_layers():
