@@ -32,17 +32,26 @@ from native_request import RequestBatch
 # All other upstream tools conservatively share the DB gate.
 NATIVE_ONLY_TOOLS = frozenset({
     "execute_rhino_script", "capture_conditioning_pass", "save_rhino_document",
-    "get_rhino_context", "get_rhino_viewport_image", "analyze_block_reculviely",
-    "get_rhino_objects", "get_object_intersections", "capture_rhino_inspection", "edit_planar_face", "edit_planar_faces",
-    "show_object_intersection", "resolve_object_intersection",
+    "get_rhino_context", "get_defined_viewcapture", "get_current_viewcapture", "analyze_block_reculviely",
+    "get_objects", "get_object_intersections", "capture_rhino_inspection", "edit_planar_face", "edit_planar_faces",
+    "resolve_object_intersection",
     "prepare_drawing_asset",
 })
 BINDING_TOOLS = frozenset({"worker_state", "get_rhino_execution"})
 FILE_TOOLS = frozenset({"execute_rhino_script", "save_rhino_document", "execute_project_python", "export_structural_report",
     "export_asset_contract", "get_blender_helper_script", "capture_conditioning_pass",
-    "import_asset_contract", "rename_artifact_folder", "prepare_drawing_asset"})
+    "import_asset_contract", "rename_artifact_folder", "prepare_drawing_asset",
+    "capture_rhino_inspection"})
 OUTPUT_TOOLS = frozenset({"execute_project_python", "export_structural_report", "export_asset_contract",
                          "get_blender_helper_script", "capture_conditioning_pass"})
+
+
+def writes_artifacts(name, arguments):
+    return name in FILE_TOOLS or name in {"get_defined_viewcapture", "get_current_viewcapture", "resolve_object_intersection"}
+
+
+def capture_file_write(name, arguments):
+    return name in {"capture_rhino_inspection", "get_defined_viewcapture", "get_current_viewcapture", "resolve_object_intersection"}
 
 
 class StoreGate:
@@ -406,6 +415,7 @@ class ProjectRuntime(Middleware):
             return await call_next(context)
         async with serial_gate(self.serial, self.queue_timeout):
             self.validate()
+            artifact_write = writes_artifacts(name, context.message.arguments or {})
             gate = (nullcontext() if name in NATIVE_ONLY_TOOLS
                     else StoreGate(self.locations["storage"]))
             # Waiting has no side effects and remains cancellable.
@@ -414,22 +424,40 @@ class ProjectRuntime(Middleware):
                 await anyio.lowlevel.checkpoint()
                 artifact_gate = StoreGate(self.locations["storage"])
                 artifact_gate.path = Path(self.locations["storage"]) / ".sessions" / "artifacts.lock"
-                if name in FILE_TOOLS:
-                    await artifact_gate.__aenter__()
+                save_error = ""
                 try:
-                    if name in FILE_TOOLS:
-                        validate_artifact_writers(self.locations["storage"])
-                    return await self._owned_call(context, call_next, name)
+                    if artifact_write:
+                        try:
+                            await artifact_gate.__aenter__()
+                            validate_artifact_writers(self.locations["storage"])
+                        except (OSError, RuntimeError, TimeoutError) as exc:
+                            if not capture_file_write(name, context.message.arguments or {}):
+                                raise
+                            # File persistence is optional to a successful image observation.
+                            # Leave unsafe artifact ownership untouched and return the PNG.
+                            save_error = str(exc)
+                            artifact_write = False
+                    return await self._owned_call(context, call_next, name, artifact_write, save_error)
                 finally:
                     artifact_gate.close()
 
-    async def _owned_call(self, context, call_next, name):
+    async def _owned_call(self, context, call_next, name, artifact_write, capture_save_error):
         operation_id = uuid.uuid4().hex
         operation_dir = Path(self.locations["call_root"]) / operation_id
         # Pure local queries need no scratch. Native ownership creates its
         # directory lazily in send(), then reclaims it after confirmed completion.
         args = dict(context.message.arguments or {})
         work = self.workspace.current() if self.workspace is not None else {"artifact_dir": ""}
+        is_capture_file_write = capture_file_write(name, args)
+        if work["artifact_dir"] and (name == "execute_rhino_script" or is_capture_file_write):
+            try:
+                # Rhino scripts may write through ManagedFiles.Output; reject legacy Plan paths before dispatch.
+                self.workspace.artifact_path()
+            except ValueError as exc:
+                if not is_capture_file_write:
+                    raise
+                # A legacy Plan path prevents persistence, never the PNG observation.
+                capture_save_error = capture_save_error or str(exc)
         if name in OUTPUT_TOOLS and (name != "get_blender_helper_script" or str(args.get("action", "")).lower() == "export"):
             artifact_dir = self.workspace.artifact_path() if self.workspace is not None else operation_dir
             args = output_arguments(name, args, artifact_dir, relative_only=self.workspace is not None)
@@ -446,9 +474,9 @@ class ProjectRuntime(Middleware):
             operation_dir.mkdir(parents=True, exist_ok=False)
         # Bound document expectations are supplied internally. Optional
         # public arguments remain available to standalone consumers.
-        if self.workspace is not None and name in {"analyze_block_reculviely", "upsert_ontological_component", "sync_ontological_component",
-                    "get_component_intersections", "focus_components",
-                    "list_ontological_components"} and not args.get("expected_model_path"):
+        if self.workspace is not None and name in {"analyze_block_reculviely", "upsert_ontological_holon", "sync_ontological_holon",
+                    "focus_holons",
+                    "list_ontological_holons"} and not args.get("expected_model_path"):
             args["expected_model_path"] = self.locations["model_path"]
         message = context.message.model_copy(update={"arguments": args})
         operation_path = Path(self.locations["session_dir"]) / "operation.json"
@@ -458,14 +486,16 @@ class ProjectRuntime(Middleware):
             "worker_pid": self.worker["pid"],
             "worker_start_ticks": self.worker["process_start_ticks"],
             "temp": str(operation_dir), "state": "running",
-            "artifact_write": name in FILE_TOOLS,
+            "artifact_write": artifact_write,
         }
         write_json(operation_path, operation)
         if operation["artifact_write"]:
             write_json(operation_path.with_name("artifact-write.json"), operation)
         self.last = {"pending": True, "uncertain": False, "operation_id": operation_id}
         self.operation_active = True
-        previous = {key: os.environ.get(key) for key in ("TEMP", "TMP", "TMPDIR", "ALMOND_ARTIFACT_DIR")}
+        previous = {key: os.environ.get(key) for key in (
+            "TEMP", "TMP", "TMPDIR", "ALMOND_ARTIFACT_DIR", "ALMOND_CAPTURE_ROOT",
+            "ALMOND_CAPTURE_SAVE_ERROR")}
         old_tempdir = tempfile.tempdir
         batch = RequestBatch(self.args.token, operation_id)
         self.batch = batch
@@ -477,6 +507,8 @@ class ProjectRuntime(Middleware):
                 for key in ("TEMP", "TMP", "TMPDIR"):
                     os.environ[key] = str(operation_dir)
                 os.environ["ALMOND_ARTIFACT_DIR"] = work["artifact_dir"]
+                os.environ["ALMOND_CAPTURE_ROOT"] = str(Path(self.locations["call_root"]) / "captures")
+                os.environ["ALMOND_CAPTURE_SAVE_ERROR"] = capture_save_error
                 tempfile.tempdir = str(operation_dir)
                 return public_result(await self._run_to_completion(context.copy(message=message), call_next), name)
             finally:
