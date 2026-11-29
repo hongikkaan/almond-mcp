@@ -120,6 +120,23 @@ Codex 앱이나 다음 실행에서도 사용할 등록은 Codex의 MCP 설정�
 
 [Codex 공식 MCP 명령 안내](https://learn.chatgpt.com/docs/developer-commands#codex-mcp). RhinoTerminal과 전용 시작기가 띄우는 Codex CLI는 해당 실행에 `rhino_session`을 설정한다.
 
+#### Windows Codex Desktop에서 새 Rhino 시작
+
+`connect_03-start_session` tool이 `Independent Rhino launch remains inside a parent job`을 반환하면, 같은 Windows 계정의 일반 데스크톱 세션에서 Almond의 [데스크톱 중계](../mcp/runtime/CONNECTION-SPEC.md)를 사용한다. 이 오류는 MCP 도구가 표시되더라도 Rhino를 독립 프로세스로 시작할 수 없을 때 발생한다.
+
+1. Codex의 `config.toml`에 있는 기존 `[mcp_servers.rhino]`의 `args`를 아래 값으로 교체한다. 경로 자리에는 `codex_host.py`의 절대 경로를 넣는다. `command`, `cwd`, 시간 제한과 기존 환경 변수는 현재 값을 사용한다.
+
+   ```toml
+   args = [
+     '-B', '-X', 'utf8', '-u', '-c',
+     'import sys; from almond_mcp.runtime.desktop_runtime import run_desktop; raise SystemExit(run_desktop(sys.argv[1:]))',
+     '-B', '-X', 'utf8', '-u', '<Almond 설치 폴더>/src/beyond/codex_host.py',
+   ]
+   ```
+
+2. 같은 Windows 계정의 PowerShell에서 `$env:WINDIR` 값을 확인한다. 기존 `[mcp_servers.rhino.env]`에 `WINDIR`를 추가하고 그 값을 TOML 작은따옴표 문자열로 넣는다. Rhino의 WPF 글꼴 캐시가 초기화 중 이 값을 사용한다.
+3. Codex Desktop을 완전히 종료한 뒤 다시 연다. 실제 사용할 대화에서 저장된 테스트 `.3dm`으로 `connect_03-start_session` tool을 호출해 `ready`와 `connection_id`를 확인한다. 중계를 사용할 수 없거나 Windows가 시작을 계속 거절하면 [이미 열린 Rhino에 연결하는 절차](#매번-사용하기)를 따른다.
+
 ### 매번 사용하기
 
 저장된 모델을 새 Rhino에서 시작하려면:
@@ -165,7 +182,7 @@ C#/RHP/DLL 수정은 빌드된 실행 파일을 반영한 뒤 Rhino를 정상 �
 
 ### 동시 연결과 시작 지연
 
-- 클라이언트의 Windows 실행 환경이 독립 프로세스를 허용하지 않으면 새 Rhino 시작을 모델을 열기 전에 거절한다. 이 경우 Rhino를 평소처럼 직접 열고 `almondconnect` → `connect_01-list_up` tool → `connect_02-session` tool로 연결한다. Terminal의 Off가 별도 Rhino를 닫지 않도록 실행 전에 확인하는 제한이며, 기존 Terminal의 자식 종료 규칙은 바꾸지 않는다.
+- 클라이언트의 Windows 실행 환경이 독립 프로세스를 허용하지 않으면 새 Rhino 시작을 모델을 열기 전에 거절한다. [Windows Codex Desktop 설정](#windows-codex-desktop에서-새-rhino-시작)을 적용할 수 있다. 중계를 사용할 수 없으면 Rhino를 평소처럼 직접 열고 `almondconnect` → `connect_01-list_up` tool → `connect_02-session` tool로 연결한다. Terminal의 Off가 별도 Rhino를 닫지 않도록 실행 전에 확인하는 제한이다.
 
 - 여러 beyond stdio adapter가 같은 설치를 사용할 수 있다. 각 Rhino는 한 연결의 소유권을 유지한다. Codex는 각 호출에 지정한 연결 ID로 문서를 찾는다.
   다른 클라이언트가 사용하는 Rhino는 `in_use`로 표시한다. 그 연결을 유지하면서 `connect_03-start_session` tool으로 별도 Rhino를 열 수 있다.
