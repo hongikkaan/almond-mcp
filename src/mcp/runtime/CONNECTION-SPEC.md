@@ -5,11 +5,12 @@
 | 사용 경로 | MCP 서버 이름 | 시작·진입점 | Rhino 쪽 플러그인 | 연결 방식 |
 |---|---|---|---|---|
 | RhinoTerminal | `Almond` | `RhinoTerminal On` → `almond` → `terminal_almond.ps1` → `codex.ps1` → `mcp_server.py` | `RhinoAlmondBridge` | 시작할 때 문서·슬롯·token이 정해짐. 문서 전용 `rhino_session` MCP 사용 |
-| 외부 Codex 직접 연결 | `beyond` | Codex에 등록한 `rhino` MCP → `codex_host.py` → `external_host.py` | `AlmondRhino` | `list_connections` → `connect` 또는 `start_session`; 모델링 호출마다 `connection_id` |
+| 외부 Codex 직접 연결 | `beyond` | Codex에 등록한 `rhino` MCP → `codex_host.py` → `external_host.py` | `AlmondRhino` | `list_connections` → `connect` 또는 `start_session`; 선택한 연결을 재사용; `connection_id`는 선택적 호출별 재지정 |
 | CoS 경유 연결 | `CoS` | CoS 앱에 등록한 MCP → `cos_host.py` → `external_host.py` | `AlmondRhino` | 같은 외부 연결 방식. 원격 대화에서는 CoS 터널을 거침 |
 
 RhinoTerminal은 Codex `/exit`로 세션을 종료하고 `RhinoTerminal Off`로 터미널을 닫는다.
 두 외부 경로는 `disconnect`로 연결을 해제하며 Rhino 문서를 저장하거나 닫지 않는다.
+해제 성공 응답의 `pid`·`model_path`는 대상 식별에 사용하고, `next_step_guide`는 Rhino UI의 저장 확인 후 정상 종료 순서를 안내한다. StartScriptServer가 켜진 대상은 로컬 RhinoCode CLI로도 제어할 수 있으며, `rhinocode list --json`의 PID·현재 문서 경로를 먼저 대조한다. 해제가 미확정이면 저장·종료 안내를 성공 응답으로 제공하지 않는다.
 
 외부 시작 버튼 `src/mcp/runtime/Almond 시작.cmd`도 문서 전용 Codex를 만드는 기존 관리 세션 경로다. 별도 창에서 실행되지만 `beyond`가 아니며, 위 세 경로 중 RhinoTerminal과 같은 **문서 전용 세션 방식**을 사용한다. 따라서 사용 경로는 세 가지로 구분하되, 내부 연결 방식은 **문서 전용 세션 / 외부 연결기** 두 가지로 구분한다.
 

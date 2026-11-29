@@ -79,12 +79,12 @@ Almond schema에 맞춘 UI 목록을 유지하지 않는다. 기존 store의 초
 
 | 기능 | 공개 함수 |
 |---|---|
-| 관찰·진단 | `get_retrieval_status`, `get_rhino_context`, `analyze_block_reculviely`, `get_defined_viewcapture`, `get_current_viewcapture`, `get_objects`, `get_object_intersections`, `capture_rhino_inspection` |
+| 관찰·진단 | `get_rhino_context`, `analyze_block_reculviely`, `get_defined_viewcapture`, `get_current_viewcapture`, `get_objects`, `get_object_intersections`, `capture_rhino_inspection` |
 | 작업계획 | `create_phase`, `list_phases`, `update_phase`, `create_plan`, `get_phase_plan_step`, `list_plans`, `update_plan`, `list_plan_revisions`, `update_step`, `resolve_targets`, `get_selection_references` |
 | Scene | `create_design_scene`, `update_design_scene`, `get_design_scene`, `list_design_scenes`, `get_scene_objects`, `add_scene_objects`, `remove_scene_objects` |
 | Component | `upsert_ontological_holon`, `get_ontological_holon`, `list_ontological_holons`, `sync_ontological_holon`, `remove_ontological_holon`, `resolve_object_intersection`, `focus_holons` |
-| 설계 참고자료 | `get_modeling_guide`, `get_construction_guidance`, `get_typology_narrative`, `search_detail_sources` |
-| 모델링·재료 | `get_modeling_policy`, `execute_rhino_script`, `save_rhino_document`, `edit_planar_face`, `edit_planar_faces`, `setup_modeling`, `list_materials`, `assign_material` |
+| 설계 참고자료 | `get_policy`, `get_construction_guidance`, `get_typology_narrative`, `search_detail_sources` |
+| 모델링·재료 | `execute_rhino_script`, `save_rhino_document`, `edit_planar_face`, `edit_planar_faces`, `setup_modeling`, `list_materials`, `assign_material` |
 | Grasshopper | `list_library`, `get_logic_by_id`, `list_capsules`, `run_gh_definition` |
 | 자산 | `list_drawing_assets`, `search_drawing_assets`, `get_drawing_asset`, `prepare_drawing_asset`, `register_drawing_asset`, `refresh_asset`, `get_asset_drawing`, `generate_asset_drawing_views`, `audit_asset_drawing`, `place_drawing_asset`, `search_asset_repository` |
 | 다이어그램 | `list_diagram_assets`, `search_diagram_assets`, `get_diagram_asset`, `place_diagram_asset` |
@@ -158,9 +158,9 @@ Phase는 Plan의 상위 묶음이고 Plan 안에 Step을 둔다. Plan의 Scene �
 
 #### 목록과 통합 상세 조회
 
-`list_phases` → `list_plans(phase_id=...)` → `get_phase_plan_step` 순서로 조회한다. 두 목록은 후속 호출 방법을 `next_step`에 제공한다. Phase 목록은 상세 또는 소속 Plan 조회를 안내하고, Plan·Step 상세는 특정 Step 조회와 실제 작업에 필요한 set_working_plan 선택을 안내한다. 조회·선택은 상태 변경이나 실행이 아니다. Plan 목록은 ID·title·scope·status·revision만 반환하고 goal·소속 Phase를 반복하지 않으며 field_groups를 받지 않는다. Plan 생성에는 title과 goal이 모두 필요하고 수정에는 title을 선택 입력한다.
+`list_phases` → `list_plans(phase_id=...)` → `get_phase_plan_step` 순서로 조회한다. 두 목록은 후속 호출 방법을 `next_step_guide`에 제공한다. Phase 목록은 상세 또는 소속 Plan 조회를 안내하고, Plan·Step 상세는 특정 Step 조회와 실제 작업에 필요한 set_working_plan 선택을 안내한다. 조회·선택은 상태 변경이나 실행이 아니다. Plan 목록은 ID·title·scope·status·revision만 반환하고 goal·소속 Phase를 반복하지 않으며 field_groups를 받지 않는다. Plan 생성에는 title과 goal이 모두 필요하고 수정에는 title을 선택 입력한다.
 
-통합 상세 도구는 phase_id 또는 plan_id 중 하나를 받으며, plan_id에 step_id를 추가하면 해당 Step 하나만 조회한다. 공통 id/type/status와 대상별 phase/plan/step 객체를 반환한다. 이 status는 작업 상태다. Phase에는 plan_titles와 Phase depends_on, Plan에는 title·goal·scope·revision·소속 Phase·Plan depends_on·scene_ids·artifact_dir·artifact_refs·생성/수정 시각·간결한 Step 목록이 기본 포함된다. Plan의 holon_ids만 include_holons=true로 추가한다. Step 상세에는 소속 Plan ID와 revision, 이름, 입출력 기록을 반환한다. Plan의 시각은 KST `YYYY-MM-DD-HH:mm`으로 항상 출력하며 상세 audit/field_groups 옵션은 없다. 입력·출력 구조는 [계획 도구 계약](features/planning/README.md)을 따른다.
+통합 상세 도구는 phase_id 또는 plan_id 중 하나를 받으며, plan_id에 step_id를 추가하면 해당 Step 하나만 조회한다. 기본 출력은 id/type/name/status이며 Plan·Step에는 plan_id/loop_no/revision/read_only도 유지한다. include_details=true이면 선택한 유형의 phase/plan/step 본문을 추가한다. Plan 본문은 대상·관계·산출물과 Step 요약, Step 본문은 자신의 역할과 입출력 근거를 담는다. Phase의 file_name은 배열이다. Plan 시각은 KST `YYYY-MM-DD-HH:mm`이다. 입력·출력 구조는 [계획 도구 계약](features/planning/README.md)을 따른다.
 
 스키마 이관은 빈 Plan 제목을 기존 goal에서 채우고 동종이 아닌 의존 참조를 현재 데이터에서 제거한다. Step별 대상은 `_retired_step_targets`에 보존한 뒤 활성 관계에서 제거한다. 의존 참조나 대상이 달라진 Plan에는 새 revision을 기록하며 기존 revision JSON은 수정하지 않는다. 제목만의 초기 보충은 기존 시각·revision을 유지하고 이후 제목 수정은 일반 Plan 변경으로 기록한다. 과거 snapshot 조회는 부족한 title을 goal로 보완하며 저장되지 않았던 Phase 이름을 추측하지 않는다.
 
@@ -181,7 +181,7 @@ Plan·Step 조회의 loop_no 생략은 최신 회차, revision 생략은 선택 
 
 #### 파일·작업자료·역조회
 
-Phase와 Scene의 `project_file_id`는 `project_files(file_id, file_name)`을 참조한다. `file_name`은 파일 관계에서 읽어 반환하며 미지정이면 빈 문자열이다. `project_info(sections=["project"], include_ids=true)`의 `project.files`로 파일명과 선택 가능한 ID를 조회한다. 선택한 Plan의 `artifact_dir`은 프로젝트 `.almond/produced/YYMMDD_name` 아래에 둔다. `artifact_refs`와 Step 입출력 참조는 프로젝트 상대경로다. `set_working_plan`은 폴더를 재사용하고 선택 시점의 Plan revision을 반환한다. 첫 경로 설정으로 revision이 증가했다면 증가한 값을 반환하므로 후속 수정의 expected_revision에 사용할 수 있다. 실행한 회차의 출력은 그 아래 01, 02 등 번호 폴더에 두고 현재 회차 내 덮어쓰기는 허용한다. 이전 결과는 원래 경로의 input_refs로 재사용하고 새 결과는 현재 회차에 쓴다. set_working_plan은 loop_no와 Plan 루트/회차 경로를 반환하며 오래된 회차 선택의 출력은 차단한다. execute_looping도 기존 산출물 잠금·native 완료 장벽을 지켜 미확정 쓰기 중 회차를 전환하지 않는다. `rename_artifact_folder`는 실행 전이고 과거 회차가 참조하지 않는 폴더만 변경하며 기존 revision은 보존한다.
+Phase는 `generation_phase_files`에서 순서 있는 여러 파일 관계를 유지하고 공개 file_name은 배열로 반환한다. create/update_phase는 문자열 또는 문자열 배열의 파일명을 받고 내부 project_file_id는 노출하지 않는다. 기존 단일 관계를 이관하고 호환 키에 첫 파일을 유지한다. Scene의 project_file_id는 단일 project_files 관계이며 미지정 file_name은 빈 문자열이다. `project_info(sections=["project"], include_ids=true)`의 `project.files`로 파일명과 선택 가능한 ID를 조회한다. 선택한 Plan의 `artifact_dir`은 프로젝트 `.almond/produced/YYMMDD_name` 아래에 둔다. `artifact_refs`와 Step 입출력 참조는 프로젝트 상대경로다. `set_working_plan`은 폴더를 재사용하고 선택 시점의 Plan revision을 반환한다. 첫 경로 설정으로 revision이 증가했다면 증가한 값을 반환하므로 후속 수정의 expected_revision에 사용할 수 있다. 실행한 회차의 출력은 그 아래 01, 02 등 번호 폴더에 두고 현재 회차 내 덮어쓰기는 허용한다. 이전 결과는 원래 경로의 input_refs로 재사용하고 새 결과는 현재 회차에 쓴다. set_working_plan은 loop_no와 Plan 루트/회차 경로를 반환하며 오래된 회차 선택의 출력은 차단한다. execute_looping도 기존 산출물 잠금·native 완료 장벽을 지켜 미확정 쓰기 중 회차를 전환하지 않는다. `rename_artifact_folder`는 실행 전이고 과거 회차가 참조하지 않는 폴더만 변경하며 기존 revision은 보존한다.
 
 `get_selection_references`는 선택 객체에서 등록 Component의 조상과 해당 Component를 대상으로 하는 Plan 및 그 Step을 찾는다. 계획 관련 조회에는 `include_ids` 인자가 없고 ID를 항상 출력한다.
 
@@ -207,7 +207,7 @@ Python 지침만 변경했을 때 Rhino RHP 빌드·등록 변경은 필요하�
 
 project의 `files`는 DB에 기록된 파일 목록으로, 디스크 존재나 열린 문서를 보증하지 않는다. `files_limit`은 1–500(기본 50), `files_offset`은 0 이상이다. `files_page`의 total/limit/offset/truncated를 보존하며 truncated는 뒤에 더 조회할 행이 있다는 뜻이다. 같은 이름의 파일은 `include_ids=true`의 `project_file_id`로 구분한다. 공개 `list_project_files` 도구는 없으며 저장소의 내부 목록 조회 메서드를 재사용한다.
 
-locations는 프로젝트 공통 `database`와 현재 연결이 선택한 Plan의 `artifact_dir`·경로 규칙을 제공한다. 산출물 폴더 미선택은 null이고 Plan/Step ID는 `include_ids=true`일 때만 포함한다. `project_root`는 절대경로이고 다른 관리 경로는 프로젝트 상대경로다. `root_variable`·`root_variable_set` 및 artifacts/instructions section은 제공하지 않는다. locations/runtime만 요청하면 live 문서를 조회하지 않는다. `get_rhino_context`는 document/viewport/editor/named_views/layouts/display_modes/viewports에서 요청한 항목만 수집한다. 기본은 document/named_views/layouts/display_modes와 next_step이며 명시 sections에는 next_step을 붙이지 않는다. Named View/Layout/표시 모드 ID는 항상 제공한다. editor의 provider·명령·Undo 근거는 include_editor_details로 선택한다.
+locations는 프로젝트 공통 `database`와 현재 연결이 선택한 Plan의 `artifact_dir`·경로 규칙을 제공한다. 산출물 폴더 미선택은 null이고 Plan/Step ID는 `include_ids=true`일 때만 포함한다. `project_root`는 절대경로이고 다른 관리 경로는 프로젝트 상대경로다. `root_variable`·`root_variable_set` 및 artifacts/instructions section은 제공하지 않는다. locations/runtime만 요청하면 live 문서를 조회하지 않는다. `get_rhino_context`는 document/viewport/editor/named_views/layouts/display_modes/viewports에서 요청한 항목만 수집한다. 기본은 document/named_views/layouts/display_modes와 next_step_guide이며 명시 sections에는 next_step_guide를 붙이지 않는다. Named View/Layout/표시 모드 ID는 항상 제공한다. editor의 provider·명령·Undo 근거는 include_editor_details로 선택한다.
 선택·그룹·일반 객체 조회는 get_objects로 통합한다. 기본 current는 화면 밖을 포함한 표시·비잠금 모델 객체이며 selected 또는 inside_window로 좁힌다. document는 숨김·잠금 객체와 명시 object_ids 조회를 포함하고, group_ids는 두 범위 모두에서 사용할 수 있다. recursive는 그룹·블록을 함께 펼친 hierarchy를 반환한다. 후속 페이지는 첫 snapshot을 expected_snapshot으로 전달해 조회 사이 변경을 검사한다. context에는 이미지·문서 이름/경로를 넣지 않는다. get_defined_viewcapture는 Named View/실제 Layout 용지를, get_current_viewcapture는 현재 모델 화면을 캡처한다. 후자는 여러 종류의 일반 객체를 공통 선택 경로로 확대하고 선택적으로 native Isolate를 적용하며 실제 화면 상태를 유지한다. 세부 한도와 편집 중 조회의 불완전성·실패 후 변경 근거는 관측 계약을 따른다.
 계획 도구를 제외한 일반 조회는 include_ids=false이고 입력으로 확정된 get 대상 ID는 반복 출력하지 않는다.
 필드군을 지원하는 조회는 기본 summary에 필요한 field_groups만 추가하며 IDs와 audit는 독립이다.
@@ -218,7 +218,7 @@ locations는 프로젝트 공통 `database`와 현재 연결이 선택한 Plan�
 확인 결과는 saved=true와 실제 modified boolean이고, 결과 불명은 saved=null 및 requires_reconciliation=true다. SaveAs·명령/Enter·자동 재시도·완료 보호 해제는 제공하지 않는다.
 
 Plan depends_on은 다른 Phase에 속한 Plan도 참조할 수 있지만 Plan ID만 담는다. Phase depends_on은 Phase ID만 담는다. 실행 순서·존재·순환 검사를 강제하지 않는다. Step은 paused 상태를 포함하고 중단·전환·재개가 정상 흐름이다.
-Phase와 Scene은 미입력 시에도 file_name=""를 보존한다.
+Phase 파일 연결을 비우면 공개 file_name은 []다. Scene은 미입력 file_name=""를 보존한다.
 
 ALMOND_PROJECT_ROOT를 런타임이 설정하고 managed 도구가 상대경로를 적용한다.
 Plan별 .almond/produced/YYMMDD_name 폴더는 재사용하며 rename_artifact_folder는 현재 참조도 갱신한다.
@@ -235,13 +235,13 @@ Plan별 .almond/produced/YYMMDD_name 폴더는 재사용하며 rename_artifact_f
 
 `tools/list`에는 각 도구의 설명 전문과 입력·출력 schema를 제공한다. `*-explain.md`의 공개 instruction 본문을 함수 docstring으로 그대로 읽으며 첫 문장 추출이나 문장 축약을 하지 않는다. FastMCP의 표준 docstring 처리가 Args/Returns 등의 인수·반환 메타데이터를 schema에 반영하므로 본문과 메타데이터를 임의로 분리·삭제하지 않는다. 전체 BASIC 지침을 각 도구 설명에 자동 삽입하지 않는다.
 
-`get_modeling_guide()`는 `BASIC-INSTRUCTIONS.md`와 공개 도구명 목록을 반환한다. `include_scripting=true`를 명시하면 내장 rhino3d-scripts의 INTEGRATION·SKILL·참고자료를 `scripting_skill`에 추가한다. `tool` 인자를 받거나 개별 도구의 설명 원문을 반환하는 경로는 없다. 기본 지침의 조회 진입점은 `get_modeling_guide`다. BASIC에는 설계·관찰·검수의 공통 원칙과 개념을 두며, 도구별 호출법·인수·반환값·개별 한계를 중복 열거하지 않는다.
+`get_policy()`는 `BASIC-INSTRUCTIONS.md`와 공개 도구명 목록을 반환한다. `policy="rhino_scripting"`을 선택하면 내장 rhino3d-scripts의 INTEGRATION·SKILL·참고자료를 `scripting_skill`로 반환한다. `metadata`는 메타데이터 규칙, `rhinocode`는 코드·커맨드 실행 지침이다. 선택값을 생략하면 BASIC과 도구명·policy 목록을 반환한다. `tool` 인자를 받거나 개별 도구의 설명 원문을 반환하는 경로는 없다. 기본 지침의 조회 진입점은 `get_policy`다. BASIC에는 설계·관찰·검수의 공통 원칙과 개념을 두며, 도구별 호출법·인수·반환값·개별 한계를 중복 열거하지 않는다.
 
 문서 전용 MCP의 initialize.instructions에는 공통 안내를 넣지 않는다. Codex Code Mode가 이 필드를 모든 도구 설명에 반복해서 붙이기 때문이다. 외부 연결기의 연결 안내는 별도 계약이다.
 
-reader는 BASIC·공개 도구명 수집용 소스·내장 스크립팅 자료의 정규화 SHA-256으로 guide_version을 계산한다. snapshot 수집 중 변경을 거절하고 외부 source fingerprint·worker schema 검사를 유지한다. 개별 툴 설명은 이 reader가 수집하거나 반환하지 않으며 설명 파일의 source fingerprint는 외부 실행기의 일반 소스 검사에서 유지한다. 토픽·파일 경로·URL 조회 인자는 제공하지 않는다. 기본 응답은 status·guide_version·text·source_refs·tools를 가지며, include_scripting일 때 scripting_skill과 그 자료의 source_refs를 추가한다. source_refs는 패키지 상대 경로와 정규화 SHA-256이다.
+reader는 BASIC·메타데이터·RhinoCode policy·공개 도구명 수집용 소스·내장 스크립팅 자료의 정규화 SHA-256으로 guide_version을 계산한다. snapshot 수집 중 변경을 거절하고 외부 source fingerprint·worker schema 검사를 유지한다. 개별 툴 설명은 이 reader가 수집하거나 반환하지 않으며 설명 파일의 source fingerprint는 외부 실행기의 일반 소스 검사에서 유지한다. 토픽·파일 경로·URL 조회 인자는 제공하지 않는다. 응답에는 status·guide_version·selected_policy·available_policies가 공통으로 있다. basic은 text·source_refs·tools, metadata는 policy·source_refs, rhino_scripting은 scripting_skill·source_refs, rhinocode는 text·source_refs를 반환한다. source_refs는 패키지 상대 경로와 정규화 SHA-256이다.
 
-reader는 모델·작업 DB·사용자 산출물을 읽거나 수정하지 않는다. 연결된 호출은 기존 binding·공유 잠금·operation receipt를 거치며 외부 연결기에서는 connection_id가 필요하다. runtime을 포함한 체크아웃은 runtime의 공개 도구명도 수집하고, runtime이 제외된 standalone wheel은 설치된 공통 도구명만 수집한다. 검증은 BASIC/스크립팅 자료 일치·버전·원문 조회 인자 거부·설명 전문 노출·cold stdio와 외부 경로의 schema 일치를 확인한다.
+reader는 모델·작업 DB·사용자 산출물을 읽거나 수정하지 않는다. 연결된 호출은 기존 binding·공유 잠금·operation receipt를 거치며 외부 연결기에서는 선택된 연결을 사용하고 connection_id로 호출별 재지정할 수 있다. runtime을 포함한 체크아웃은 runtime의 공개 도구명도 수집하고, runtime이 제외된 standalone wheel은 설치된 공통 도구명만 수집한다. 검증은 BASIC/스크립팅 자료 일치·버전·원문 조회 인자 거부·설명 전문 노출·cold stdio와 외부 경로의 schema 일치를 확인한다.
 
 문서·도구 설명 변경은 해당 Python/MCP 세션을 정상 종료하고 새로 시작해야 적용된다. Python 안내 변경만으로 RHP 빌드나 Rhino 재시작을 요구하지 않는다.
 
