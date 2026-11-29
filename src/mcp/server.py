@@ -18,7 +18,7 @@ import uuid
 import urllib.error
 import urllib.request
 from pathlib import Path
-from almond_mcp.library_index import AssetLibraryIndexer
+from almond_mcp.features.assets.library_index import AssetLibraryIndexer
 from fastmcp import FastMCP
 from fastmcp.resources import ResourceContent, ResourceResult
 from fastmcp.tools import ToolResult
@@ -29,7 +29,8 @@ from almond_mcp.features.grasshopper.ghx_parser import GHParser, validate_capsul
 from almond_mcp.retrieval_store import AlmondStore, ComponentReconciliationError, DrawingSheetReconciliationError
 from almond_mcp.features.modeling import modeling_policy, modeling_setup
 from almond_mcp.features.assets import drawing_assets
-from almond_mcp import asset_passport, paths
+from almond_mcp import paths
+from almond_mcp.features.assets import asset_passport
 from almond_mcp.features.structure import asset_loads, native_structure, structure_study, design_codes
 from almond_mcp.features.capture import conditioning
 from almond_mcp.features.exchange import exchange
