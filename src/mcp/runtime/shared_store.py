@@ -349,9 +349,9 @@ class ProjectRuntime(Middleware):
             operation_dir.mkdir(parents=True, exist_ok=False)
         # Bound document expectations are supplied internally. Optional
         # public arguments remain available to standalone consumers.
-        if self.workspace is not None and name in {"get_rhino_probe", "upsert_design_component", "sync_design_component",
+        if self.workspace is not None and name in {"get_rhino_probe", "upsert_ontological_component", "sync_ontological_component",
                     "register_scene_objects", "get_component_intersections", "focus_components",
-                    "list_design_components"} and not args.get("expected_model_path"):
+                    "list_ontological_components"} and not args.get("expected_model_path"):
             args["expected_model_path"] = self.locations["model_path"]
         message = context.message.model_copy(update={"arguments": args})
         operation_path = Path(self.locations["session_dir"]) / "operation.json"

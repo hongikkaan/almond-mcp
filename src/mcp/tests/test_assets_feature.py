@@ -15,7 +15,7 @@ from almond_mcp.features.assets import drafting
 from almond_mcp.features.assets.store import AssetsStore
 from almond_mcp.features.assets.tools import register
 from almond_mcp.retrieval_store import AlmondStore
-from almond_mcp.library_index import AssetLibraryIndexer
+from almond_mcp.features.assets.library_index import AssetLibraryIndexer
 from test_drafting import box_glb
 from test_drawing_asset_registration import extract_box
 
