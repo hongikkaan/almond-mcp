@@ -7,7 +7,9 @@ import json
 SUCCESS_GUIDES = {
     "create_phase": "이 phase_id로 create_plan을 호출해 Phase에 Plan을 추가할 수 있습니다.",
     "create_plan": "get_phase_plan_step에서 plan_id와 include_details=true로 Step을 확인합니다.",
-    "execute_looping": "수행할 Step을 set_working_plan으로 선택하고, 수행·검증 결과를 update_step에 기록합니다.",
+    "execute_looping": ("저장된 수행·검증·보고 기록을 확인하고 미완료 Step이 있으면 set_working_plan으로 선택합니다. "
+                        "완료한 작업은 반복하지 않고, 수행·검증 결과를 update_step에 기록합니다.\n"
+                        "회차가 끝나면 목표·변경 내용·시각적 근거·검증 결과·남은 선택지를 보고합니다."),
     "set_working_plan": "이 artifact_dir에서 작업하고, 재사용한 파일은 input_refs에, 새로 만든 산출물은 output_refs에 기록합니다.",
     "rename_artifact_folder": "이후 산출물 작업에는 갱신된 artifact_dir를 사용합니다.",
     "update_phase": "get_phase_plan_step으로 변경된 Phase를 확인할 수 있습니다.",
@@ -28,8 +30,6 @@ SUCCESS_GUIDES = {
     "upsert_ontological_holon": "get_ontological_holon으로 등록 결과와 현재 구성원을 확인합니다.",
     "sync_ontological_holon": "갱신된 구성원은 get_ontological_holon으로 확인할 수 있습니다.",
     "list_ontological_holons": "현재 구성원 확인에는 get_ontological_holon을 사용합니다.",
-    "generate_asset_drawing_views": "생성한 도면은 get_asset_drawing으로 조회합니다.",
-    "get_asset_drawing": "저장 도면과 원본의 일치 여부는 audit_asset_drawing으로 확인할 수 있습니다.",
     "register_drawing_asset": "등록한 자산은 get_drawing_asset으로 확인합니다.",
     "refresh_asset": "갱신된 도면은 get_asset_drawing으로 확인합니다.",
     "place_drawing_asset": "get_objects와 캡처로 배치 위치·축척을 확인합니다.",
@@ -67,11 +67,24 @@ def next_step(name: str, value: dict, arguments: dict) -> str | None:
     """Choose from observed state, never from a tool's name alone on failure."""
     if name in EXECUTIONS and value.get("completed") is False and value.get("request_id"):
         return "이 request_id로 get_rhino_execution을 조회해 완료 여부를 확인합니다. 같은 코드를 다시 제출하지 않습니다."
-    if value.get("status") in {"error", "failed", "unknown", "uncertain", "incomplete"} or value.get("error"):
+    planning_record = name == "get_phase_plan_step" and value.get("type") in {"phase", "plan", "step"}
+    failed_status = value.get("status") in {"error", "failed", "unknown", "uncertain", "incomplete"}
+    if (failed_status and not planning_record) or value.get("error"):
         return None
     if (value.get("mutation_state") in {"unknown", "pending", "uncertain"}
             or value.get("requires_reconciliation") or value.get("mutation_applied", False) is None):
         return None
+    if name == "disconnect":
+        if value.get("released") is not True or value.get("rhino_closed") is not False:
+            return None
+        guide = ("저장하고 종료하려면 해제한 연결의 Rhino 창과 현재 문서를 확인합니다. "
+                 "Rhino에서 _Save(Ctrl+S)로 저장 완료를 확인한 뒤 _Exit(파일 > 종료)로 정상 종료합니다.")
+        if type(value.get("pid")) is int and value["pid"] > 0 and value.get("model_path"):
+            guide += ("\nStartScriptServer가 켜져 있으면 로컬 셸의 rhinocode list --json에서 "
+                      "이 pid와 model_path가 processId·activeDoc.location에 모두 일치하는 pipeId를 찾습니다. "
+                      "rhinocode --rhino <pipeId> command \"_Save\"로 저장을 확인하고, 같은 대상으로 "
+                      "command \"_Exit\"를 실행할 수 있습니다. 목록에 없거나 저장 대화상자가 뜨면 Rhino UI에서 처리합니다.")
+        return guide + "\n종료 후 대상 Rhino 창과 프로세스가 종료됐는지 확인합니다."
     if name in {"update_phase", "update_plan", "update_step"} and value.get("issues"):
         return "issues에서 건너뛴 항목을 확인합니다. 필요한 항목만 수정해 다시 요청합니다."
     if name == "get_phase_plan_step":
@@ -93,7 +106,7 @@ def next_step(name: str, value: dict, arguments: dict) -> str | None:
         return "연결할 Rhino의 저장된 문서에서 almondconnect를 실행한 뒤 목록을 다시 조회합니다."
     if name in {"connect", "start_session"}:
         if value.get("state") == "ready":
-            return "이후 호출은 선택한 연결을 사용합니다. 프로젝트 정보는 project_info, 기존 작업은 list_plans로 확인합니다."
+            return "연결된 문서가 의도한 문서인지 확인합니다. 프로젝트 정보는 project_info, 기존 작업은 list_plans로 조회합니다."
         if name == "start_session" and value.get("request_id"):
             return "같은 request_id와 model_path로 start_session을 다시 조회합니다."
         return "list_connections로 연결 상태를 확인합니다."
@@ -166,13 +179,16 @@ def next_step(name: str, value: dict, arguments: dict) -> str | None:
         asset = value.get("asset", {})
         if isinstance(asset, dict) and asset.get("next_tool") in {"prepare_drawing_asset", "refresh_asset"}:
             return None  # The selected asset already carries its required preparation.
+        if isinstance(asset, dict) and asset.get("file_available") is False:
+            return None
         # Retained IDs, not display names, are the next tool's inputs.
         data = value.get("results", value.get("assets", value.get("recipes", value.get("asset", value))))
         if not data:
             return None
         if arguments.get("include_ids") is False and not arguments.get("asset_id") and not arguments.get("recipe_id"):
             return "후속 조회에 사용할 ID가 필요하면 같은 조건에 include_ids=true로 다시 조회합니다."
-        return "선택한 자산의 ID로 " + ASSET_GUIDES[name] + "을 호출할 수 있습니다."
+        label = "레시피" if name == "list_drawing_recipes" else "자산"
+        return f"선택한 {label}의 ID로 {ASSET_GUIDES[name]}을 호출할 수 있습니다."
     if name == "resolve_targets" and not value.get("holon_ids"):
         return None
     if name == "get_selection_references" and not value.get("plans"):
