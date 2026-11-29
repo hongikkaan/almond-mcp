@@ -7,6 +7,8 @@
 
 응답에는 클리핑별 상태와 도면 객체 GUID, 실제 배치 평면이 포함됩니다. Create·Update에는 실제 계산에 들어간 원본 레이어와 객체 수, 숨김·잠금·첨부 입력의 처리 조건도 포함됩니다. 일부 완료 또는 취소 뒤에는 완료된 도면이 남을 수 있습니다.
 
+변경 도중 실패하면 각 항목의 recovery.attempts에 객체·속성·레이어의 복구 대상과 성공/실패를 보존합니다. 한 복구가 실패해도 나머지는 계속 시도합니다. tracked_changes_restored는 추적한 변경의 복구 결과이며 원자적 rollback을 보장하지 않습니다. mutation_state가 partial 또는 unknown이고 requires_reconciliation이 true이면 실제 도면을 확인하거나 Undo한 뒤 다음 작업을 결정하고 자동으로 재시도하지 마세요.
+
 Args:
     operation: Create는 생성 또는 교체, Update는 저장 위치에서 재생성, Move는 기존 도면의 평행이동.
     clipping_ids: 활성 모델 또는 현재 Worksession 첨부 파일의 클리핑 평면 GUID 목록. 비어 있을 수 없으며 중복은 한 번만 처리.
@@ -28,7 +30,7 @@ Args:
 Args:
     script: 동기식 Python 소스, C# 문장 본문 또는 명령 매크로입니다. Python은 JSON-safe 값을 result에, C#은 결과 JSON을 result_json에 할당합니다. doc은 연결된 문서입니다. command는 !·Pause·대화상자 없이 끝나는 매크로를 입력합니다.
     language: python(기본값 Python 3), python2, csharp, csharp-script 또는 command입니다. 모든 모드는 공식 RhinoCode를 사용합니다.
-    timeout_seconds: 1-600의 정수이며 기본값은 60입니다. 대기 시간만 제한합니다. 시간 초과 후에는 동일한 요청을 조회합니다.
+    timeout_seconds: 1-600의 정수이며 기본값은 60입니다. 실행 종료가 아닌 완료 근거 대기 한도입니다. beyond·CoS는 첫 대기를 최대 60초로 줄여 pending과 request_id를 먼저 반환할 수 있습니다. 미완료 응답은 같은 ID로 script_03-get_execution tool을 조회합니다.
 <!-- /instruction:execute_rhino_script -->
 
 ## edit_planar_face
