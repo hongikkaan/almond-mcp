@@ -12,16 +12,16 @@ Rhino 명령행에서 실행한다.
 _-RunPythonScript "C:\TOOL\Rhino\mcp\almond-mcp\src\mcp\features\modeling\PlanSection\PlanSection.py"
 ```
 
-첫 단계에서 User/Agent 사용 방식을 선택한 뒤 Create·Update·Move·PDF 네 작업 중 하나를 선택한다. User는 이름 내림차순 clipping 목록 창을 바로 열고, Agent는 GUID를 쉼표·공백으로 입력한다. 목록은 동명을 GUID로 구분하며 Ctrl/Shift 다중 선택과 Enter 확정을 지원한다. 여러 GUID는 요청 순서를 유지하고 중복은 제거하며, 없는 GUID가 하나라도 있으면 전체 요청을 실행 전에 거절한다.
+첫 단계에서 Project/CurrentDocument 사용 방식을 선택한 뒤 Create·Update·Move·PDF 네 작업 중 하나를 선택한다. Project는 번호와 이름을 출력하며 번호 하나, `All`, 또는 `List`를 입력받는다. `List`는 이름 내림차순 clipping 목록 창을 연다. 쉼표로 구분한 숫자는 받지 않는다. CurrentDocument는 GUID를 쉼표·공백으로 입력한다. 목록은 동명을 GUID로 구분하며 Ctrl/Shift 다중 선택과 Enter 확정을 지원한다. 여러 GUID는 요청 순서를 유지하고 중복은 제거하며, 없는 GUID가 하나라도 있으면 전체 요청을 실행 전에 거절한다.
 
-Create·Update·PDF는 선택 후 Enter로 표시된 설정을 사용하고 `Change`로 옵션을 수정한다. Move는 표현 옵션을 묻지 않는다. 초기값은 Hatch=True, Elevation=True, PickPlacement=False, SmallDetails=Keep, Near/Far Width=0.09/0.04mm, Near/Far Dark=80/45%다. Darkness 100%는 검정이다. 최근 표현 옵션은 같은 Rhino 세션에서 재사용하되 작업은 매번 명시적으로 선택한다. Output=Document/Files와 PickPlacement는 Create에만 있다. Update·Move·PDF는 생성 옵션에 들어가지 않는다. 아래 표의 Placement는 Move 작업의 내부 모드명이다.
+Create·Update·PDF는 선택 후 Enter로 표시된 설정을 사용하고 `Change`로 옵션을 수정한다. Move는 표현 옵션을 묻지 않는다. 초기값은 Hatch=True, Elevation=True, PickPlacement=False, SmallDetails=Keep, Near/Far Width=0.09/0.04mm, Near/Far Dark=80/45%다. 이 거리별 값은 내부 스타일 구분에 사용하며 최종 곡선 인쇄색·두께는 ByLayer다. Darkness 100%는 검정이다. 최근 표현 옵션은 같은 Rhino 세션에서 재사용하되 작업은 매번 명시적으로 선택한다. Output=Document/Files와 PickPlacement는 Create에만 있다. Update·Move·PDF는 생성 옵션에 들어가지 않는다. 아래 표의 Placement는 Move 작업의 내부 모드명이다.
 
 | Output | 하는 일 | 도면 원점 | 기존 도면과 객체 ID |
 | --- | --- | --- | --- |
-| Document | 활성 문서에 생성·교체 | clipping의 `draft_plane` 또는 WorldXY; PickPlacement=True이면 클릭점 XY | 해당 clipping의 이전 로컬 도면만 교체하며 새 ID를 만든다 |
+| Document | 활성 문서에 생성·교체 | clipping의 `draft_plane` 또는 WorldXY; PickPlacement=True이면 클릭점 XYZ | 해당 clipping의 이전 로컬 도면만 교체하며 새 ID를 만든다 |
 | Files | 도면별 Rhino 8 `.3dm` 저장 | Document와 동일 | 활성 문서에 bake하지 않는다 |
 | Update | 기존 로컬 도면을 현재 옵션으로 재계산 | 기존 도면의 `ps:placement` 우선 | 새 ID로 교체한다. 수동 형상·속성 편집은 재생성 결과로 바뀐다 |
-| Placement | 기존 로컬 도면을 XY 평행이동 | 클릭한 새 clipping 원점 | 계산을 반복하지 않으며 ID와 수동 형상·시각 속성 편집을 유지한다 |
+| Placement | 기존 로컬 도면을 XYZ 평행이동 | 클릭한 새 clipping 원점 | 계산을 반복하지 않으며 ID와 수동 형상·시각 속성 편집을 유지한다 |
 | PDF | 도면별 단일 페이지 벡터 PDF 저장 | clipping 원점을 종이 중심에 배치 | 활성 문서와 `draft_plane`을 변경하지 않는다 |
 
 Update는 기존 도면이 없으면 건너뛰고 Document로 먼저 생성하도록 안내한다. Placement는 기존 도면이 없으면 실패한다. 둘 다 Files로만 내보낸 도면은 대상으로 삼지 않는다. Update/PDF는 PickPlacement를 무시한다.
@@ -30,7 +30,7 @@ Update는 기존 도면이 없으면 건너뛰고 Document로 먼저 생성하�
 
 ## 2. 전체 처리 흐름과 코드 위치
 
-`main`은 작업·사용자/에이전트 선택과 옵션을 담당한다. `run(doc, operation, clipping_ids, points=None, folder=None, ...)`은 입력 창 없는 에이전트 진입점이다. Move는 GUID마다 유한한 XY 배치점이 필수이고 Create는 선택적이다. Update/PDF에는 배치점을 받지 않는다. Files/PDF에는 기존 출력 폴더가 필요하다. `run_selected`는 두 진입점이 공유하는 취소·Undo·일괄 반복이며, `process_clipping`은 도면 하나를 처리한다. 결과에는 완료·건너뜀·실패·취소, 생성 ID나 출력 경로가 구분된다. 배치 중 일부 실패가 앞선 완료를 되돌리지는 않는다. 호출 예시는 [README.md](README.md)를 따른다. 실제 형상 계산은 문서에 출력하지 않는 `generate`에 모여 있다. 모델 파일명·건물 용도·clipping 이름에 따른 생산 계산 분기는 없다.
+`main`은 Project/CurrentDocument, 작업과 옵션 선택을 담당한다. `run(doc, operation, clipping_ids, points=None, folder=None, ...)`은 입력 창 없는 에이전트 진입점이다. Move는 GUID마다 유한한 `[x,y]`(Z=0) 또는 `[x,y,z]` 배치점이 필수이고 Create는 선택적이다. Update/PDF에는 배치점을 받지 않는다. Files/PDF에는 기존 출력 폴더가 필요하다. `run_selected`는 두 진입점이 공유하는 취소·Undo·일괄 반복이며, `process_clipping`은 도면 하나를 처리한다. 결과에는 완료·건너뜀·실패·취소, 생성 ID나 출력 경로가 구분된다. 배치 중 일부 실패가 앞선 완료를 되돌리지는 않는다. 호출 예시는 [README.md](README.md)를 따른다. 실제 형상 계산은 문서에 출력하지 않는 `generate`에 모여 있다. 모델 파일명·건물 용도·clipping 이름에 따른 생산 계산 분기는 없다.
 
 ```mermaid
 flowchart TD
@@ -38,7 +38,7 @@ flowchart TD
     A --> C["elevations: 가시 입면선"]
     B --> D["deduplicate / cleanup_elevations"]
     C --> D
-    D --> E["move_drawing: XY 배치·유효성"]
+    D --> E["move_drawing: 수평 XYZ 배치·유효성"]
     E --> F["bake / export_drawing / export_pdf"]
 ```
 
@@ -49,7 +49,7 @@ flowchart TD
 | 단면 | record 목록 → section/hatch 항목 | `sections`, `intersect`, `clean_closed_curve`, `planar_union`, `region_boundaries` |
 | 입면 | record 목록·깊이 → 가시 elevation 항목 | `elevations`; HLD와 거리별 인쇄 표현 |
 | 선 정리 | 단면·입면 → 중복 정리·입면 Join·Keep/Omit | `deduplicate`, `cleanup_elevations`, `split_crossings` |
-| 배치 | clipping 좌표의 도면 → XY 도면 | `drawing_transform`, `move_drawing`; 최종 Z=0 |
+| 배치 | clipping 좌표의 도면 → 지정 높이의 수평 도면 | `drawing_transform`, `move_drawing`; 최종 Z=배치점 Z |
 | 출력 | 검증된 도면 → 문서 또는 파일 | `bake`, `export_drawing`, `export_pdf` |
 | 기존 도면 이동 | 로컬 출력 → 같은 ID의 이동 결과 | `drawing_objects`, `saved_placement`, `reposition_drawing` |
 
@@ -155,15 +155,15 @@ Clipping plane의 signed distance를 `s`라 하면 입면 범위는 depth 비활
 
 도면 원점은 **clipping plane의 Origin에 대응하는 점**이다. 도면 bbox 중심이나 좌하단이 아니다.
 
-Clipping의 world plane을 `(O, X, Y)`, 배치점을 `T=(Tx,Ty,0)`라 하면 plane상의 점 `p`는 다음 위치로 간다.
+Clipping의 world plane을 `(O, X, Y)`, 배치점을 `T=(Tx,Ty,Tz)`라 하면 plane상의 점 `p`는 다음 위치로 간다.
 
 ```text
 u = (p - O) · X
 v = (p - O) · Y
-drawing(p) = (Tx + u, Ty - v, 0)
+drawing(p) = (Tx + u, Ty - v, Tz)
 ```
 
-`drawing_transform`은 PlaneToPlane → 배치점을 지나는 World XZ 평면에 대한 반전 → WorldXY 투영 순서다. 축척은 바꾸지 않고 최종 Z=0을 고정한다. 원본 절단 좌표의 Z를 먼저 없애지 않는다. `move_drawing`은 투영 후 무효 polyline에도 `repair_invalid_polyline`을 적용하고 유효성을 확인한다.
+`drawing_transform`은 PlaneToPlane → 배치점을 지나는 World XZ 평면에 대한 반전 → 배치점을 지나는 수평 평면 투영 순서다. 축척과 지정 높이를 유지한다. 원본 절단 좌표의 Z를 먼저 없애지 않는다. `move_drawing`은 투영 후 무효 polyline에도 `repair_invalid_polyline`을 적용하고 유효성을 확인한다.
 
 기본 배치는 clipping ObjectAttributes user text의 `draft_plane`에서 읽는다.
 
@@ -171,14 +171,14 @@ drawing(p) = (Tx + u, Ty - v, 0)
 {"origin":[10000,20000,0],"xaxis":[1,0,0],"yaxis":[0,1,0]}
 ```
 
-세 벡터와 plane은 유효해야 하지만 최종 배치는 origin의 X/Y만 사용한다. 저장된 축이나 Z로 도면을 기울이지 않는다. 값이 없으면 WorldXY 원점이다.
+세 벡터와 plane은 유효해야 하지만 최종 배치는 origin의 XYZ를 사용한다. 저장된 축으로 도면을 기울이지 않고 WorldXY와 평행하게 배치한다. 값이 없으면 WorldXY 원점이다.
 
 | 상황 | 위치 선택·저장 |
 | --- | --- |
 | 새 Document/Files, PickPlacement=False | 공용 clipping의 draft_plane/WorldXY. 기존 로컬 도면의 ps:placement는 기본값에 영향을 주지 않는다 |
-| Document/Files, PickPlacement=True | 계산 후 도면별 클릭점 XY. 파란 Clipping origin 표식과 bbox preview가 같은 변환을 쓴다 |
-| Update | 기존 ps:placement, 없으면 clipping draft_plane/WorldXY. 클릭하지 않고 clipping metadata도 바꾸지 않는다 |
-| Placement | 저장된 기존 원점에서 새 클릭점까지 평행이동만 한다. 반전·HLD를 반복하지 않는다 |
+| Document/Files, PickPlacement=True | 계산 후 도면별 클릭점 XYZ. 파란 Clipping origin 표식과 bbox preview가 같은 변환을 쓴다 |
+| Update | 기존 ps:placement의 XYZ, 없으면 clipping draft_plane/WorldXY. 클릭하지 않고 clipping metadata도 바꾸지 않는다 |
+| Placement | 저장된 기존 원점 XYZ에서 새 클릭점 XYZ까지 평행이동만 한다. 반전·HLD를 반복하지 않는다 |
 | 로컬 clipping에서 점 지정 성공 | 정규화한 target plane을 로컬 draft_plane에 저장한다 |
 | 참조 clipping에서 점 지정 성공 | 참조 clipping은 변경하지 않는다. 선택 위치는 로컬 출력/출력 파일의 ps:placement에만 남긴다 |
 
@@ -209,11 +209,11 @@ drawing(p) = (Tx + u, Ty - v, 0)
 
 | 출력 | 로컬 레이어 | 표현 |
 | --- | --- | --- |
-| 단면선 | `Drawing::Section` | 해석한 원본 표현에 SectionStyle boundary color/print color/custom linetype 적용 |
-| 해치 | `D::Hatch::Pattern` | SectionStyle 패턴·화면색; print color는 ByLayer |
-| 입면선 | `Drawing::Elevation` | 원본 display/linetype + 거리별 plot width/grayscale |
+| 단면선 | `Drawing::Section` | 원본 화면 표현과 SectionStyle 경계 색·선종류; 인쇄색·인쇄 두께는 ByLayer |
+| 해치 | `Drawing::Hatch` | SectionStyle 패턴·스케일; 화면색·인쇄색은 레이어의 90% 검정, 인쇄 두께는 No Print |
+| 입면선 | `Drawing::Elevation` | 원본 화면색·선종류; 인쇄색·인쇄 두께는 ByLayer |
 
-원본의 숨김·잠금·그룹·참조 소유권·재질은 출력 속성으로 복사하지 않는다. 목적 레이어나 부모가 참조·숨김·잠금이면 Document 출력은 명시적으로 실패한다. SectionAttributesSource.FromSectioner는 지원하지 않는다. BoundaryVisible/화면용 BoundaryWidthScale, 재질, viewport별 override를 일반 도면 속성으로 변환하지 않는다.
+원본의 숨김·잠금·그룹·참조 소유권·재질은 출력 속성으로 복사하지 않는다. 목적 레이어나 부모가 참조·숨김·잠금이면 Document 출력은 명시적으로 실패한다. Document 출력은 기존 Drawing::Hatch 레이어도 지정 색과 No Print로 갱신하며, Files/PDF에는 동일한 레이어 속성을 적용한다. SectionAttributesSource.FromSectioner는 지원하지 않는다. BoundaryVisible/화면용 BoundaryWidthScale, 재질, viewport별 override를 일반 도면 속성으로 변환하지 않는다.
 
 모든 출력 객체의 Name은 clipping 이름이다. 저장되는 user text는 `ps:source_layer`와 `ps:placement` 두 개다. 계산 중의 `ps:sources`·`ps:role`·`ps:style`·`ps:depth` 등은 출력 시 제거한다. Placement도 이 두 key로 정리하므로 임의로 추가한 출력 user text 보존을 보장하지 않는다.
 
