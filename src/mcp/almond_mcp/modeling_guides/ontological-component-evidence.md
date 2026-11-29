@@ -1,12 +1,12 @@
-# Component: 사용자 설명 원문과 사진
+# ontological-component: 사용자 설명 원문과 사진
 
-두 사례의 사용자 설명과 사진을 보존한다. 적용할 의미 기준과 요약은 [SKILL.md의 Component](../SKILL.md#component)에 있다. 아래 원문 구간은 기존 조회본을 그대로 옮겼다.
+두 사례의 사용자 설명과 사진을 보존한다. 적용할 의미 기준과 요약은 ontological_component 주제(`get_modeling_guide(topic="ontological-component")`)에 있다. 아래 원문 구간은 기존 조회본을 그대로 옮겼다.
 
 ## 지붕과 우수관
 
 [원문 출처](https://app.notion.com/p/404e0a39412081eeafecd2d2f9229c31)
 
-![지붕과 우수관](assets/roof-drainage.png)
+사례 사진 — 지붕과 우수관: `get_modeling_guide(topic="ontological-component-evidence", include_images=true)`.
 
 <!-- 사용자 원문 시작 -->
 <p>
@@ -18,7 +18,7 @@
 
 [원문 출처](https://app.notion.com/p/404e0a39412081fabaaee5d5f43b4650)
 
-![마루·계단참·지지 구조·가구의 공간 관계](assets/resident-porch.png)
+사례 사진 — 마루·계단참·지지 구조·가구의 공간 관계: `get_modeling_guide(topic="ontological-component-evidence", include_images=true)`.
 
 <!-- 사용자 원문 시작 -->
 <p>
