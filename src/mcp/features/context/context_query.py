@@ -40,7 +40,7 @@ def document_metadata(document, *, angle_key):
     }
 
 
-def _format_layer_tree(layers):
+def _group_layers(layers):
     if not isinstance(layers, list):
         raise ValueError("Rhino returned an invalid layer list.")
     children = defaultdict(list)
@@ -51,7 +51,11 @@ def _format_layer_tree(layers):
             raise ValueError("Rhino returned an invalid or duplicate layer identity.")
         ids.add(layer_id)
         children[parent_id].append((layer_id, name))
+    return children, len(ids)
 
+
+def _format_layer_tree(layers):
+    children, layer_count = _group_layers(layers)
     lines = []
     pending = [(layer_id, name, 0) for layer_id, name in reversed(children[None])]
     while pending:
@@ -59,19 +63,40 @@ def _format_layer_tree(layers):
         line_name = name.replace("\r", r"\r").replace("\n", r"\n")
         lines.append("  " * depth + line_name)
         pending.extend((child_id, child_name, depth + 1) for child_id, child_name in reversed(children[layer_id]))
-    if len(lines) != len(ids):
+    if len(lines) != layer_count:
         raise ValueError("Rhino returned an incomplete or cyclic layer hierarchy.")
     return "\n".join(lines)
 
 
-def project_discovery_section(section, value, warnings):
+def layer_tree_object(layers):
+    children, layer_count = _group_layers(layers)
+    tree = {}
+    visited = 0
+    pending = [(tree, children[None])]
+    # Native IDs link parents to children. Only names become public keys.
+    while pending:
+        branch, siblings = pending.pop()
+        for layer_id, name in siblings:
+            if name in branch:
+                raise ValueError("Rhino returned duplicate sibling layer names.")
+            child = {}
+            branch[name] = child
+            visited += 1
+            if children[layer_id]:
+                pending.append((child, children[layer_id]))
+    if visited != layer_count:
+        raise ValueError("Rhino returned an incomplete or cyclic layer hierarchy.")
+    return tree
+
+
+def project_discovery_section(section, value, warnings, *, format_layers=_format_layer_tree):
     if value is None:
         if not any(str(warning).startswith(f"{section}:") for warning in warnings):
             warnings.append(f"{section}: Rhino did not return the requested observation.")
         return None
     if section == "layer_tree":
         try:
-            return _format_layer_tree(value)
+            return format_layers(value)
         except (TypeError, KeyError, ValueError) as exc:
             warnings.append(f"layer_tree: {exc}")
             return None

@@ -10,11 +10,11 @@ from almond_mcp.tool_declarations import declaration_sources, inspect_declaratio
 PACKAGE = Path(__file__).resolve().parent
 BASIC_REFERENCE = Path(__file__).resolve()
 SCRIPTING_SKILL = PACKAGE / "features/modeling/rhino3d-scripts"
-METADATA_POLICY = PACKAGE / "modeling_policy.json"
+METADATA_POLICY = PACKAGE / "metadata_policy.json"
 RHINOCODE_POLICY = PACKAGE / "RHINOCODE-INSTRUCTIONS.md"
 POLICIES = {
     "basic": ("공개 도구 목록과 참고 자료 종류", None),
-    "metadata": ("Rhino 객체 메타데이터 키 사전", METADATA_POLICY),
+    "metadata": ("Rhino 객체 메타데이터 키·저장·조회 규칙", METADATA_POLICY),
     "rhino_scripting": ("Rhino 스크립트 작성과 API 참고 자료", None),
     "rhinocode": ("RhinoCode 코드·Rhino 커맨드 실행과 결과 확인", RHINOCODE_POLICY),
 }
@@ -85,7 +85,7 @@ def startup_instructions() -> str:
     snapshot = _snapshot()
     return ("Almond inspects and edits Rhino architecture and drawings. "
             "Use tools/list to see the tools available on this connection. "
-            'Use context_01-get_policy tool for technical references (policy="metadata" for object keys). '
+            'Use context_01-get_policy tool for technical references (policy="metadata" for object keys, storage and lookup). '
             f'guide_version={snapshot["guide_version"]}')
 
 

@@ -39,23 +39,25 @@ def test_generated_model_decodes(tmp_path):
     assert invalid.returncode == 1 and not invalid.stdout
 
 
-def test_overlay_detects_tamper(tmp_path):
+@pytest.mark.parametrize("filename", ["drawing.svg", "Chair..v2.svg"])
+def test_overlay_detects_tamper(tmp_path, filename):
     release = tmp_path / "release"
     release.mkdir()
     routes = {}
     for route, name, mime, content in (
         ("/", "index.html", "text/html", b"<h1>Archive</h1>"),
-        ("/api/catalogue", "catalogue.json", "application/json", b'{"assets":[]}'),
+        ("/api/catalogue", "catalogue.json", "application/json",
+         b'{"assets":[{"id":"release-model","kind":"model","drawing":null}]}'),
     ):
         (release / name).write_bytes(content)
         routes[route] = {"path": name, "mime": mime, "sha256": sha256(content).hexdigest()}
     (release / "bundle.json").write_text(json.dumps({"schema_version": 1, "routes": routes}), encoding="utf-8")
 
-    drawing = tmp_path / "drawing.svg"
+    drawing = tmp_path / filename
     content = b"<svg>one</svg>"
     drawing.write_bytes(content)
     original = drawing.stat()
-    file_route = "/files/drawing.svg"
+    file_route = f"/files/{filename}"
     snapshot = tmp_path / "snapshot.json"
     snapshot.write_text(json.dumps({"schema_version": 1, "catalogue": {"assets": []}, "files": {
         file_route: {"path": str(drawing), "root": str(tmp_path), "mime": "image/svg+xml",
@@ -74,9 +76,10 @@ def test_overlay_detects_tamper(tmp_path):
             try:
                 client.request("GET", "/api/catalogue")
                 assert json.loads(client.getresponse().read())["library_status"]["status"] == "ready"
-                client.request("GET", file_route)
+                client.request("GET", file_route + "?download=1")
                 response = client.getresponse()
                 assert response.status == HTTPStatus.OK and response.read() == content
+                assert response.getheader("Content-Disposition").endswith(filename)
 
                 drawing.write_bytes(b"<svg>two</svg>")
                 os.utime(drawing, ns=(original.st_atime_ns, original.st_mtime_ns))

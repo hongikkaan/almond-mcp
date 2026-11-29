@@ -26,7 +26,7 @@ def test_installed_wheel_policy(tmp_path):
     scripts = package / "features/modeling/rhino3d-scripts"
     script_files = [scripts / "INTEGRATION.md", scripts / "SKILL.md", *sorted((scripts / "references").glob("*.md"))]
     policy_files = {
-        "metadata": [package / "modeling_policy.json"],
+        "metadata": [package / "metadata_policy.json"],
         "rhino_scripting": script_files,
         "rhinocode": [package / "RHINOCODE-INSTRUCTIONS.md"],
     }

@@ -18,6 +18,47 @@ from almond_mcp.managed_paths import bound_model_path
 from almond_mcp.tool_response import error_payload
 
 
+REVIEW_VERSION = 2
+
+
+def _pair_key(handles):
+    return tuple(sorted((entry["object_id"], tuple(entry["path"])) for entry in handles))
+
+
+def _valid_state(state):
+    return isinstance(state, str) and len(state) == 64 and all(c in "0123456789abcdef" for c in state)
+
+
+def _post_cut_error(response, handles, state, before, geometry_crc):
+    recheck = response.get("recheck")
+    try:
+        rows = recheck["a"], recheck["b"]
+        actual = [handle(row["handle"]) for row in rows]
+        trim_row = rows[actual.index(handles[1])]
+        overlap = recheck["overlap"]
+        if (response.get("recheck_problem") or not _valid_state(state) or state == before
+                or recheck.get("pair_state") != state or _pair_key(actual) != _pair_key(handles)
+                or type(trim_row.get("geometry_crc")) is not int or trim_row["geometry_crc"] != geometry_crc
+                or overlap["status"] not in ("zero_volume", "positive_volume", "unknown")):
+            raise ValueError("Invalid exact-pair recheck.")
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        return {**error_payload("절삭은 적용됐으나 같은 쌍의 재검사를 확인하지 못했습니다.",
+                                error_code="intersection_recheck_unconfirmed"),
+                "requires_reconciliation": True,
+                "next_step_guide": "inspect_02-get_objects tool로 현재 형상을 확인하세요. 재절삭하지 마세요."}
+    if overlap["status"] != "unknown":
+        return None
+    if overlap.get("failure_code") != "boolean_intersection_null":
+        return {**error_payload("절삭은 적용됐으나 같은 쌍의 간섭을 판정하지 못했습니다.",
+                                error_code="intersection_count_incomplete"),
+                "failed_pairs": [recheck], "unsupported_objects": []}
+    operands = ", ".join(" / ".join([entry["object_id"], *entry["path"]]) for entry in handles)
+    return {**error_payload("절삭은 적용됐으나 같은 쌍의 재검사에서 교집합을 확인하지 못했습니다.",
+                            error_code="intersection_recheck_failed"),
+            "failed_pairs": [recheck], "unsupported_objects": [],
+            "next_step_guide": f"inspect_02-get_objects tool로 현재 형상을 확인하세요. 객체·배치 경로: {operands}. 재절삭하지 마세요."}
+
+
 def result(value):
     """Deliver a verified comparison PNG and preserve native mutation evidence on error."""
     content = []
@@ -90,7 +131,7 @@ class Workflow:
             raise ValueError("Start a review with current object_ids in this bound document.")
         if self.blocked:
             raise ValueError("A previous operation has an uncertain outcome. Inspect it before starting a new review; never retry its choice automatically.")
-        previous = None
+        previous = recheck_error = None
         if choice is not None:
             pending = self.pending
             if pending is None or review_id != pending["review_id"]:
@@ -102,16 +143,18 @@ class Workflow:
                 previous = {"status": "skipped", "number": pending["number"], "edited": False}
             else:
                 trim, keep = pending["handles"][choice - 1], pending["handles"][2 - choice]
-                if trim["path"] or keep["path"]:
+                if trim["path"]:
                     self.pending = pending
-                    return result(error_payload("Block members can be reviewed but automatic subtraction is unsupported. Choose skip or edit the block explicitly.",
+                    return result(error_payload("Choose an ordinary editable solid as the trim target, or choose skip.",
                                                 error_code="unsupported_block_subtraction"))
-                response = self._native({"type": "intersection_resolve", "keep": keep, "trim": trim}, mutates_geometry=True)
+                response = self._native({"type": "intersection_resolve", "keep": keep, "trim": trim,
+                                         "pair_state": pending["pair_state"]}, mutates_geometry=True)
                 detail = response.get("result")
                 if response.get("status") == "success" and (
                     response.get("result_error") or not isinstance(detail, dict) or detail.get("edited") is not True
                     or detail.get("keep_id") != keep["object_id"] or detail.get("trim_id") != trim["object_id"]
                     or type(detail.get("geometry_crc")) is not int
+                    or type(detail.get("previous_geometry_crc")) is not int
                     or detail.get("geometry_crc") == detail.get("previous_geometry_crc")
                 ):
                     response.update(status="error", error_code="intersection_resolution_unconfirmed",
@@ -121,13 +164,18 @@ class Workflow:
                 if response.get("status") != "success":
                     self.blocked = bool(response.get("requires_reconciliation") or response.get("mutation_state") == "unknown")
                     return result(response)
+                state = detail.pop("recheck_pair_state", None)
                 previous = {"status": "resolved", "number": pending["number"], "choice": choice, **detail}
+                recheck_error = _post_cut_error(response, (keep, trim), state, pending["pair_state"],
+                                                detail["geometry_crc"])
+                if recheck_error:
+                    recheck_error = incomplete_intersection(recheck_error, response)
         elif review_id:
             raise ValueError("review_id requires choice 1, 2 or 'skip'.")
 
         # Every continuation starts from live geometry. A preceding trim invalidates native paging.
         try:
-            response = self._advance()
+            response = recheck_error or self._advance()
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
             response = error_payload(str(exc), error_code="intersection_review_failed")
         if previous is not None:
@@ -143,8 +191,10 @@ class Workflow:
         try:
             # The new capability gates both image review and stateless live subtraction.
             observed = json.loads(self.send(b'{"type":"get_rhino_context","sections":[],"selection_limit":0}'))
-            if observed.get("status") != "success" or observed.get("capabilities", {}).get("intersection_review") != 1:
-                return error_payload("Load the matching Bridge with intersection_review=1.", error_code="unsupported_intersection_review")
+            version = observed.get("capabilities", {}).get("intersection_review")
+            if observed.get("status") != "success" or type(version) is not int or version != REVIEW_VERSION:
+                return error_payload(f"Load the matching Bridge with intersection_review={REVIEW_VERSION}.",
+                                     error_code="unsupported_intersection_review")
             for key in ("user_text", "user_dictionary"):
                 capability = f"intersection_{key}"
                 if key in payload and observed["capabilities"].get(capability) != 1:
@@ -178,7 +228,7 @@ class Workflow:
                 page = json.loads(dispatch(self.send, {"type": "get_object_intersections", "object_ids": ids,
                     "include_blocks": include_block, "max_pairs": 64, "cursor": cursor,
                     "stop_at_first_positive": True}, path,
-                    capability_name="intersection_review"))
+                    required_version=REVIEW_VERSION, capability_name="intersection_review"))
             except Exception as exc:
                 return incomplete_intersection(error_payload(str(exc), error_code="intersection_review_query_failed"))
             try:
@@ -198,10 +248,15 @@ class Workflow:
                 except (TypeError, ValueError, AttributeError, KeyError) as exc:
                     error = error_payload(str(exc), error_code="intersection_review_failed")
                     return incomplete_intersection({**error, "failed_pairs": [pair], "unsupported_objects": []}, page)
-                key = tuple(sorted(json.dumps(v, sort_keys=True) for v in handles))
+                key = _pair_key(handles)
                 if key in self.skipped:
                     continue
-                request = {"type": "intersection_review", "a": handles[0], "b": handles[1]}
+                state = pair.get("pair_state")
+                if not _valid_state(state):
+                    error = error_payload("Query omitted the current pair geometry state.",
+                                          error_code="invalid_intersection_comparison")
+                    return incomplete_intersection({**error, "failed_pairs": [pair], "unsupported_objects": []}, page)
+                request = {"type": "intersection_review", "a": handles[0], "b": handles[1], "pair_state": state}
                 if user_text:
                     request["user_text"] = user_text
                 if user_dictionary:
@@ -218,6 +273,8 @@ class Workflow:
                         raise ValueError("Comparison omitted its image or numbered objects.")
                     if [v.get("number") for v in objects] != [1, 2] or [handle(v.get("handle")) for v in objects] != handles:
                         raise ValueError("Comparison object identities differ from the queried pair.")
+                    if review.pop("pair_state", None) != state:
+                        raise ValueError("Comparison geometry differs from the queried pair.")
                 except (ValueError, TypeError, KeyError, AttributeError) as exc:
                     review.update(status="error", error_code="invalid_intersection_comparison", message=str(exc),
                                   requires_reconciliation=True)
@@ -225,7 +282,8 @@ class Workflow:
                     return review
                 self.number += 1
                 identity = uuid4().hex
-                self.pending = {"review_id": identity, "number": self.number, "handles": handles, "key": key}
+                self.pending = {"review_id": identity, "number": self.number, "handles": handles,
+                                "key": key, "pair_state": state}
                 review.update(state="awaiting_choice", review_id=identity, number=self.number)
                 return review
             if next_cursor is None:

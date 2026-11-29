@@ -376,8 +376,8 @@ namespace RhinoAlmondBridge
             if (filters["object_types"] != null && (!(filters["object_types"] is JArray types) || types.Count == 0 || types.Count > 32 ||
                 types.Any(v => v.Type != JTokenType.String || !Enum.GetNames(typeof(ObjectType)).Contains((string)v, StringComparer.OrdinalIgnoreCase))))
                 throw new ArgumentException("object_types must contain 1..32 Rhino object_type names from an observation.");
-            ValidateMetadataFilter(filters["user_text"], "user_text", ValidateUserText);
-            ValidateUserDictionary(filters["user_dictionary"]);
+            ValidateMetadataFilter(filters["user_text"], "user_text", MetadataSource.Text, MetadataShape.KeysOrValues);
+            ValidateMetadataFilter(filters["user_dictionary"], "user_dictionary", MetadataSource.Dictionary, MetadataShape.KeysOrValues);
         }
 
         static bool Matches(RhinoDoc doc, RhinoObject obj, JObject filters)
@@ -438,22 +438,25 @@ namespace RhinoAlmondBridge
             }
             return new JObject { ["values"] = data, ["total_keys"] = dictionary.Count, ["truncated"] = dictionary.Count > data.Count };
         }
-        static JObject UserText(System.Collections.Specialized.NameValueCollection strings, ValueBudget budget)
+        static JObject UserText(ObjectAttributes attributes, ValueBudget budget)
         {
+            var text = AttributeUserText.Read(attributes);
             var values = new JObject();
-            if (strings != null)
-                foreach (string key in strings.AllKeys.Take(64))
+            foreach (var pair in text.Take(64))
+            {
+                if (budget.Nodes <= 0 || (budget.Characters -= pair.Key.Length) < 0)
                 {
-                    if (budget.Nodes <= 0 || key == null || (budget.Characters -= key.Length) < 0) break;
-                    values[key] = SafeValue(strings[key], 0, budget);
+                    break;
                 }
-            return new JObject { ["values"] = values, ["total_keys"] = strings?.Count ?? 0,
-                ["truncated"] = (strings?.Count ?? 0) > values.Count };
+                values[pair.Key] = SafeValue(pair.Value, 0, budget);
+            }
+            return new JObject { ["values"] = values, ["total_keys"] = text.Count,
+                ["truncated"] = text.Count > values.Count };
         }
         internal static JObject IntersectionMetadata(RhinoObject obj)
         {
             var budget = new ValueBudget { Nodes = 2048, Characters = 16000 };
-            var userText = UserText(obj.Attributes.GetUserStrings(), budget);
+            var userText = UserText(obj.Attributes, budget);
             return new JObject {
                 ["attributes"] = new JObject {
                     ["name"] = SafeValue(obj.Attributes.Name, 0, budget), ["layer_index"] = obj.Attributes.LayerIndex,
@@ -500,7 +503,7 @@ namespace RhinoAlmondBridge
                 row["groups"] = groups;
                 row["groups_truncated"] = obj.Attributes.GroupCount > 64;
             }
-            if (fields?.Contains("user_text") == true) row["user_text"] = UserText(obj.Attributes.GetUserStrings(), budget);
+            if (fields?.Contains("user_text") == true) row["user_text"] = UserText(obj.Attributes, budget);
             if (Want("user_dictionary")) row["user_dictionary"] = new JObject {
                 ["attributes"] = Dictionary(ExistingDictionary(obj.Attributes), budget), ["geometry"] = Dictionary(ExistingDictionary(geometry), budget) };
             if (Want("geometry_valid", true)) row["geometry_valid"] = geometry.IsValid;

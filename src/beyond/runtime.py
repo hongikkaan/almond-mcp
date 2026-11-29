@@ -44,7 +44,7 @@ def source_paths(engine: Path) -> dict[str, Path]:
         "retrieval_store": Path(almond_mcp.__file__).with_name("retrieval_store.py"),
         "modeling_policy": package / "features/modeling/modeling_policy.py",
         "modeling_setup": package / "features/modeling/modeling_setup.py",
-        "modeling_policy_json": Path(almond_mcp.__file__).with_name("modeling_policy.json"),
+        "metadata_policy_json": package / "metadata_policy.json",
         "drawing_assets": package / "features/assets/drawing_assets.py",
         "asset_headless_preparation": package / "features/assets/preparation_templates/headless.cs.txt",
         "asset_merge_preparation": package / "features/assets/preparation_templates/merge.py.txt",

@@ -12,9 +12,9 @@
 
 | 범위 | 실패하면 확인할 동작 |
 | --- | --- |
-| `Mcp` | Plan·Step 수정 후 재조회, 기존 DB 이전 중 데이터 보존, 자산 파일 경계와 무결성, 구조 계산·보고서, 모델 요청의 불확실한 결과, 연결별 저장 공간과 Dashboard 조회 |
+| `Mcp` | Plan·Step 수정 후 재조회, 기존 DB 이전 중 데이터 보존, 자산 경로·무결성과 동시 저장 시 원본 보존, 구조 계산·보고서, 모델 요청의 불확실한 결과, 연결별 저장 공간과 Dashboard 조회 |
 | `Beyond` | 특정 문서에 연결·종료, 중복 실행 방지, 취소·시간 초과 뒤 결과를 원래 요청에서만 조회, Python과 C# 제어 파이프 통신 |
-| `Native` | [native 검사 안내](../src/rhp/tests/README.md)에 지정된 C# 동작, 패널 선택, PlanSection 출력의 성공·실패 처리 |
+| `Native` | [native 검사 안내](../src/rhp/tests/README.md)에 지정된 C# 동작, 3DM 재열기 후 객체·블록 표시 상태, 패널 선택, PlanSection 출력의 성공·실패 처리 |
 | `Dot` | 로컬 통신 상대와 실제 Dot CLI 사이의 요청·응답·오류 처리 |
 | `Integration` | 실제 stdio에서 양쪽 도구 선언과 시작 안내, 두 연결의 데이터 격리, 설치 패키지의 정책 조회, 배포 모델의 ArchiveHost 디코딩과 변경된 파일 거부, 런타임 배포·등록 계약 |
 
@@ -37,6 +37,14 @@ node tests/integration/compile_tool_contracts.cjs
 1. 이 체크아웃에서 `./src/mcp/rebuild_environment.ps1 -Development`로 `data/development/.venv`를 준비한다.
 2. 전체 검사에는 .NET 8 SDK, Node.js, 로컬 Python 패키지 빌드 캐시가 필요하다. SDK 자동 탐색에 실패하면 `-DotNet '<SDK의 dotnet.exe 절대 경로>'`를 추가한다. `Mcp`와 `Dot`은 Python만으로 실행한다.
 3. 실행기는 현 체크아웃의 Python·자산 경로와 오프라인 DB·임시 폴더를 설정한다. 기본 위치는 `data/offline/`, `data/t/`다. `-ScratchDirectory`로 별도 검사 폴더를 지정할 수 있다. 개별 명령을 직접 실행할 때는 별도 셸에서 `./src/mcp/use_offline_environment.ps1 -Development`로 같은 경로를 설정한다.
+
+Native 또는 전체 검사에는 파일 검사용 NuGet 패키지 `Rhino3dm` 8.35.0이 필요하다. 처음에는 인터넷에 연결한 상태에서 아래 명령으로 검사기가 쓰는 캐시에 한 번 복원한다. 오프라인 PC에서는 마지막 명령에 `--source '<Rhino3dm.8.35.0.nupkg가 있는 폴더>'`를 추가한다.
+
+```powershell
+./src/mcp/use_offline_environment.ps1 -Development -RequireDotNet
+$env:DOTNET_CLI_HOME = Join-Path $PWD 'data/dotnet-home'
+& $env:ALMOND_TEST_DOTNET restore ./src/rhp/tests/AssetVisibility/AssetVisibility.csproj -p:NuGetAudit=false
+```
 
 Python 범위 안에서 한 사례를 재실행하려면 `-Scope`와 pytest 인자를 함께 준다. 예를 들어 `-Scope Mcp -TestArgs @('-k', 'cantilever')`로 외팔보 계산·보고서를 확인한다. 전체 실행에 준 `-TestArgs`는 루트 통합 검사에 적용된다. [릴리스 준비](../src/rhp/tools/prepare_release.ps1)도 같은 전체 진입점을 사용하고 각 Python 범위의 JUnit 결과를 릴리스 폴더에 기록한다.
 
