@@ -1,6 +1,6 @@
 # RhinoCode 실행
 
-`script_02-run_rhino` tool는 선택한 연결의 Rhino ScriptEditor에서 코드를 실행합니다. 해당 Rhino에서 `StartScriptServer`가 켜져 있어야 합니다. `context_04-get_project_info tool(sections=["runtime"])`의 `rhinocode` 항목으로 사용 가능 여부를 확인합니다.
+`script_02-run_rhino` tool는 선택한 연결의 Rhino ScriptEditor에서 코드를 실행합니다. 해당 Rhino에서 `StartScriptServer`가 켜져 있어야 합니다. `context_04-get_project_info` tool을 `option=["runtime"]`으로 호출한 뒤 `runtime.rhinocode`에서 사용 가능 여부를 확인합니다.
 
 - `script`에는 실행할 소스를 넣습니다. `language`는 `python`(Python 3), `python2`, `csharp` 또는 `csharp-script`, `command` 중에서 선택합니다. `command`일 때는 Rhino 커맨드 문자열을 넣습니다.
 - Rhino의 PID, 포트, 연결 토큰과 문서는 런타임이 연결별로 관리합니다. 소스에 다른 Rhino 프로세스나 문서의 식별자를 복사하지 않습니다.

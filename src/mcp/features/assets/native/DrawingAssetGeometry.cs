@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -13,11 +14,14 @@ using Rhino.Geometry;
 
 namespace RhinoAlmondBridge
 {
-    /// <summary>Read a prepared 3DM without importing or changing the active document.</summary>
+    /// <summary>Normalize and measure a staged 3DM without changing the active document.</summary>
     public static class DrawingAssetGeometry
     {
         private const int MaxTriangles = 250000;
         private const long MaxSourceBytes = 100000000;
+        private const string AssetLayer = "ASSETS";
+        private const string Asset3dLayer = "3D";
+        private const int DefaultMaterialIndex = -1;
 
         public static JObject Handle(JObject request)
         {
@@ -26,18 +30,32 @@ namespace RhinoAlmondBridge
             try
             {
                 string source = AbsoluteFile(request, "source_path", ".3dm");
+                string normalized = AbsoluteFile(request, "normalized_path", ".3dm");
                 output = AbsoluteFile(request, "output_path", ".json");
+                string directory = Path.GetDirectoryName(source);
                 if (!File.Exists(source) || new FileInfo(source).Length > MaxSourceBytes)
                     throw new ArgumentException("Use an existing 3DM of at most 100 MB.");
-                if (File.Exists(output) || !Directory.Exists(Path.GetDirectoryName(output)))
-                    throw new ArgumentException("output_path must be a new file in an existing artifact directory.");
-                string sourceHash = Hash(source);
+                if (File.Exists(normalized) || File.Exists(output) ||
+                    !String.Equals(Path.GetDirectoryName(normalized), directory, StringComparison.OrdinalIgnoreCase) ||
+                    !String.Equals(Path.GetDirectoryName(output), directory, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new ArgumentException("Normalized and triangle paths must be new files beside the staged source.");
+                }
+
+                string inputHash = Hash(source);
+                var materialBindings = Normalize(source, normalized, out var visibility);
+                string sourceHash = Hash(normalized);
                 var triangles = new List<Point3d[]>();
                 BoundingBox bounds = BoundingBox.Empty;
                 string sourceUnits;
-                using (var model = File3dm.Read(source))
+                using (var model = File3dm.Read(normalized))
                 {
-                    if (model == null) throw new ArgumentException("Rhino could not read the 3DM.");
+                    if (model == null)
+                    {
+                        throw new ArgumentException("Rhino could not reopen the normalized 3DM.");
+                    }
+                    VerifyNormalization(model, materialBindings);
+                    visibility.Verify(model);
                     RequireSelfContainedDefinitions(model);
                     var units = model.Settings.ModelUnitSystem;
                     if (units == UnitSystem.None || units == UnitSystem.CustomUnits)
@@ -137,12 +155,12 @@ namespace RhinoAlmondBridge
                 }
                 if (triangles.Count == 0 || !bounds.IsValid)
                     throw new ArgumentException("The asset contains no model-space triangle geometry.");
-                if (Hash(source) != sourceHash)
+                if (Hash(source) != inputHash || Hash(normalized) != sourceHash)
                     throw new IOException("The source 3DM changed during extraction; registration was not published.");
                 var metadata = new JObject {
                     ["schema"] = "almond-triangles/v1", ["units"] = "mm", ["up_axis"] = "z", ["origin"] = "preserved",
                     ["source_units"] = sourceUnits,
-                    ["source_sha256"] = sourceHash, ["triangle_count"] = triangles.Count,
+                    ["input_sha256"] = inputHash, ["source_sha256"] = sourceHash, ["triangle_count"] = triangles.Count,
                     ["bounds_mm"] = new JArray(bounds.Min.X, bounds.Min.Y, bounds.Min.Z, bounds.Max.X, bounds.Max.Y, bounds.Max.Z)
                 };
                 using (var stream = new FileStream(output, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -171,6 +189,7 @@ namespace RhinoAlmondBridge
                 metadata["status"] = "success";
                 metadata["complete"] = true;
                 metadata["source_path"] = source;
+                metadata["normalized_path"] = normalized;
                 metadata["output_path"] = output;
                 metadata["triangles_sha256"] = Hash(output);
                 return metadata;
@@ -181,6 +200,124 @@ namespace RhinoAlmondBridge
                 return new JObject { ["status"] = "error", ["error_code"] = error is AssetDependencyException ? "asset_dependencies_unverified" : "drawing_asset_extract_error",
                     ["message"] = error.Message, ["mutation_applied"] = false,
                     ["needs_dependency_support"] = error is AssetDependencyException };
+            }
+        }
+
+        private static Dictionary<Guid, MaterialBinding> Normalize(string source, string output, out AssetLayerVisibility visibility)
+        {
+            using var model = File3dm.Read(source);
+            if (model == null)
+            {
+                throw new ArgumentException("Rhino could not read the staged 3DM.");
+            }
+
+            RequireSelfContainedDefinitions(model);
+            var parent = EnsureLayer(model, AssetLayer, Guid.Empty);
+            var target = EnsureLayer(model, Asset3dLayer, parent.Id);
+            var bindings = new Dictionary<Guid, MaterialBinding>();
+            var renderIds = model.RenderMaterials.Select(material => material.Id).ToHashSet();
+            bool changed = false;
+            foreach (var item in model.Objects)
+            {
+                var attributes = item.Attributes;
+                if (attributes.Space != ActiveSpace.ModelSpace)
+                {
+                    throw new ArgumentException("Prepare a model-space-only asset; Layout geometry is not a 3D drawing asset.");
+                }
+
+                // By Parent members must inherit from each occurrence of the shared block.
+                if (attributes.MaterialSource == ObjectMaterialSource.MaterialFromLayer)
+                {
+                    var layer = model.AllLayers.FindIndex(attributes.LayerIndex);
+                    if (layer == null)
+                    {
+                        throw new ArgumentException("Missing source layer for object " + item.Id);
+                    }
+
+                    if (layer.RenderMaterialIndex >= 0 || target.RenderMaterialIndex >= 0)
+                    {
+                        // The default index also shields unassigned objects from a material on the destination layer.
+                        attributes.MaterialIndex = layer.RenderMaterialIndex;
+                        attributes.MaterialSource = ObjectMaterialSource.MaterialFromObject;
+                        changed = true;
+                    }
+                }
+
+                bindings.Add(item.Id, GetBinding(model, attributes, renderIds));
+            }
+
+            visibility = new AssetLayerVisibility(model);
+            changed |= visibility.MoveTo(model, parent, target);
+            if (!changed)
+            {
+                File.Copy(source, output);
+            }
+            else if (!model.Write(output, new File3dmWriteOptions { SaveUserData = true }))
+            {
+                throw new IOException("Rhino could not save the normalized 3DM.");
+            }
+            if (new FileInfo(output).Length > MaxSourceBytes)
+            {
+                throw new IOException("The normalized 3DM exceeds 100 MB.");
+            }
+            return bindings;
+        }
+
+        private static Layer EnsureLayer(File3dm model, string name, Guid parentId)
+        {
+            var layer = model.AllLayers.FindName(name, parentId);
+            if (layer != null)
+            {
+                return layer;
+            }
+
+            int index = model.AllLayers.AddLayer(name, Color.Black, parentId);
+            layer = model.AllLayers.FindIndex(index);
+            if (layer == null || !String.Equals(layer.Name, name, StringComparison.OrdinalIgnoreCase) || layer.ParentLayerId != parentId)
+            {
+                throw new IOException("Rhino could not create the asset layer " + name);
+            }
+            return layer;
+        }
+
+        private sealed record MaterialBinding(ObjectMaterialSource Source, Guid MaterialId, Guid RenderId);
+
+        private static MaterialBinding GetBinding(File3dm model, ObjectAttributes attributes, HashSet<Guid> renderIds)
+        {
+            var source = attributes.MaterialSource;
+            if (source != ObjectMaterialSource.MaterialFromObject || attributes.MaterialIndex == DefaultMaterialIndex)
+            {
+                return new MaterialBinding(source, Guid.Empty, Guid.Empty);
+            }
+
+            // The file material index points to the same render content, including its texture tree.
+            var material = model.AllMaterials.FindIndex(attributes.MaterialIndex);
+            if (material == null)
+            {
+                throw new ArgumentException("Missing material for object " + attributes.ObjectId);
+            }
+            var renderId = material.RenderMaterialInstanceId;
+            return new MaterialBinding(source, material.Id, renderIds.Contains(renderId) ? renderId : Guid.Empty);
+        }
+
+        private static void VerifyNormalization(File3dm model, Dictionary<Guid, MaterialBinding> bindings)
+        {
+            var parent = model.AllLayers.FindName(AssetLayer, Guid.Empty);
+            var target = parent == null ? null : model.AllLayers.FindName(Asset3dLayer, parent.Id);
+            if (target == null || model.Objects.Count != bindings.Count)
+            {
+                throw new IOException("The normalized 3DM lost the asset layer or object count.");
+            }
+
+            var renderIds = model.RenderMaterials.Select(material => material.Id).ToHashSet();
+            foreach (var item in model.Objects)
+            {
+                var attributes = item.Attributes;
+                if (attributes.LayerIndex != target.Index ||
+                    !bindings.TryGetValue(item.Id, out var expected) || GetBinding(model, attributes, renderIds) != expected)
+                {
+                    throw new IOException("The normalized 3DM lost the layer or material for object " + item.Id);
+                }
             }
         }
 

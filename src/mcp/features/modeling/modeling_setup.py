@@ -24,24 +24,21 @@ def script(call: str) -> str:
     )
 
 
-def material_script(material, guids, apply_render_material, attach_metadata, extra_strings=None):
-    metadata = dict(extra_strings or {})
+def material_script(material, guids, attach_metadata, extra_strings):
     entries = ", ".join("{ " + json.dumps(key) + ", " + json.dumps(value, ensure_ascii=True) + " }"
-                        for key, value in metadata.items())
+                        for key, value in extra_strings.items())
     ids = ", ".join("new Guid(" + json.dumps(value) + ")" for value in guids)
     payload = recipe(material)
-    if apply_render_material:
-        payload["layer_settings"] = modeling_policy.material_layer(material)
+    payload["layer_settings"] = modeling_policy.material_layer(material)
     return script(f"ModelingMaterials.Apply(doc, {literal(payload)}, new Guid[] {{ {ids} }}, "
-                  f"new Dictionary<string, string> {{ {entries} }}, "
-                  f"{str(apply_render_material).lower()}, {str(attach_metadata).lower()})")
+                  f"new Dictionary<string, string> {{ {entries} }}, {str(attach_metadata).lower()})")
 
 
-def dispatch(code, send, timeout=60.0, *, require_material_layer=False):
+def dispatch(code, send, timeout=60.0):
     """Require the explicit-only Bridge contract before one mutation dispatch."""
     dispatched = False
     try:
-        problem = check_bridge(send, require_assignment=True, require_material_layer=require_material_layer)
+        problem = check_bridge(send, require_assignment=True, require_material_layer=True)
         if problem:
             return problem
         dispatched = True
@@ -64,9 +61,9 @@ def check_bridge(send, *, require_assignment=False, require_material_layer=False
         if context.get("capabilities", {}).get("modeling_materials") != 2:
             return {"status": "error", "error_code": "unsupported_materials", "mutation_state": "not_started",
                     "message": 'Load the updated Bridge (modeling_materials=2) before editing materials or layers.'}
-        if require_assignment and context.get("capabilities", {}).get("material_assignment_metadata") != 2:
+        if require_assignment and context.get("capabilities", {}).get("material_assignment_metadata") != 3:
             return {"status": "error", "error_code": "unsupported_material_assignment_metadata", "mutation_state": "not_started",
-                    "message": "Load a Bridge with material_assignment_metadata=2 before assigning material."}
+                    "message": "Load a Bridge with material_assignment_metadata=3 before assigning material."}
         if require_material_layer and context.get("capabilities", {}).get("material_layer_assignment") != 1:
             return {"status": "error", "error_code": "unsupported_material_layer_assignment", "mutation_state": "not_started",
                     "message": "Load the updated Bridge (material_layer_assignment=1) before assigning a material layer."}

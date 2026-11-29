@@ -26,7 +26,7 @@ _-RunPythonScript "C:\TOOL\Rhino\mcp\almond-mcp\src\mcp\features\modeling\PlanSe
 
 대상은 현재 문서의 모든 레이어에 있는 clipping이며 Worksession 참조 clipping도 포함한다. 이름·GUID·레이어를 함께 표시하고 원본 레이어를 옮기지 않는다. 도면은 WorldXY와 평행하며 지정 배치점의 Z를 유지한다. 기본 원점과 PDF는 Z=0이다. 저장되지 않은 원본 모델을 자동 저장하지 않는다. 도면 변경은 실행 단위 Undo이며 외부 PDF/3dm 파일은 Undo로 지워지지 않는다. 상세 속성·형상 계약은 [SPEC.md](SPEC.md)에 있다.
 
-원본의 SectionStyle과 표시 속성을 해석하고, 기여 원본의 Name이 모두 같을 때만 출력 Name으로 보존한다. 기여자 중 무명이 있거나 이름이 충돌하면 출력 Name은 빈 값이다. 같은 값으로 합의된 일반 user text·지원되는 UserDictionary 값만 복사하며 충돌 항목과 원본 경로는 `report.metadata_conflicts`에서 확인한다. Create·Update는 clipping 이름을 출력의 `Floor` 또는 다른 키로 기록하지 않고, 원본의 단일·다층 Floor는 건드리지 않는다. Move는 기존 도면의 이름·Floor·기타 수동 속성을 변경하지 않는다.
+Create·Update의 선과 해치는 원본의 SectionStyle과 표시 속성을 사용한다. 출력 속성의 `ps:sources`에는 확인된 원본 GUID와 블록 인스턴스 경로를 기록한다. 새 도면에는 원본 이름·일반 분류·구법·Floor를 복사하지 않는다. Move는 기존 도면의 이름·Floor·기타 수동 속성을 보존한다.
 
 ## 에이전트에서 사용
 
@@ -45,7 +45,7 @@ _-RunPythonScript "C:\TOOL\Rhino\mcp\almond-mcp\src\mcp\features\modeling\PlanSe
 
 예시 GUID를 활성 모델이나 현재 Worksession에 첨부한 파일의 클리핑 GUID로 교체한다. 지원 작업은 모델 공간의 Create·Update·Move다. Update는 기존 도면과 같은 클리핑 GUID를 사용하고 points를 생략한다. Move는 요청한 모든 클리핑 GUID의 points를 지정한다. Move를 마친 위치는 이후 Update에 사용된다. PDF·Files는 Rhino에서 스크립트를 직접 실행해 이용한다. 도면을 Layout Detail로 구성한 뒤 `capture_04-defined_view` tool로 용지를 캡처할 수 있다.
 
-`include_attachments=true`는 호출 시 Worksession에 실제로 첨부된 모델에서 형상을 가져온다. 필요한 파일을 먼저 첨부한다. Create에서 생략하거나 false를 전달하면 활성 모델의 형상만 계산한다. Update에서 생략하면 이전 도면의 선택을 유지하며, 범위를 바꾸려면 true 또는 false를 지정한다. 이전 버전의 도면은 활성 모델만 사용한 것으로 처리한다. 첨부 clipping은 활성 모델만 계산하는 경우에도 절단 기준으로 사용할 수 있다. 새 계산 결과가 비어 있으면 Update는 기존 도면을 빈 결과로 교체하며 `object_ids`는 빈 목록이다.
+`include_attachments=true`는 호출 시 Worksession에 실제로 첨부된 모델에서 형상을 가져온다. 필요한 파일을 먼저 첨부한다. Create에서 생략하거나 false를 전달하면 활성 모델의 형상만 계산한다. Update에서 생략하면 이전 도면의 선택을 유지하며, 범위를 바꾸려면 true 또는 false를 지정한다. 이전 버전의 도면은 활성 모델만 사용한 것으로 처리한다. 첨부 clipping은 활성 모델만 계산하는 경우에도 절단 기준으로 사용할 수 있다. 정상 계산 결과가 비어 있으면 Update는 선택한 clipping의 기존 자동 생성 도면을 제거하고 빈 `object_ids`를 반환한다. 추출·추가·교체에 실패하면 이전 도면을 보존하거나 복구한다.
 
 좌표는 현재 문서 단위이며 clipping 원점의 **새 절대 위치**다. GUID별 `[x,y]`(Z=0) 또는 `[x,y,z]`를 전달한다. Update는 저장된 높이를 유지한다. clipping 평면의 로컬 `(u,v)`는 배치점 `(Tx,Ty,Tz)`에 대해 `(Tx+u,Ty-v,Tz)`로 옮겨진다. 비수평 단면의 상하는 clipping의 로컬 Y 방향에 달려 있다. GUID 전체를 먼저 검증하며 중복 GUID는 한 번만 처리한다. Create의 좌표 생략은 기존 draft_plane 또는 원점 배치이므로 여러 도면이 겹치지 않도록 필요한 위치를 지정한다.
 
@@ -59,7 +59,7 @@ _-RunPythonScript "C:\TOOL\Rhino\mcp\almond-mcp\src\mcp\features\modeling\PlanSe
 
 ## 개발 검사
 
-리포 루트에서 [오프라인 실행기](../../../../rhp/tests/README.md)를 호출한다. PlanSection Update에서 기존 JSON과 typed 배치가 일치하면 저장 높이를 유지하고, 충돌하면 바꾸기 전에 오류를 반환하는지 확인한다.
+리포 루트에서 [오프라인 실행기](../../../../rhp/tests/README.md)를 호출한다. Create·Update·Move의 오프라인 검사는 최종 원본 참조, 저장 배치와 수동 속성 보존, 정상 빈 결과, 교체 오류 복구를 확인한다.
 
 ```powershell
 ./src/rhp/run_tests.ps1 -Development

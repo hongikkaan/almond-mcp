@@ -1,4 +1,6 @@
+from contextlib import closing
 import json
+import sqlite3
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -48,6 +50,7 @@ def test_cantilever_report(tmp_path, call_tool):
     assert result["results"]["max_deflection_mm"] == pytest.approx(expected_mm, abs=0.0005)
     assert result["supports"][0]["sls"]["Fz"] == pytest.approx(tip_load_kn)
     assert result["members"][0]["source_guids"] == [BEAM_ID]
+    assert isinstance(result["run_id"], int)
 
     run, = AlmondStore(database).list_validation_runs()
     assert run["result"]["passed"] is None
@@ -60,7 +63,34 @@ def test_cantilever_report(tmp_path, call_tool):
     report = tmp_path / "cantilever.md"
     _, output = call_tool(analysis_server(database, unavailable_bridge), EXPORT, path=str(report))
     assert output["status"] == "success" and output["runs"] == 1
-    assert "native (INDICATIVE)" in report.read_text(encoding="utf-8")
+    assert f"### Run {result['run_id']} — canopy, native (INDICATIVE)" in report.read_text(encoding="utf-8")
+
+    second_load_kn = 3.0
+    _, second = call_tool(analysis_server(database, bridge), VALIDATE, guids=[BEAM_ID],
+                          engine="native", load_kn=second_load_kn, material="Concrete", self_weight=False,
+                          stability="off", structure_type="canopy", detail=True)
+    assert second["run_id"] > result["run_id"]
+    assert second["supports"][0]["sls"]["Fz"] == pytest.approx(second_load_kn)
+
+    export_server = analysis_server(database, unavailable_bridge)
+    for wanted, load_kn, other in ((result, tip_load_kn, second), (second, second_load_kn, result)):
+        _, output = call_tool(export_server, EXPORT, path=str(report), run_id=wanted["run_id"])
+        assert output["status"] == "success" and output["runs"] == 1
+        markdown = report.read_text(encoding="utf-8")
+        assert f"### Run {wanted['run_id']} —" in markdown
+        assert f"### Run {other['run_id']} —" not in markdown
+        assert f"load {load_kn:.1f} kN" in markdown
+
+    _, output = call_tool(export_server, EXPORT, path=str(report), limit=1)
+    assert output["status"] == "success" and output["runs"] == 1
+    latest = report.read_text(encoding="utf-8")
+    assert f"### Run {second['run_id']} —" in latest
+    assert f"### Run {result['run_id']} —" not in latest
+
+    missing_id = second["run_id"] + 1
+    _, output = call_tool(export_server, EXPORT, path=str(report), run_id=missing_id)
+    assert output["status"] == "error" and str(missing_id) in output["message"]
+    assert report.read_text(encoding="utf-8") == latest
 
 
 @pytest.mark.parametrize(
@@ -101,9 +131,35 @@ def test_invalid_model_has_no_run(tmp_path, call_tool):
     server = analysis_server(database, bridge)
     _, result = call_tool(server, VALIDATE, guids=[BEAM_ID], engine="native")
     assert result["status"] == "error"
+    assert "run_id" not in result
     assert AlmondStore(database).list_validation_runs() == []
     report = tmp_path / "invalid.md"
     assert call_tool(server, EXPORT, path=str(report))[1]["status"] == "error"
+    assert not report.exists()
+
+
+def test_failed_history_write_has_no_run_id(tmp_path, call_tool):
+    database = tmp_path / "project.sqlite3"
+
+    def bridge(raw, **_options):
+        assert json.loads(raw)["type"] == "validate"
+        return json.dumps({"status": "indicative", "run_id": 42})
+
+    server = analysis_server(database, bridge)
+    # Force the real store to reject the write after analysis completes.
+    with closing(sqlite3.connect(database)) as connection, connection:
+        connection.execute("""
+            CREATE TRIGGER reject_validation_run BEFORE INSERT ON validation_runs
+            BEGIN SELECT RAISE(ABORT, 'History unavailable'); END
+        """)
+
+    _, result = call_tool(server, VALIDATE, guids=[BEAM_ID], engine="karamba")
+    assert result["status"] == "indicative"
+    assert "run_id" not in result
+
+    report = tmp_path / "unstored.md"
+    _, output = call_tool(server, EXPORT, path=str(report))
+    assert output["status"] == "error"
     assert not report.exists()
 
 

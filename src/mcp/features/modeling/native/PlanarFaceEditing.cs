@@ -17,12 +17,21 @@ namespace RhinoAlmondBridge
         // ON_UserStringList class ID from OpenNURBS opennurbs_userdata.cpp.
         private static readonly Guid UserStringListId = new Guid("CE28DE29-F4C5-4FAA-A50A-C3A6849B6329");
 
+        private const int MaxEdits = 32;
+        private const string StaleFace =
+            "이전 상태에서 조회한 면을 입력해 이 항목을 적용하지 않았습니다. 조작할 면을 다시 조회하세요.";
+        private const string PreparationFailed = "face_edit_batch_preparation_failed";
+        private const string StaleBatch = "face_edit_batch_stale";
+        private const string ReplacementFailed = "face_edit_batch_replace_failed";
+
+        private enum PreparePolicy { Stop, Skip }
+
         private sealed class PreparedEdit : IDisposable
         {
             internal Guid Id;
             internal uint BeforeCrc;
+            internal uint AfterCrc;
             internal Brep Replacement;
-            internal Dictionary<string, object> Result;
             public void Dispose() => Replacement?.Dispose();
         }
 
@@ -39,151 +48,186 @@ namespace RhinoAlmondBridge
                 throw new ArgumentException("The active editor's Replace/Undo/save/cancel contract is not yet verified for face edits. Working-object observation alone does not authorize document-level replacement.");
         }
 
-        public static JObject Handle(RhinoDoc doc, JObject request)
-        {
-            bool started = false;
-            try
-            {
-                // Observe before entering our Undo scope; observation rejects any active record.
-                // Handle and ExecuteAction run synchronously on the same Rhino UI thread.
-                ValidateTarget(doc, request);
-                started = true;
-                return JObject.FromObject(new ScriptExecutor().ExecuteAction(doc, () => ApplyCore(doc, request)));
-            }
-            catch (Exception error)
-            {
-                return new JObject { ["status"] = "error", ["error_code"] = "face_edit_error", ["message"] = error.Message,
-                    ["mutation_state"] = started ? "unknown" : "not_started", ["requires_reconciliation"] = started };
-            }
-        }
-
-        private static Dictionary<string, object> ApplyCore(RhinoDoc doc, JObject request)
-        {
-            using (var prepared = Prepare(doc, request))
-            {
-                if (!doc.Objects.Replace(prepared.Id, prepared.Replacement))
-                    throw new InvalidOperationException("Rhino did not replace the target Brep.");
-                return prepared.Result;
-            }
-        }
-
         public static JObject HandleBatch(RhinoDoc doc, JObject request)
         {
             bool started = false;
             try
             {
+                // Check the bound document before opening our own Undo record.
                 ValidateTarget(doc, request);
-                if (!(request["edits"] is JArray edits) || edits.Count < 1 || edits.Count > 32 || edits.Any(t => !(t is JObject)))
-                    throw new ArgumentException("edits must contain 1..32 face-edit objects.");
+                if (request["stop_on_prepare_error"]?.Type != JTokenType.Boolean)
+                {
+                    throw new ArgumentException("An explicit stop_on_prepare_error boolean is required.");
+                }
+                var policy = (bool)request["stop_on_prepare_error"] ? PreparePolicy.Stop : PreparePolicy.Skip;
+                if (!(request["edits"] is JArray edits) || edits.Count < 1 || edits.Count > MaxEdits ||
+                    edits.Any(item => !(item is JObject)))
+                {
+                    throw new ArgumentException($"edits must contain 1..{MaxEdits} face-edit objects.");
+                }
+
                 var ids = new HashSet<Guid>();
                 foreach (JObject item in edits)
                 {
                     if (!Guid.TryParse((string)item["object_id"], out var id) || id == Guid.Empty || !ids.Add(id))
-                        throw new ArgumentException("Each batch item must target a distinct nonempty object GUID; observe changed faces before another edit of the same object.");
+                    {
+                        throw new ArgumentException("Each batch item must target a distinct nonempty object GUID.");
+                    }
                     if (item.Properties().Any(p => p.Name != "object_id" && p.Name != "face_index" &&
                         p.Name != "expected_geometry_crc" && p.Name != "translation"))
+                    {
                         throw new ArgumentException("Batch items accept object_id, face_index, expected_geometry_crc and translation only.");
+                    }
                 }
-                started = true;
-                var response = JObject.FromObject(new ScriptExecutor().ExecuteAction(doc, () => ApplyBatch(doc, edits)));
-                if ((string)response["result"]?["status"] == "error")
+
+                var response = JObject.FromObject(new ScriptExecutor().ExecuteAction(doc, () =>
+                {
+                    started = true;
+                    return ApplyBatch(doc, edits, policy);
+                }));
+                if ((string)response["status"] != "success" || response["result_error"] != null)
+                {
+                    response["mutation_state"] = started ? "unknown" : "not_started";
+                }
+                else if ((string)response["result"]?["error_code"] is string errorCode)
                 {
                     response["status"] = "error";
-                    foreach (string key in new[] { "error_code", "message", "mutation_state", "requires_reconciliation" })
-                        response[key] = response["result"][key]?.DeepClone();
-                }
-                else if ((string)response["status"] != "success" || response["result_error"]?.Type == JTokenType.String)
-                {
-                    response["mutation_state"] = "unknown";
-                    response["requires_reconciliation"] = true;
+                    response["error_code"] = errorCode;
                 }
                 return response;
             }
             catch (Exception error)
             {
-                return new JObject { ["status"] = "error", ["error_code"] = "face_edit_batch_error", ["message"] = error.Message,
-                    ["mutation_state"] = started ? "unknown" : "not_started", ["requires_reconciliation"] = started };
+                return new JObject {
+                    ["status"] = "error", ["error_code"] = "face_edit_batch_error", ["message"] = error.Message,
+                    ["mutation_state"] = started ? "unknown" : "not_started"
+                };
             }
         }
 
-        private static Dictionary<string, object> ApplyBatch(RhinoDoc doc, JArray edits)
+        private static object ApplyBatch(RhinoDoc doc, JArray edits, PreparePolicy policy)
         {
-            var prepared = new List<PreparedEdit>();
+            var prepared = new PreparedEdit[edits.Count];
             var items = edits.Select(item => new Dictionary<string, object> {
-                ["object_id"] = (string)item["object_id"], ["status"] = "not_attempted", ["edited"] = false
+                ["object_id"] = Guid.Parse((string)item["object_id"]).ToString("D"), ["status"] = "not_attempted",
+                ["reason"] = "다른 항목의 실패로 이 객체의 교체를 시도하지 않았습니다."
             }).ToArray();
-            var result = new Dictionary<string, object> {
-                ["status"] = "success", ["complete"] = false, ["requested_count"] = edits.Count,
-                ["applied_count"] = 0, ["mutation_state"] = "not_started", ["items"] = items
-            };
-            Dictionary<string, object> Fail(string code, string message, bool uncertain = false)
-            {
-                int count = items.Count(item => item["edited"] is bool value && value);
-                result["status"] = "error"; result["error_code"] = code; result["message"] = message;
-                result["applied_count"] = count;
-                result["mutation_state"] = uncertain ? "unknown" : count == edits.Count ? "applied" : count > 0 ? "partial" : "not_started";
-                result["requires_reconciliation"] = uncertain;
-                return result;
-            }
+            string errorCode = null;
+
             try
             {
                 for (int i = 0; i < edits.Count; i++)
                 {
-                    try { prepared.Add(Prepare(doc, (JObject)edits[i])); }
-                    catch (Exception error)
-                    {
-                        items[i]["status"] = "rejected"; items[i]["stage"] = "prepare"; items[i]["message"] = error.Message;
-                        return Fail("face_edit_batch_preparation_failed", "No objects were replaced: " + error.Message);
-                    }
-                }
-                // All detached results are ready before the first replacement. The single Undo
-                // record is user recovery, not a claim of automatic rollback on later failure.
-                for (int i = 0; i < prepared.Count; i++)
-                {
-                    var edit = prepared[i];
-                    var current = doc.Objects.FindId(edit.Id);
-                    if (current == null || current.Geometry.DataCRC(0) != edit.BeforeCrc)
-                    {
-                        items[i]["status"] = "rejected"; items[i]["stage"] = "recheck";
-                        return Fail("face_edit_batch_stale", "A target changed before batch replacement; no objects were replaced.");
-                    }
-                }
-                for (int i = 0; i < prepared.Count; i++)
-                {
-                    var edit = prepared[i];
                     try
                     {
-                        var current = doc.Objects.FindId(edit.Id);
-                        if (current == null || current.Geometry.DataCRC(0) != edit.BeforeCrc)
-                            throw new InvalidOperationException("The target changed during batch replacement.");
-                        if (!doc.Objects.Replace(edit.Id, edit.Replacement))
-                            throw new InvalidOperationException("Rhino did not replace the target Brep.");
-                        items[i] = edit.Result;
-                        items[i]["status"] = "applied";
+                        prepared[i] = Prepare(doc, (JObject)edits[i]);
                     }
                     catch (Exception error)
                     {
-                        bool unknown = true;
-                        try
+                        items[i]["status"] = "rejected";
+                        items[i]["reason"] = error.Message;
+                        errorCode = PreparationFailed;
+                        if (policy == PreparePolicy.Stop)
                         {
-                            var actual = doc.Objects.FindId(edit.Id);
-                            uint? crc = actual?.Geometry.DataCRC(0);
-                            if (crc == edit.BeforeCrc) { items[i]["status"] = "failed"; unknown = false; }
-                            else if (crc == (uint)edit.Result["geometry_crc"])
-                            {
-                                items[i] = edit.Result; items[i]["status"] = "applied"; unknown = false;
-                            }
-                            else { items[i]["status"] = "unknown"; items[i]["edited"] = null; }
+                            return new { error_code = errorCode, items };
                         }
-                        catch { items[i]["status"] = "unknown"; items[i]["edited"] = null; }
-                        items[i]["stage"] = "replace"; items[i]["message"] = error.Message;
-                        return Fail("face_edit_batch_replace_failed", "Batch stopped; inspect item outcomes before any further edit. " + error.Message, unknown);
                     }
                 }
-                result["complete"] = true; result["applied_count"] = prepared.Count; result["mutation_state"] = "applied";
-                return result;
+
+                // Check all original CRCs before the first write, including those prepared earlier.
+                for (int i = 0; i < prepared.Length; i++)
+                {
+                    var edit = prepared[i];
+                    if (edit == null || CurrentCrc(doc, edit.Id) == edit.BeforeCrc)
+                    {
+                        continue;
+                    }
+                    edit.Dispose();
+                    prepared[i] = null;
+                    items[i]["status"] = "rejected";
+                    items[i]["reason"] = StaleFace;
+                    errorCode ??= StaleBatch;
+                    if (policy == PreparePolicy.Stop)
+                    {
+                        return new { error_code = errorCode, items };
+                    }
+                }
+
+                for (int i = 0; i < prepared.Length; i++)
+                {
+                    var edit = prepared[i];
+                    if (edit == null)
+                    {
+                        continue;
+                    }
+                    // A preceding replacement can run Rhino callbacks. Recheck immediately before each write.
+                    if (CurrentCrc(doc, edit.Id) != edit.BeforeCrc)
+                    {
+                        items[i]["status"] = "rejected";
+                        items[i]["reason"] = StaleFace;
+                        errorCode = ReplacementFailed;
+                        break;
+                    }
+                    if (!ReplaceOne(doc, edit, items[i]))
+                    {
+                        errorCode = ReplacementFailed;
+                        break;
+                    }
+                }
+                return new { error_code = errorCode, items };
             }
-            finally { foreach (var item in prepared) item.Dispose(); }
+            finally
+            {
+                foreach (var edit in prepared)
+                {
+                    edit?.Dispose();
+                }
+            }
+        }
+
+        private static uint? CurrentCrc(RhinoDoc doc, Guid id)
+        {
+            return doc.Objects.FindId(id)?.Geometry?.DataCRC(0);
+        }
+
+        private static bool ReplaceOne(RhinoDoc doc, PreparedEdit edit, Dictionary<string, object> item)
+        {
+            // Confirm against the document, even when the replace call throws or reports failure.
+            string reason = "Rhino에서 객체 교체를 확인하지 못했습니다.";
+            try
+            {
+                if (!doc.Objects.Replace(edit.Id, edit.Replacement))
+                {
+                    reason = "Rhino가 대상 Brep을 교체하지 못했습니다.";
+                }
+            }
+            catch (Exception error)
+            {
+                reason = error.Message;
+            }
+
+            uint? crc = null;
+            try
+            {
+                crc = CurrentCrc(doc, edit.Id);
+            }
+            catch (Exception error)
+            {
+                reason = error.Message;
+            }
+            if (crc == edit.AfterCrc)
+            {
+                item["status"] = "applied";
+                item["edited"] = true;
+                item["previous_geometry_crc"] = edit.BeforeCrc;
+                item["geometry_crc"] = edit.AfterCrc;
+                item.Remove("reason");
+                return true;
+            }
+
+            item["status"] = crc == edit.BeforeCrc ? "failed" : "unknown";
+            item["reason"] = reason;
+            return false;
         }
 
         private static PreparedEdit Prepare(RhinoDoc doc, JObject request)
@@ -220,14 +264,18 @@ namespace RhinoAlmondBridge
                 throw new ArgumentException("Planar face editing accepts a Brep, not a converted extrusion or block definition.");
             uint beforeCrc = original.DataCRC(0);
             if (beforeCrc != expectedCrc)
-                throw new ArgumentException("Stale face reference: the object's geometry CRC changed. Observe its faces again.");
+            {
+                throw new ArgumentException(StaleFace);
+            }
             // Count includes native user data that .NET enumeration may expose only as null.
             // Reject unhandled payloads before duplication could silently discard them.
             var dictionary = (original.UserData.Find(SharedDictionaryType) as
                 Rhino.DocObjects.Custom.UserDictionary)?.Dictionary;
             int supportedData = (dictionary == null ? 0 : 1) + (original.UserData.Contains(UserStringListId) ? 1 : 0);
             if (original.UserData.Count != supportedData)
+            {
                 throw new ArgumentException("This face edit cannot preserve custom geometry user data; the original was not edited.");
+            }
             RequireSolid(original, "The original");
             if (faceIndex >= original.Faces.Count)
                 throw new ArgumentException("face_index is outside the current Brep's face collection.");
@@ -239,7 +287,7 @@ namespace RhinoAlmondBridge
                     throw new ArgumentException("Every face adjacent to the selected face must be planar.");
             if (Math.Abs(Vector3d.Multiply(plane.Normal, translation)) <= tolerance)
                 throw new ArgumentException("Translation must move the selected plane by more than the document tolerance.");
-            double volumeBefore = Volume(original);
+            VerifyVolume(original);
             using (var working = original.DuplicateBrep())
             {
                 if (working == null) throw new InvalidOperationException("Could not duplicate the target Brep.");
@@ -251,7 +299,7 @@ namespace RhinoAlmondBridge
                     RequireSolid(replacement, "The edited");
                     if (replacement.SolidOrientation != original.SolidOrientation)
                         throw new InvalidOperationException("The face edit changed the solid orientation.");
-                    double volumeAfter = Volume(replacement);
+                    VerifyVolume(replacement);
                     if (GeometryBase.GeometryEquals(original, replacement))
                         throw new InvalidOperationException("The face edit produced no geometry change.");
                     // CommonObject.UserDictionary attaches a dictionary when absent. Read only the
@@ -266,23 +314,12 @@ namespace RhinoAlmondBridge
                     uint afterCrc = replacement.DataCRC(0);
                     if (afterCrc == beforeCrc)
                         throw new InvalidOperationException("The face edit produced no distinguishable geometry change.");
-                    var current = doc.Objects.FindId(id);
-                    if (current == null || current.Geometry.DataCRC(0) != expectedCrc)
-                        throw new InvalidOperationException("The target changed during face-edit preparation.");
-                    // Replace retains the object GUID and all attributes, including group membership.
-                    // Prepare all result data before the only document mutation.
-                    // ScriptExecutor's bounded projector accepts CLR data containers, not JTokens.
-                    var result = new Dictionary<string, object>
+                    if (CurrentCrc(doc, id) != expectedCrc)
                     {
-                        ["edited"] = true, ["object_id"] = id.ToString("D"),
-                        ["previous_geometry_crc"] = beforeCrc, ["geometry_crc"] = afterCrc,
-                        ["face_index"] = faceIndex, ["translation"] = new[] { translation.X, translation.Y, translation.Z },
-                        ["volume_before"] = volumeBefore, ["volume_after"] = volumeAfter,
-                        ["face_count_before"] = original.Faces.Count, ["face_count_after"] = replacement.Faces.Count,
-                        ["units"] = doc.ModelUnitSystem.ToString(), ["tolerance"] = tolerance,
-                        ["valid"] = true, ["closed"] = true
-                    };
-                    return new PreparedEdit { Id = id, BeforeCrc = beforeCrc, Replacement = replacement, Result = result };
+                        throw new InvalidOperationException(StaleFace);
+                    }
+                    // Replace retains the object GUID and all attributes, including group membership.
+                    return new PreparedEdit { Id = id, BeforeCrc = beforeCrc, AfterCrc = afterCrc, Replacement = replacement };
                 }
                 catch { replacement?.Dispose(); throw; }
             }
@@ -310,13 +347,14 @@ namespace RhinoAlmondBridge
                 throw new ArgumentException(label + " Brep must be valid, closed and manifold.");
         }
 
-        private static double Volume(Brep brep)
+        private static void VerifyVolume(Brep brep)
         {
             using (var mass = VolumeMassProperties.Compute(brep))
             {
                 if (mass == null || !Finite(mass.Volume) || Math.Abs(mass.Volume) <= 0)
+                {
                     throw new InvalidOperationException("Could not verify a finite, positive solid volume.");
-                return Math.Abs(mass.Volume);
+                }
             }
         }
     }

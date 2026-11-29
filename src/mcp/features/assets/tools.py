@@ -1,78 +1,68 @@
 """Register asset tools and resources against the calling server's live context."""
 from almond_mcp.tool_response import error_payload
 from almond_mcp.query_output import query_output, validate_field_groups
-from almond_mcp.features.assets.output import GROUPS, project
+from almond_mcp.features.assets.output import GROUPS, project, search_record
 from almond_mcp.tool_declarations import public_tool
+from almond_mcp.public_names import public_tool_name
 
-from pydantic import StrictBool, StrictInt
 import json
 import math
 from pathlib import Path
-import struct
-import tempfile
-import uuid
+from typing import Literal
 
 from fastmcp.resources import ResourceContent, ResourceResult
 
 from almond_mcp.features.structure import asset_loads
-from almond_mcp import paths, managed_paths
+from almond_mcp import managed_paths
 from almond_mcp.features.assets import asset_passport
-from almond_mcp.features.assets import drawing_assets, drafting, preparation, model_index
+from almond_mcp.features.assets import drawing_assets, drafting, model_index
 from almond_mcp.features.assets.mutation import send_placement
 from almond_mcp.features.exchange import exchange
 from almond_mcp.features.exchange.tools import Exchange
 
 
 EXPORT_FAILURE = 'Asset files and manifest were published. Reconnect to refresh the index; do not repeat registration: {0}'
-UNKNOWN_ASSET_ID = 'No bundled drawing for this asset; generate views on demand'
+MISSING_DRAWING = 'No stored drawing for this asset'
+MIN_DRAWING_ASSET_EXTRACT = 4
 
 
 def register(mcp, context):
     """Register the existing asset API without freezing mutable server services."""
 
-    @public_tool(mcp)
-    @query_output
-    def list_drawing_assets(
-        category: str = "",
-        limit: int = 20,
-        offset: int = 0, field_groups: list[str] | None = None) -> str:
-        validate_field_groups(field_groups, GROUPS)
-        page = model_index.for_context(context).search_page(
-            category=category,
-            limit=limit,
-            offset=offset,
-        )
-        return json.dumps(project({
-            "library_id": "model_assets",
-            "purpose": "3DM models and 2D representations; legacy sources require explicit conversion",
-            **page,
-        }, field_groups))
-
-
-    @public_tool(mcp)
-    @query_output
+    @public_tool(mcp, annotations={'readOnlyHint': True, 'openWorldHint': False})
     def search_drawing_assets(
         query: str = "",
         category: str = "",
+        asset_dimension: Literal["2d", "3d", "all"] = "all",
         max_width_mm: float = 0,
         max_depth_mm: float = 0,
         max_height_mm: float = 0,
         limit: int = 10,
-        offset: int = 0, field_groups: list[str] | None = None) -> str:
-        validate_field_groups(field_groups, GROUPS)
-        return json.dumps(project(model_index.for_context(context).search_page(
-            query=query,
-            category=category,
-            max_width_mm=max_width_mm,
-            max_depth_mm=max_depth_mm,
-            max_height_mm=max_height_mm,
-            limit=limit,
-            offset=offset,
-        ), field_groups))
+        offset: int = 0,
+        asset_id: str | None = None,
+    ) -> str:
+        if asset_id is not None:
+            return json.dumps(_drawing_details(asset_id))
+
+        try:
+            page = model_index.for_context(context).search_page(
+                query=query,
+                category=category,
+                asset_dimension=asset_dimension,
+                max_width_mm=max_width_mm,
+                max_depth_mm=max_depth_mm,
+                max_height_mm=max_height_mm,
+                limit=limit,
+                offset=offset,
+            )
+        except ValueError as exc:
+            return json.dumps(error_payload(str(exc), error_code="invalid_arguments"))
+        page["assets"] = [search_record(asset) for asset in page["assets"]]
+        return json.dumps(page)
 
 
-    @public_tool(mcp)
-    @query_output
+    @public_tool(mcp, annotations={'readOnlyHint': True, 'openWorldHint': False})
+    @query_output(preserve_cross_drive_fields=managed_paths.ASSET_LIBRARY_PATHS)
     def get_drawing_asset(asset_id: str, field_groups: list[str] | None = None) -> str:
         validate_field_groups(field_groups, GROUPS)
         index = model_index.for_context(context)
@@ -82,34 +72,23 @@ def register(mcp, context):
         return json.dumps(project({"status": "success", "asset": index.public_record(asset)}, field_groups))
 
 
-    def _extract_drawing_asset(source_path: str, output_path: str) -> dict:
+    def _extract_drawing_asset(source_path: str, normalized_path: str, output_path: str) -> dict:
         rhino_context = json.loads(context._send_and_receive(b'{"type":"get_rhino_context","selection_limit":0}'))
-        if rhino_context.get("status") != "success" or rhino_context.get("capabilities", {}).get("drawing_asset_extract", 0) < 2:
-            raise ValueError('Load a Bridge with drawing_asset_extract=2 before registering or refreshing a 3DM asset')
+        version = rhino_context.get("capabilities", {}).get("drawing_asset_extract", 0)
+        if rhino_context.get("status") != "success" or version < MIN_DRAWING_ASSET_EXTRACT:
+            raise ValueError(
+                f"Load a Bridge with drawing_asset_extract >= {MIN_DRAWING_ASSET_EXTRACT} "
+                "to preserve visibility before registering or refreshing a 3DM asset"
+            )
         response = context._send_and_receive(json.dumps({"type": "drawing_asset_extract",
-            "source_path": source_path, "output_path": output_path}).encode("utf-8"), timeout=90.0)
+            "source_path": source_path, "normalized_path": normalized_path,
+            "output_path": output_path}).encode("utf-8"), timeout=90.0)
         if len(response.encode("utf-8")) > 262144:
             raise ValueError("Native extraction acknowledgement exceeds 256 KiB")
         return json.loads(response)
 
 
-    @public_tool(mcp, annotations={'destructiveHint': False, 'openWorldHint': False})
-    def prepare_drawing_asset(stage: str, source_file: str = "", job_dir: str = "",
-                              input_units: str = "", review: dict | None = None,
-                              field_groups: list[str] | None = None,
-                              include_ids: StrictBool = False, offset: StrictInt = 0,
-                              limit: StrictInt = 50) -> dict:
-        try:
-            return preparation.prepare(stage=stage, source_file=source_file, job_dir=job_dir,
-                input_units=input_units, review=review, field_groups=field_groups,
-                include_ids=include_ids, offset=offset, limit=limit,
-                sender=context._send_and_receive, execute=getattr(context, "_execute_rhinocode", None),
-                expected_model_path="")
-        except Exception as exc:
-            return error_payload(str(exc))
-
-
-    @public_tool(mcp, annotations={'destructiveHint': False, 'openWorldHint': False})
+    @public_tool(mcp, annotations={'destructiveHint': True, 'openWorldHint': False})
     def register_drawing_asset(source_3dm: str, asset_id: str, name: str,
                                category: str = "other", tags: list[str] | None = None,
                                description: str = "", source_url: str = "",
@@ -140,11 +119,14 @@ def register(mcp, context):
         return {**result, "registration_applied": True, "live_index_refreshed": True}
 
 
-    @public_tool(mcp, annotations={'destructiveHint': False, 'openWorldHint': False})
+    @public_tool(mcp, annotations={'destructiveHint': True, 'openWorldHint': False})
     def refresh_asset(asset_id: str) -> dict:
         try:
             result = drawing_assets.refresh_registered_asset(Path(context.DRAWING_LIBRARY_DIR),
                 asset_id, extract=_extract_drawing_asset)
+        except drawing_assets.PublicationUnconfirmed as exc:
+            return {"status": "error", "registration_applied": None, "requires_reconciliation": True,
+                    "error_code": "asset_publication_unconfirmed", "message": str(exc)}
         except Exception as exc:
             return {"status": "error", "registration_applied": False, "message": str(exc)}
         try:
@@ -296,7 +278,10 @@ def register(mcp, context):
             package = drafting.package_file(root, asset["drawing_package"])
             return package, registered_source(asset, root), True
         root = Path(context.DRAFTING_LIBRARY_DIR).resolve()
-        data = json.loads((root/"manifest.json").read_text(encoding="utf-8"))
+        try:
+            data = json.loads((root/"manifest.json").read_text(encoding="utf-8-sig"))
+        except FileNotFoundError:
+            return None
         record = next((a for a in data["assets"] if a["asset_id"] == asset_id), None)
         if not record:
             return None
@@ -306,88 +291,20 @@ def register(mcp, context):
         return drafting.package_file(root, record["package"]), source, False
 
 
-    @public_tool(mcp, annotations={'readOnlyHint': True, 'openWorldHint': False})
-    def get_asset_drawing(asset_id: str) -> dict:
-        drawing = registered_drawing(asset_id)
-        if not drawing:
-            return error_payload(UNKNOWN_ASSET_ID)
-        package, _, embedded = drawing
-        manifest = drafting.read_package_manifest(package)
+    def _drawing_details(asset_id: str) -> dict:
+        try:
+            drawing = registered_drawing(asset_id)
+            if not drawing:
+                return error_payload(MISSING_DRAWING)
+            package, _, embedded = drawing
+            manifest = drafting.read_package_manifest(package)
+            if manifest["source"]["asset_id"] != asset_id:
+                raise ValueError("Drawing manifest identifies a different asset")
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            return error_payload(f"Cannot read the stored drawing: {exc}", error_code="invalid_drawing_package")
         resource = "drawing" if embedded else "assets"
         return {"status": "success", "package_dir": managed_paths.relative_path(str(package), preserve_cross_drive=True),
-                "manifest": manifest, "plan_svg_uri": f"almond://{resource}/{asset_id}/drawing/plan/50"}
-
-
-    @public_tool(mcp, annotations={'readOnlyHint': False, 'destructiveHint': False, 'openWorldHint': False})
-    def generate_asset_drawing_views(asset_id: str = "", source_glb: str = "",
-                                     input_units: str = "", up_axis: str = "y",
-                                     scales: list[int] | None = None,
-                                     source_references: list[dict] | None = None) -> dict:
-        try:
-            if bool(asset_id) == bool(source_glb):
-                raise ValueError('Choose exactly one asset_id or source_glb')
-            source_record = None
-            if asset_id:
-                asset = model_index.for_context(context).get(asset_id)
-                if not asset:
-                    raise ValueError("Unknown model asset ID")
-                if asset.get("source_only"):
-                    raise ValueError("Prepare and register this legacy source as a 3DM before generating model views")
-                model = Path(asset["_resolved_file"])
-                if model.suffix.lower() != ".3dm":
-                    raise ValueError("Projection generation requires a 3DM model asset")
-                if drafting.sha(model.read_bytes()) != asset["sha256"]:
-                    raise ValueError("Source model changed; asset_08-refresh tool updates its registered measurements and drawings")
-                source_record = asset.get("source", {})
-                name, units, up = asset["product"], "mm", "z"
-            else:
-                model = Path(source_glb)
-                if not model.is_absolute() or model.suffix.lower() != ".glb":
-                    raise ValueError("Custom source must be an absolute .glb path")
-                if model.stat().st_size > 100_000_000:
-                    raise ValueError("GLB exceeds 100 MB limit")
-                name, units, up = model.stem, input_units, up_axis
-                asset_id = "custom-" + drafting.sha(model.read_bytes())[:16].lower()
-                source_record = {"evidence_status": "user_supplied_mesh", "generation_history": "not_supplied"}
-            output = paths.user_data_dir()/"drawing-runs"/str(uuid.uuid4())
-            if model.suffix.lower() == ".3dm":
-                output.parent.mkdir(parents=True, exist_ok=True)
-                with tempfile.TemporaryDirectory(prefix=".extract-", dir=output.parent) as temporary:
-                    triangles, _, _ = drawing_assets._native_triangles(model, Path(temporary) / "triangles.json", _extract_drawing_asset)
-                    return drafting.create_package(model, output, asset_id=asset_id, name=name,
-                        units="mm", up_axis="z", triangles_mm=triangles,
-                        scales=[50, 100] if scales is None else scales,
-                        references=source_references or [], source_record=source_record)
-            return drafting.create_package(model, output, asset_id=asset_id, name=name,
-                units=units, up_axis=up, scales=[50, 100] if scales is None else scales,
-                references=source_references or [], source_record=source_record)
-        except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error) as exc:
-            return error_payload(str(exc))
-
-
-    @public_tool(mcp, annotations={'readOnlyHint': True, 'openWorldHint': False})
-    def audit_asset_drawing(package_dir: str, source_glb: str = "") -> dict:
-        try:
-            from almond_mcp.managed_paths import drawing_package_path
-            package = drawing_package_path(package_dir, library_roots=[
-                paths.user_data_dir() / "drawing-runs", Path(context.DRAWING_LIBRARY_DIR),
-                Path(context.GENERATED_LIBRARY_DIR), Path(context.DRAFTING_LIBRARY_DIR)])
-            manifest = drafting.read_package_manifest(package)
-            source = Path(source_glb) if source_glb else None
-            if source is not None and not source.is_absolute():
-                raise ValueError("Supply an absolute source GLB path")
-            if source is None:
-                meta = manifest["source"]
-                source_format = "." + meta.get("source_format", "glb")
-                for index, root in ((context.drawing_asset_indexer, context.DRAWING_LIBRARY_DIR),
-                                    (context.generated_asset_indexer, context.GENERATED_LIBRARY_DIR)):
-                    asset = index.get(meta["asset_id"])
-                    if asset and Path(asset["file"]).suffix.lower() == source_format:
-                        source = registered_source(asset, root)
-                        break
-            return drafting.audit_package(package, source)
-        except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error) as exc:
-            return error_payload(str(exc))
+                "manifest": manifest, "plan_svg_uri": f"almond://{resource}/{asset_id}/drawing/plan/{drafting.PLAN_SCALE}"}
 
 
     @mcp.resource("almond://assets/{asset_id}/sources", mime_type="application/json")
@@ -401,7 +318,7 @@ def register(mcp, context):
             raise ValueError("Unknown bundled view or scale")
         drawing = registered_drawing(asset_id)
         if not drawing:
-            raise ValueError(UNKNOWN_ASSET_ID)
+            raise ValueError(MISSING_DRAWING)
         package, source, _ = drawing
         content = drafting.read_verified_svg(package, asset_id, view, int(scale), source)
         return ResourceResult([ResourceContent(content.decode("utf-8"), mime_type="image/svg+xml")])
@@ -456,16 +373,26 @@ def register(mcp, context):
         z: float = 0,
         rotation_degrees: float = 0,
         scale: float = 1,
+        floor: str | None = None,
     ) -> str:
         asset = model_index.for_context(context).get(asset_id)
         if not asset:
             return json.dumps(error_payload(f"Unknown drawing asset_id: {asset_id}"))
         if asset.get("source_only"):
             return json.dumps({"status": "error", "error_code": "asset_needs_conversion",
-                "mutation_state": "not_started", "next_tool": "asset_07-prepare",
-                "message": "Prepare and register this source as a 3DM before placement; preserve its asset_id."})
+                "mutation_state": "not_started", "conversion_target": asset["conversion_target"],
+                "message": "Convert this source to 3DM, then use "
+                           f"{public_tool_name('register_drawing_asset')} tool with the same asset_id before placement."})
         if not asset.get("file_available"):
             return json.dumps(error_payload(f"Drawing asset file is missing for {asset_id}."))
+        is_model = asset["asset_dimension"] == "3d"
+        if is_model and floor is None:
+            return json.dumps({"status": "error", "error_code": "asset_floor_required",
+                "mutation_state": "not_started", "message": 'Provide floor for a 3D model asset. Use "" for an empty floor.'})
+        if not is_model and floor is not None:
+            return json.dumps({"status": "error", "error_code": "asset_floor_not_applicable",
+                "mutation_state": "not_started", "message": "Omit floor when placing a 2D asset."})
+
         numeric_values = [x, y, z, rotation_degrees, scale]
         if not all(
             isinstance(value, (int, float))
@@ -476,25 +403,35 @@ def register(mcp, context):
             return json.dumps(error_payload("Placement values must be finite numbers."))
         if scale <= 0 or scale > 100:
             return json.dumps(error_payload("scale must be greater than 0 and no more than 100."))
-        if Path(asset["_resolved_file"]).suffix.lower() == ".3dm":
+        if is_model:
             try:
                 observed = json.loads(context._send_and_receive(b'{"type":"get_rhino_context","sections":[],"selection_limit":0}'))
-                if observed.get("status") != "success" or observed.get("capabilities", {}).get("drawing_asset_linked", 0) < 1:
+                capabilities = observed.get("capabilities", {})
+                if observed.get("status") != "success" or capabilities.get("drawing_asset_linked", 0) < 1:
                     return json.dumps({"status": "error", "error_code": "linked_asset_unsupported", "mutation_state": "not_started",
                         "message": "Load a Bridge with drawing_asset_linked=1 before placing a 3DM model asset."})
+                if capabilities.get("drawing_asset_instance_floor", 0) < 1:
+                    return json.dumps({"status": "error", "error_code": "asset_floor_unsupported", "mutation_state": "not_started",
+                        "message": "Load a Bridge with 3D asset instance Floor support before placement."})
             except Exception as exc:
                 return json.dumps({"status": "error", "error_code": "linked_asset_not_started", "mutation_state": "not_started", "message": str(exc)})
 
-        return json.dumps(send_placement(
+        result = send_placement(
             context._send_and_receive, asset_id=asset_id, asset=asset, position=(x, y, z),
             rotation_degrees=rotation_degrees, scale=scale, library_id="model_assets",
-            action="Drawing asset placement",
+            action="Drawing asset placement", floor=floor,
             extra_metadata={
                 "warehouse_url": asset.get("warehouse_url"),
                 "match_status": asset.get("match_status"),
                 "sha256": asset.get("sha256"),
             },
-        ))
+        )
+        if result.get("error_code") == "asset_needs_refresh" and result.get("mutation_state") == "not_started":
+            result["next_tool"] = public_tool_name("refresh_asset")
+            # Older loaded plugins still name the private handler in their error.
+            if "message" in result:
+                result["message"] = result["message"].replace("refresh_asset(asset_id)", result["next_tool"] + " tool")
+        return json.dumps(result)
 
 
     def place_asset(
@@ -550,28 +487,14 @@ def register(mcp, context):
         return json.dumps(result)
 
 
-    @public_tool(mcp)
-    @query_output
-    def search_asset_repository(query: str = "", kind: str = "all", drawing_ready: bool = False, limit: int = 20, field_groups: list[str] | None = None) -> dict:
-        validate_field_groups(field_groups, GROUPS)
-        try:
-            result = asset_repository(include_drawing_files=False).search(query, kind, drawing_ready, limit)
-            # The archive owns its HTTP record IDs; MCP uses the library lookup key.
-            for asset in result["assets"]:
-                asset["asset_id"] = asset.pop("id")
-            return project(result, field_groups)
-        except ValueError as exc:
-            return project(error_payload(str(exc)), field_groups)
-
-
-    def asset_repository(*, include_drawing_files=True):
+    def asset_repository():
         from almond_mcp.features.assets.asset_repository import AssetRepository
 
         return AssetRepository({
             "drawing": Path(context.DRAWING_LIBRARY_DIR),
             "drafting": Path(context.DRAFTING_LIBRARY_DIR),
             "generated": Path(context.GENERATED_LIBRARY_DIR),
-        }, model_index=model_index.for_context(context), include_drawing_files=include_drawing_files)
+        }, model_index=model_index.for_context(context))
 
     @mcp.resource("almond://repository/{asset_id}")
     def repository_asset_resource(asset_id: str) -> str:
@@ -594,11 +517,9 @@ def register(mcp, context):
 
 
     return {
-        "list_drawing_assets": list_drawing_assets,
         "search_drawing_assets": search_drawing_assets,
         "get_drawing_asset": get_drawing_asset,
         "_extract_drawing_asset": _extract_drawing_asset,
-        "prepare_drawing_asset": prepare_drawing_asset,
         "register_drawing_asset": register_drawing_asset,
         "refresh_asset": refresh_asset,
         "list_assets": list_assets,
@@ -607,9 +528,6 @@ def register(mcp, context):
         "get_asset_passport": get_asset_passport,
         "evaluate_asset_fit": evaluate_asset_fit,
         "get_asset_sources": get_asset_sources,
-        "get_asset_drawing": get_asset_drawing,
-        "generate_asset_drawing_views": generate_asset_drawing_views,
-        "audit_asset_drawing": audit_asset_drawing,
         "generation_sources_resource": generation_sources_resource,
         "asset_drawing_resource": asset_drawing_resource,
         "drawing_asset_view_resource": drawing_asset_view_resource,
@@ -619,6 +537,5 @@ def register(mcp, context):
         "get_asset": get_asset,
         "place_drawing_asset": place_drawing_asset,
         "place_asset": place_asset,
-        "search_asset_repository": search_asset_repository,
         "repository_asset_resource": repository_asset_resource,
     }

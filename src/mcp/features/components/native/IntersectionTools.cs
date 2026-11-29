@@ -159,11 +159,20 @@ namespace RhinoAlmondBridge
                 IntersectionAnalysis.Scope sk = null, st = null;
                 try
                 {
-                    var keep = IntersectionAnalysis.ResolveHandle(doc, request["keep"] as JObject, out sk);
-                    var trim = IntersectionAnalysis.ResolveHandle(doc, request["trim"] as JObject, out st);
-                    ValidatePair(doc, keep, trim, (string)request["pair_state"]);
-                    if (keep.Path.Length != 0 || trim.Path.Length != 0 || keep.Geometry is InstanceReferenceGeometry || trim.Geometry is InstanceReferenceGeometry)
-                        throw new ArgumentException("Automatic subtraction of block or linked-source members is not supported. Their occurrence can be inspected without editing the definition.");
+                    var keepHandle = request["keep"] as JObject;
+                    var trimHandle = request["trim"] as JObject;
+                    var keep = IntersectionAnalysis.ResolveHandle(doc, keepHandle, out sk);
+                    var trim = IntersectionAnalysis.ResolveHandle(doc, trimHandle, out st);
+                    string pairState = (string)request["pair_state"];
+                    if (String.IsNullOrEmpty(pairState))
+                    {
+                        throw new ArgumentException("A current pair_state is required before subtraction.");
+                    }
+                    ValidatePair(doc, keep, trim, pairState);
+                    if (trim.Path.Length != 0 || trim.Geometry is InstanceReferenceGeometry)
+                    {
+                        throw new ArgumentException("The trim target must be an ordinary document solid. Block occurrences can only be cutters.");
+                    }
                     if (!keep.Supported || !trim.Supported) throw new ArgumentException("Both operands must be supported closed solids.");
                     var target = doc.Objects.FindId(trim.RootId);
                     RequireEditable(doc, target);
@@ -207,30 +216,85 @@ namespace RhinoAlmondBridge
                         // Compute and validate before entering the mutation boundary. A single Replace retains
                         // the object ID, document attributes and group membership.
                         started = true;
-                        return JObject.FromObject(new ScriptExecutor().ExecuteAction(doc, () =>
+                        var response = JObject.FromObject(new ScriptExecutor().ExecuteAction(doc, () =>
                         {
+                            // A definition member's CRC alone cannot detect a moved block or nested occurrence.
+                            CheckCurrentPair(doc, keepHandle, trimHandle, keep, trim);
                             var current = doc.Objects.FindId(trim.RootId);
-                            if (current == null || current.Geometry.DataCRC(0) != before ||
-                                doc.Objects.FindId(keep.RootId)?.Geometry.DataCRC(0) != keep.Info.Value<uint>("geometry_crc"))
-                                throw new InvalidOperationException("An operand changed before subtraction was applied.");
                             RequireEditable(doc, current);
                             var result = new Dictionary<string, object> {
                                 ["edited"] = true, ["keep_id"] = keep.RootId.ToString("D"), ["trim_id"] = trim.RootId.ToString("D"),
-                                ["previous_geometry_crc"] = before, ["geometry_crc"] = after,
+                                ["previous_geometry_crc"] = before,
                                 ["operation"] = "subtract_keep_from_trim", ["geometry_kind"] = replacement.GetType().Name,
                                 ["object_id_preserved"] = true
                             };
                             bool replaced = replacement is Mesh mesh ? doc.Objects.Replace(trim.RootId, mesh)
                                 : doc.Objects.Replace(trim.RootId, (Brep)replacement);
                             if (!replaced) throw new InvalidOperationException("Rhino did not replace the trimmed object.");
+                            uint? written = doc.Objects.FindId(trim.RootId)?.Geometry.DataCRC(0);
+                            if (written != after)
+                            {
+                                throw new InvalidOperationException("The changed document geometry could not be confirmed.");
+                            }
+                            result["geometry_crc"] = written.Value;
                             Clear(doc);
                             return result;
                         }));
+                        if ((string)response["status"] == "success" && response["result"] is JObject receipt)
+                        {
+                            Recheck(doc, keepHandle, trimHandle, keep, receipt, response);
+                        }
+                        return response;
                     }
                 }
                 finally { sk?.Dispose(); st?.Dispose(); }
             }
             catch (Exception ex) { return Error("intersection_resolution_failed", ex, started); }
+        }
+
+        private static void CheckCurrentPair(RhinoDoc doc, JObject keepHandle, JObject trimHandle,
+            IntersectionAnalysis.Member keep, IntersectionAnalysis.Member trim)
+        {
+            IntersectionAnalysis.Scope sk = null, st = null;
+            try
+            {
+                var currentKeep = IntersectionAnalysis.ResolveHandle(doc, keepHandle, out sk);
+                var currentTrim = IntersectionAnalysis.ResolveHandle(doc, trimHandle, out st);
+                if (currentKeep.Fingerprint != keep.Fingerprint || currentTrim.Fingerprint != trim.Fingerprint)
+                {
+                    throw new InvalidOperationException("An operand changed before subtraction was applied.");
+                }
+            }
+            finally { sk?.Dispose(); st?.Dispose(); }
+        }
+
+        private static void Recheck(RhinoDoc doc, JObject keepHandle, JObject trimHandle,
+            IntersectionAnalysis.Member keep, JObject receipt, JObject response)
+        {
+            IntersectionAnalysis.Scope sk = null, st = null;
+            try
+            {
+                var currentKeep = IntersectionAnalysis.ResolveHandle(doc, keepHandle, out sk);
+                var currentTrim = IntersectionAnalysis.ResolveHandle(doc, trimHandle, out st);
+                if (currentKeep.Fingerprint != keep.Fingerprint ||
+                    (uint?)currentTrim.Info["geometry_crc"] != (uint?)receipt["geometry_crc"])
+                {
+                    throw new InvalidOperationException("An operand changed before the exact-pair recheck.");
+                }
+                using (var observed = IntersectionAnalysis.Observe(doc, currentKeep, currentTrim))
+                {
+                    receipt["recheck_pair_state"] = observed.Report["pair_state"]?.DeepClone();
+                    response["recheck"] = observed.Report;
+                    response["tolerance_model_units"] = IntersectionAnalysis.Tolerance(doc);
+                    response["document_units"] = doc.ModelUnitSystem.ToString();
+                }
+            }
+            // The Undo record has closed. A read failure here must retain the successful edit receipt.
+            catch (Exception ex)
+            {
+                response["recheck_problem"] = IntersectionAnalysis.Short(ex.Message, 320);
+            }
+            finally { sk?.Dispose(); st?.Dispose(); }
         }
 
         static GeometryBase Difference(RhinoDoc doc, GeometryBase keep, GeometryBase trim)
@@ -282,8 +346,7 @@ namespace RhinoAlmondBridge
         static void ValidatePair(RhinoDoc doc, IntersectionAnalysis.Member a, IntersectionAnalysis.Member b, string state)
         {
             if (a.Key == b.Key) throw new ArgumentException("Choose two distinct occurrences.");
-            // Legacy callers can still validate their receipt. The review workflow binds
-            // operand identities and recomputes live geometry instead of requiring a CRC token.
+            // A comparison receipt protects the displayed occurrence paths and their geometry.
             if (!String.IsNullOrEmpty(state) && state != IntersectionAnalysis.PairState(doc, a, b))
                 throw new ArgumentException("The pair state changed or was not supplied; inspect this pair again.");
         }

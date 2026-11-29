@@ -94,7 +94,7 @@ namespace RhinoAlmondBridge
                         "All distinct resolved occurrence pairs are considered, including members of one block. Groups do not expand the set.",
                         "Only valid closed Breps, Extrusions and oriented manifold Meshes support volume observations. Block expansion is optional and read-only.",
                         "Mixed Brep/Mesh pairs use a temporary meshed Brep approximation; the method and meshing tolerance are reported.",
-                        "Empty or failed Boolean results remain unknown. Separate page results must be accumulated; complete refers to this response's coverage.",
+                        "An empty result needs independent geometric evidence. Failed or inconclusive decisions remain unknown. Complete refers to this response's coverage.",
                         "Pair volumes are not summed because different overlap regions may overlap each other.")
                 };
                 for (int i = offset; i < candidates.Count && rows.Count < maxPairs; i++)
@@ -346,7 +346,13 @@ namespace RhinoAlmondBridge
             {
                 pieces = Mesh.CreateBooleanIntersection(new[] { a }, new[] { b },
                     new MeshBooleanOptions { Tolerance = tolerance }, out var result);
-                if (result != Rhino.Commands.Result.Success || pieces == null || pieces.Length == 0)
+                if (pieces == null)
+                {
+                    JObject missing = Unknown("Mesh BooleanIntersection returned null: " + result + ".");
+                    missing["failure_code"] = SolidIntersections.NullIntersection;
+                    return missing;
+                }
+                if (result != Rhino.Commands.Result.Success || pieces.Length == 0)
                     return Unknown("Mesh BooleanIntersection did not return a confirmed nonempty result: " + result + ".");
                 double volume = 0, uncertainty = 0;
                 foreach (var piece in pieces)

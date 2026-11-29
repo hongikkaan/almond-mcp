@@ -46,33 +46,34 @@ namespace RhinoAlmondBridge
                     throw new ArgumentException($"Unsupported filters.group.{field.Name}.");
             var groups = doc.Groups.Where(g => g != null && !g.IsDeleted).ToDictionary(g => g.Id);
             var resolve = ReferenceResolver("group", groups.Values.Select(g => (g.Id, g.Name)));
-            foreach (string side in new[] { "include", "exclude" })
+            foreach (string side in FilterSides)
             {
                 string modeKey = side + "_mode";
                 var mode = sides[modeKey];
-                if (sides[side] == null && mode == null) continue;
-                if (!(sides[side] is JArray list) || list.Count < 1 || list.Count > 64 ||
+                if (sides[side] == null && mode == null)
+                {
+                    continue;
+                }
+                if (!(sides[side] is JArray list) || list.Count < 1 || list.Count > MaxSideTerms ||
                     list.Any(v => v.Type != JTokenType.String || String.IsNullOrEmpty((string)v)))
-                    throw new ArgumentException($"filters.group.{side} requires 1..64 group names or GUIDs.");
-                if (list.Count == 1 && mode != null)
-                    throw new ArgumentException($"filters.group.{modeKey} is valid only with multiple {side} values.");
-                if (list.Count > 1 && (mode?.Type != JTokenType.String || ((string)mode != "any" && (string)mode != "all")))
-                    throw new ArgumentException($"Multiple filters.group.{side} values require {modeKey}=any or all.");
-                var ids = list.Values<string>().Select(value => Guid.Parse(resolve(value))).Distinct().ToArray();
-                HashSet<Guid> members = null;
+                {
+                    throw new ArgumentException($"filters.group.{side} requires 1..{MaxSideTerms} group names or GUIDs.");
+                }
+                ValidateSideMode(mode, list.Count, "filters.group." + side);
+                var ids = list.Values<string>().Select(value => Guid.Parse(resolve(value))).Distinct();
+                var memberships = new List<HashSet<Guid>>();
                 foreach (var id in ids)
                 {
                     var group = groups[id];
                     var membership = observed.Read(group);
                     if (!membership.Complete)
+                    {
                         throw new ArgumentException($"filters.group.{side} membership is uncertain during editing: {group.Name} ({id}). Finish editing before filtering this group.");
-                    var objectIds = membership.Members.Where(o => o != null && !o.IsDeleted).Select(o => o.Id);
-                    if (members == null) members = objectIds.ToHashSet();
-                    else if ((string)mode == "all") members.IntersectWith(objectIds);
-                    else members.UnionWith(objectIds);
+                    }
+                    memberships.Add(membership.Members.Where(o => o != null && !o.IsDeleted).Select(o => o.Id).ToHashSet());
                 }
                 bool include = side == "include";
-                yield return obj => members.Contains(obj.Id) == include;
+                yield return obj => MatchesSide(memberships, (string)mode, members => members.Contains(obj.Id)) == include;
             }
         }
 

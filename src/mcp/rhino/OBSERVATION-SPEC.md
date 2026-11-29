@@ -62,13 +62,16 @@ labels는 기본 false이고 선택 시 최대 200개의 임시 pixel label을 �
 
 ## 일반 객체 범위·형상과 묶음 캡처
 
-`inspect_02-get_objects` tool은 고정 native 경로 get_rhino_objects로 조회한다. 최소 object_observation은 기본 조회 4, 속성 User Text 필드·기존 배열 조건 5, 새 include·exclude 조건 6이다.
+`inspect_02-get_objects` tool은 고정 native 경로 get_rhino_objects로 조회한다. 최소 object_observation은 기본 조회 4, 속성 User Text에 대한 기존 값 조건 5, 이름 기반 include·exclude 조건 6, 메타데이터의 단일 값 include·exclude 조건 7이다. 키 존재 조건, User Text 빈 문자열 비교 및 명시적 user_text 출력은 9를 요구한다.
 공개 scope는 current(기본), document, inside_viewport다. current는 화면 밖을 포함한 표시·비잠금 모델 객체이고 객체 및 상위 레이어 잠금을 제외한다. selected는 current에서 화면 밖의 선택도 포함한다. inside_viewport와 기존 current + inside_window=true는 활성 모델뷰 또는 Detail의 frustum과 world 경계 상자가 일부라도 교차하는 current 객체를 조회한다. 경계 상자 근사이며 픽셀 가림·클리핑 평면은 판정하지 않는다. selected와 뷰포트 조건은 서로 배타적이다. document는 숨김·잠금 객체를 포함하고 object_ids로 좁힐 수 있다. 각 scope에서 group_ids로 원하는 그룹을 지정할 수 있으며 object_ids와 혼용하지 않는다.
 filters.layer는 레이어 전체 경로 또는 GUID, block은 배치가 직접 쓰는 블록 정의의 이름 또는 GUID를 문서 테이블에서 해석한다. 찾을 수 없거나 둘 이상인 참조는 문제가 된 값을 포함한 오류로 반환한다. name은 객체 이름 정확 일치, object_type은 Rhino 유형명이다. 각 include 목록은 한 값과 일치하면 통과하고 exclude 값은 모두 제외하며 문자열 비교는 대소문자를 구분하지 않는다. 서로 다른 조건은 함께 적용한다. name_contains는 이름의 부분 문자열을 찾는다.
 
 object_observation 7에서 filters.group은 이름·GUID로 문서 그룹의 멤버십을 조회한다. 각 측의 단일 그룹은 모드 없이 지정하며 hierarchy의 시작점을 선택하는 group_ids는 기존 동작을 유지한다. object_observation 8부터 한쪽에 그룹을 2..64개 지정할 때 그쪽의 include_mode 또는 exclude_mode를 any나 all로 명시한다. include는 합집합(any)·교집합(all)에 속한 객체를 남기고, exclude는 해당 집합에 속한 객체를 제외한다. 단일·빈 측에는 모드를 지정할 수 없다. filters.material은 최상위 객체·블록 배치의 전면 실효 재질을 검사한다. RenderMaterial을 우선하고 없으면 Rhino가 해당 객체에 적용한 Material을 읽는다. 같은 재질에 연결된 두 테이블의 GUID와 이름을 허용하며 서로 다른 재질의 동명 참조는 오류로 반환한다. 재질 테이블·객체의 실효 재질 변경은 재질 조회 페이지의 snapshot에 반영된다.
 
-user_text·user_dictionary는 기존 전체 일치 조건 배열과 include·exclude 양식을 받는다. 새 양식에서는 각 측에 최대 한 조건을 지정한다. 해당 키가 없으면 include에 일치하지 않고 exclude에는 걸리지 않는다. User Text 값은 대소문자를 구분하는 문자열이며 User Dictionary는 source·키·값의 자료형을 유지한다.
+user_text·user_dictionary는 기존 전체 일치 값 배열과 측별 단일 값 비교를 유지한다. 값 비교는 any_of를 쓰며 빈 문자열과 공백 한 칸은 서로 다른 값이다. User Text 값은 대소문자를 구분하며 UserDictionary는 지정한 source와 정확한 키의 자료형을 보존한다.
+키 존재 조건에서는 user_text에 {key}, user_dictionary에 {source, key}를 지정한다. include·exclude의 각 측은 키 조건 1..64개를 받으며 2개 이상이면 해당 측의 mode를 any 또는 all로 명시한다. 한 키는 mode 없이 쓴다. include는 만족하는 객체를 남기고 exclude는 만족하는 객체를 뺀다. 예를 들어 속성 Floor 키가 없는 객체는 exclude: [{source: "attributes", key: "Floor"}], 길이 0의 Floor 값은 include: [{source: "attributes", key: "Floor", any_of: [""]}]로 찾는다. User Text 출력은 존재하는 빈 키를 user_text.values에 길이 0으로 표시한다.
+
+객체 속성 User Text의 빈 문자열을 조회하거나 기록 결과를 확인할 때는 키의 존재 여부와 문자열 값을 따로 읽는다. Rhino 8 계열의 관리형 `ObjectAttributes.GetUserString(key)`는 실제 값이 `""`인 키와 없는 키 양쪽에서 null을 반환할 수 있고, `GetUserStrings()`의 결과에는 빈 값의 키가 빠질 수 있다. 이 두 결과만으로 키 부재를 판정하지 않는다. 표준 openNURBS의 `ON_Object::GetUserString`은 존재 여부를 반환하고 값은 별도로 전달한다. 조회 구현이나 라이브러리를 바꾸면 저장한 3DM을 다시 열어 키 없음, `""`, `" "`, 일반 문자열이 각각 구분되는지 확인한다. [McNeel의 User String 읽기 구현](https://github.com/mcneel/opennurbs/blob/eb92af3ba1806b0a34a99aba0d3bda83e3d46083/opennurbs_userdata.cpp#L858-L877)
 fields, include_ids, include_geometry, limit, offset, expected_snapshot을 도구 인자로 지정한다. [필터·페이지·형상 상세 입력](../features/context/tools.py)
 result_mode=objects는 문서 객체, summary는 레이어·유형 수량, hierarchy는 그룹·블록 계층이다. recursive=true는 hierarchy를 선택하고 그룹·블록을 함께 펼친다. 기본 false, depth는 1–8(최상위=1)이며 number/parent_number가 페이지를 가로지르는 부모 관계를 보존한다. 필터는 top-level 객체에 먼저 적용한다. 그룹 계층은 엄격한 멤버 포함 관계로 판정하며 겹치는 그룹·동일 멤버 그룹을 임의의 단일 부모에 배치하지 않는다. member_count, observed_member_count, matched_member_count와 all_members_in_scope를 구분한다. 확인할 수 없는 전체 개수는 null이다.
 블록 내부는 root_object_id와 block_path_ids로 구분하고 document_object=false를 표시한다. bounds는 world 좌표, 나머지 metadata는 정의 객체 기준이며 effective occurrence visible/selected는 null이다. 문서 객체의 수정 ID와 혼동하지 않도록 hierarchy에서 geometry/face 상세 입력은 거절한다. 해당 상세는 objects 모드로 조회한다.
@@ -106,19 +109,15 @@ GUID·Component 교차 검사는 `intersection_queries=1`을 확인하고 compon
 기본은 활성 모델뷰를 사용한다. `inspection_model_view=1`에서는 `model_view_id`로 기존 모델뷰를 지정해 활성 Layout·Detail을 바꾸지 않고 모델을 관찰한다. 문서·선택·가시성·Modified와 원본/활성 viewport·ActiveSpace가 전후 일치하지 않으면 이미지를 내보내지 않는다.
 기존 tile별 GUID는 512개 한도를 유지한다. `inspection_shared_scope=1`에서는 최상위 `object_ids`에 기존 객체 조회와 같은 상한인 1..4096개를 한 번 전달해 모든 tile에 재사용한다. 공통 `[]`와 공통/개별 집합 혼용은 오류다. 전체 GUID·총수는 `shared_scope`에 한 번 반환하며, 성공 tile의 참조·개수와 요청 집합을 Python에서 대조한다. 요청 256 KiB·메타데이터 512 KiB 한도를 유지한다. 전체/부분 성공 표시는 실제 tile 상태와 일치해야 하며 정상 부분 이미지는 보존한다.
 `current` 타일은 복제한 카메라 구도를 사용한다. 공통 또는 타일별 객체 GUID와 함께 `frame_objects: true`를 전달하면 분리된 viewport의 방향과 투영을 사용해 지정 객체의 결합 경계에 맞춘다.
-공통 `object_ids` 또는 `views[i].object_ids`에 최상위 블록 인스턴스를 직접 지정하면 전체 호출이 `unsupported_block_filter`로 실패한다. 오류 메시지에 해당 입력 위치와 블록 GUID가 표시되며 PNG와 파일 경로는 반환하지 않는다.
+공통 `object_ids`와 `views[i].object_ids`에는 일반 객체와 최상위 블록 배치의 GUID를 함께 지정할 수 있다. 프레이밍에는 중첩 배치를 포함한 월드 좌표 경계를 사용한다. 분리된 뷰에서 블록 멤버의 그리기를 선택된 최상위 배치에 귀속할 수 없으면 해당 타일을 `scope_filter_unverified`로 반환한다.
 
 `inspection_editing_context=1`에서는 검증된 group/block 편집 상태의 캡처를 허용한다. 타일 사이 편집 대상과 마지막 문서 내용·현재 작업 멤버도 대조하며 변하면 이미지를 반환하지 않는다. 편집기로 숨겨진 바깥 객체를 자동으로 복원하지 않는다. 알 수 없는 편집기·명령 전환 중에는 거절한다.
 
 ## 제한된 평면 면 편집
 
-`model_02-edit_planar_face` tool는 `face_edit=1`과 저장된 대상 문서를 확인하는 고정 native 편집 경로다.
-공개 임의 코드 실행의 대체 경로가 아니라, 닫힌 manifold Brep의 평면 면과 인접 평면을 `Brep.PushPullExtend`로 연장하는 고정 연산이다. 대상 GUID·면 index·원본 geometry CRC를 받아 오래된 면 참조를 거절하고, 복제본에서 검사한 뒤 같은 GUID로 교체한다. 속성·그룹과 기존 geometry UserDictionary/UserStrings를 보존하며, 기타 custom geometry UserData는 편집 전에 거절한다.
-상자 재생성으로 대신하지 않는다. Undo·완료·불확실한 수정의 재시도 금지는 기존 ScriptExecutor/native receipt 계약을 따른다. 형상 연산 성공이 설계 적합성을 뜻하지 않는다.
+`model_03-edit_planar_faces` tool는 `face_edit_batch>=2`과 저장된 대상 문서를 확인하고 서로 다른 닫힌 manifold Brep 1..32개의 평면 면을 한 면씩 편집한다. 대상 GUID·면 index·원본 geometry CRC를 검증한 뒤 복제본에서 `Brep.PushPullExtend`를 수행하고 같은 GUID로 교체한다. 속성·그룹과 기존 geometry UserDictionary/UserStrings를 보존하며, 기타 custom geometry UserData는 편집 전에 거절한다.
 
-`model_03-edit_planar_faces` tool는 `face_edit_batch=1`을 확인하고 서로 다른 객체 1..32개의 면을 한 native 호출로 편집한다.
-모든 복제본을 준비·검증한 뒤 한 Undo 구간에서 교체한다. 준비 실패는 문서를 바꾸지 않으며, 교체 중 실패는 적용·실패·불명·미시도 항목을 구분하고 중단한다. 단일 Undo는 자동 rollback을 뜻하지 않는다.
-동일 객체를 두 번 포함할 수 없으며, 같은 객체의 다음 편집에는 바뀐 면·CRC 관찰이 필요하다.
+`stop_on_prepare_error`가 true면 준비 실패 시 교체를 시작하지 않고, false면 실패 항목을 제외한다. 준비와 원본 확인을 마친 복제본을 단일 Undo 구간에서 교체한다. 교체 중 실패하면 중단하며, 단일 Undo는 자동 rollback을 뜻하지 않는다. `excuted`는 적용을 확인한 GUID이고, `error.items`는 이유와 함께 미적용·미시도·미확인을 구분한다. 다음 면 편집에는 새 면과 CRC 관찰이 필요하며, 불확실한 수정은 자동으로 재시도하지 않는다.
 
 ## 중첩 블록 분석
 

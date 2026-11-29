@@ -120,6 +120,7 @@ def attach(doc, source, selected_ids, name, serial):
 
 def drawing_check(drawing, active_ids, tol):
     counts = dict(section=0, hatch=0, elevation=0)
+    traced = set()
     box = G.BoundingBox.Empty
     for item in drawing['objects']:
         geometry = item['geometry']
@@ -129,8 +130,11 @@ def drawing_check(drawing, active_ids, tol):
         box.Union(bounds)
         counts[item['role']] += 1
         sources = json.loads(item['attributes'].GetUserString('ps:sources') or '[]')
-        assert sources and roots(sources) <= active_ids, 'Attached source entered output'
+        assert roots(sources) <= active_ids, 'Attached source entered output'
+        if sources:
+            traced.add(item['role'])
     assert all(counts.values()), 'Missing output role: '+str(counts)
+    assert traced == set(counts), 'Expected a confirmed source for each output role'
     return box, counts
 
 
@@ -142,11 +146,14 @@ def check_ownership(doc, cp, drawing, ids, moved):
     doc.UndoRecordingEnabled = True
     serial = doc.BeginUndoRecord('replacement ownership check')
     try:
-        replacement = set(ps.bake(doc,cp,drawing))
+        replacement = ps.bake(doc,cp,drawing)
     finally:
         doc.EndUndoRecord(serial)
-    assert replacement and not replacement.intersection(ids)
-    assert set(o.Id for o in ps.drawing_objects(doc,cp)) == replacement
+    assert replacement and not set(replacement).intersection(ids)
+    assert set(o.Id for o in ps.drawing_objects(doc,cp)) == set(replacement)
+    for guid, item in zip(replacement, drawing['objects']):
+        text = doc.Objects.FindId(guid).Attributes.GetUserString('ps:sources')
+        assert text == item['attributes'].GetUserString('ps:sources'), 'Baked source paths changed'
     assert doc.Undo(), 'Replacement Undo unavailable'
     assert set(o.Id for o in ps.drawing_objects(doc,cp)) == ids, 'Registry did not follow Undo'
     assert ps.saved_placement(cp,ps.drawing_objects(doc,cp)) == moved
@@ -157,8 +164,9 @@ def check_ownership(doc, cp, drawing, ids, moved):
     try:
         try:
             ps.bake(doc,cp,drawing)
-        except ValueError as error:
-            assert str(error) == 'injected registry failure'
+        except ps.DrawingMutationError as error:
+            assert 'injected registry failure' in str(error)
+            assert error.recovery['tracked_changes_restored'], 'Known changes were not restored'
         else:
             raise AssertionError('Failed registry write was ignored')
     finally:

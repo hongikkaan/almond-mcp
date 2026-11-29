@@ -1,5 +1,6 @@
 """One model/2D view with bounded, target-local verification of editable sources."""
 from collections import OrderedDict
+import math
 from pathlib import Path
 from threading import RLock
 import time
@@ -13,11 +14,52 @@ _LOCK = RLock()
 _CACHE_SECONDS = 5.0
 _MODEL_FORMATS = {".3dm", ".skp", ".glb", ".gltf", ".obj", ".stl", ".ply", ".off",
                   ".fbx", ".3ds", ".3mf", ".dae", ".step", ".stp", ".iges", ".igs"}
+_DIMENSION_AXES = ("width", "depth", "height")
+_NAME_FIELDS = ("asset_id", "name", "product")
+_SEARCH_FIELDS = ("category", "description", "series", "variant", "material_id",
+                  "render_material_id", "warehouse_title")
 
 
 def is_model_source(asset, *, generated=False):
     suffix = Path(asset.get("file", asset.get("_resolved_file", ""))).suffix.lower()
     return generated or suffix in _MODEL_FORMATS or str(asset.get("geometry_mode", "")).lower().startswith("3d")
+
+
+def _dimensions(asset):
+    """Use registered numeric dimensions. Explicit legacy estimates are provisional."""
+    spatial = asset.get("spatial") or {}
+    if isinstance(spatial, dict) and (
+        spatial.get("bounds_source") == "warehouse_model_estimate"
+        or spatial.get("geometry_bounds_status") == "pending_rhino_measurement"
+    ):
+        return {}
+    dimensions = asset.get("dimensions_mm")
+    if not isinstance(dimensions, dict):
+        return {}
+
+    known = {}
+    allow_zero = asset["asset_dimension"] == "2d"
+    for axis in _DIMENSION_AXES:
+        value = dimensions.get(axis)
+        if type(value) not in (int, float) or (type(value) is float and not math.isfinite(value)):
+            continue
+        if value > 0 or (allow_zero and value == 0):
+            known[axis] = value
+    return known
+
+
+def _match_rank(asset, query, terms):
+    """Prefer matches in IDs and names, then break ties by ID when paging."""
+    primary = " ".join(str(asset.get(key) or "") for key in _NAME_FIELDS).casefold()
+    secondary = " ".join(str(asset.get(key) or "") for key in _SEARCH_FIELDS)
+    labels = " ".join(
+        label for key in ("tags", "drawing_roles")
+        for label in (asset.get(key) or ()) if isinstance(label, str)
+    )
+    searchable = " ".join((primary, secondary.casefold(), labels.casefold()))
+    if not all(term in searchable for term in terms):
+        return None
+    return (-int(bool(query) and query in primary), -sum(term in primary for term in terms))
 
 
 def _stamp(path):
@@ -89,6 +131,7 @@ class ModelAssetIndex(AssetLibraryIndexer):
                 model = is_model_source(record, generated=legacy)
                 conversion = model and suffix != ".3dm"
                 record.update(library_id="model_assets", asset_kind="model" if model else "drawing",
+                              asset_dimension="3d" if model else "2d",
                               source_library=original.get("library_id", "generated_assets" if legacy else "drawing_assets"),
                               source_available=bool(original.get("file_available")),
                               model_status="needs_conversion" if conversion else "unverified" if suffix == ".3dm" else "ready" if original.get("file_available") else "missing",
@@ -96,8 +139,7 @@ class ModelAssetIndex(AssetLibraryIndexer):
                 if hasattr(index, "directory"):
                     record["_library_root"] = str(index.directory)
                 if conversion:
-                    record.update(file_available=False, source_only=True,
-                                  next_tool="prepare_drawing_asset", conversion_target="3dm")
+                    record.update(file_available=False, source_only=True, conversion_target="3dm")
                 self.assets[asset_id] = record
 
     def get(self, asset_id):
@@ -128,11 +170,46 @@ class ModelAssetIndex(AssetLibraryIndexer):
                 record["model_path"] = source
         return record
 
-    def search_page(self, **filters):
-        page = super().search_page(**filters)
-        page["assets"] = [self.public_record(self.get(item["asset_id"])) for item in page["assets"]]
-        page["next_offset"] = page["offset"] + len(page["assets"]) if page["truncated"] else None
-        return page
+    def search_page(self, *, query="", category="", asset_dimension="all",
+                    max_width_mm=0, max_depth_mm=0, max_height_mm=0,
+                    limit=10, offset=0):
+        if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
+            raise ValueError("limit must be 1-100 and offset must be a nonnegative integer.")
+        maxima = dict(zip(_DIMENSION_AXES, (max_width_mm, max_depth_mm, max_height_mm)))
+        if any(value < 0 or not math.isfinite(value) for value in maxima.values()):
+            raise ValueError("Maximum dimensions must be finite, nonnegative numbers in millimetres.")
+        limits = {axis: value for axis, value in maxima.items() if value > 0}
+
+        category = category.strip().casefold()
+        exact = query.strip()
+        query = exact.casefold()
+        terms = set(query.split())
+        if exact and exact not in self.assets:
+            exact = min((key for key in self.assets if key.casefold() == query), default="")
+        candidates = (self.assets[exact],) if exact else self.assets.values()
+
+        matches = []
+        for asset in candidates:
+            if category and (asset.get("category") or "other").casefold() != category:
+                continue
+            if asset_dimension != "all" and asset["asset_dimension"] != asset_dimension:
+                continue
+            dimensions = _dimensions(asset)
+            if any(axis not in dimensions or dimensions[axis] > bound for axis, bound in limits.items()):
+                continue
+            rank = _match_rank(asset, query, terms)
+            if rank is None:
+                continue
+            asset_id = asset["asset_id"]
+            matches.append((rank, asset_id.casefold(), asset_id, dimensions))
+
+        # Only inspect the files for the selected page.
+        matches.sort()
+        page = []
+        for _, _, asset_id, dimensions in matches[offset:offset + limit]:
+            page.append({**self.get(asset_id), "dimensions_mm": dimensions})
+        next_offset = offset + len(page) if offset + len(page) < len(matches) else None
+        return {"assets": page, "total": len(matches), "next_offset": next_offset}
 
 
 def for_context(context):
