@@ -121,6 +121,29 @@ def test_completion_rejects_stale_revision_or_loop(completion, change):
     assert completion.bridge_requests == []
 
 
+def test_completion_rechecks_revision_after_preflight(completion, monkeypatch):
+    from almond_mcp.features.planning import completion as workflow
+
+    store = completion.context.retrieval_store
+    bound_model_path = workflow.bound_model_path
+    before = completion.read()
+
+    def change_plan_before_write():
+        store.edit_plan(completion.plan["plan_id"], title="Concurrent edit")
+        return bound_model_path()
+
+    monkeypatch.setattr(workflow, "bound_model_path", change_plan_before_write)
+    result = completion.update(status="completed", takeaways="Stale notes")
+
+    assert result["error_code"] == "step_completion_db_failed"
+    assert result["cleanup_state"] == "not_started"
+    assert result["requires_reconciliation"] is False
+    assert result["plan"]["revision"] == before["revision"] + 1
+    assert result["step"]["status"] == before["status"]
+    assert completion.read()["step"] == before["step"]
+    assert completion.bridge_requests == []
+
+
 @pytest.fixture(scope="module")
 def native_cleanup(tmp_path_factory):
     sdk = os.environ["ALMOND_TEST_DOTNET"]
@@ -239,6 +262,8 @@ def test_native_cleanup_removes_temp_block_instances_and_definition_members(nati
     assert result["definition_members"] == [202]
     assert result["definition_preserved"] and result["outside_instance_preserved"]
     assert result["temp_instance_deleted"] and result["drawing_preserved"] and result["attachment_preserved"]
+    # The plan stamps both members once. Pre-mutation and verification stamp live geometry again.
+    assert (result["crc_reads"], result["attribute_writes"]) == (5, 8)
 
 
 def test_native_cleanup_filters_both_owning_definitions_and_keeps_nested_placement(native_cleanup):
@@ -285,6 +310,8 @@ def test_native_block_cleanup_failure_keeps_definition_and_instances(native_clea
     assert result["definition_preserved"] and result["outside_instance_preserved"]
     assert result["temp_instance_deleted"] is False
     assert result["layers"] == ["Drawing", "Temp", "tests", "empty", "temp", "temp"]
+    if scenario == "block-rollback":
+        assert (result["crc_reads"], result["attribute_writes"]) == (6, 10)
 
 
 @pytest.mark.parametrize("scenario,state,objects", [
