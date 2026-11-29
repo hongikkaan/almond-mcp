@@ -166,7 +166,6 @@ from almond_mcp.features.exchange.tools import register as _register_exchange
 from almond_mcp.features.grasshopper.tools import register as _register_grasshopper
 from almond_mcp.features.guidance.tools import register as _register_guidance
 from almond_mcp.features.modeling.tools import register as _register_modeling
-from almond_mcp.features.placement.tools import register as _register_placement
 from almond_mcp.features.planning.tools import register as _register_planning
 from almond_mcp.features.publishing.tools import register as _register_publishing
 from almond_mcp.features.scenes.tools import register as _register_scenes
@@ -184,7 +183,6 @@ globals().update(_register_exchange(mcp, _feature_context))
 globals().update(_register_grasshopper(mcp, _feature_context))
 globals().update(_register_guidance(mcp, _feature_context))
 globals().update(_register_modeling(mcp, _feature_context))
-globals().update(_register_placement(mcp, _feature_context))
 globals().update(_register_planning(mcp, _feature_context))
 globals().update(_register_publishing(mcp, _feature_context))
 globals().update(_register_scenes(mcp, _feature_context))
