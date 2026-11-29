@@ -655,7 +655,7 @@
             "type": "object"
           },
           "type": "array",
-          "description": "타일 1..16개. direction: current(기본), top, bottom, front, back, left, right, iso_ne, iso_nw, iso_se, iso_sw, below_ne, below_nw, below_se, below_sw. display_mode: 설치된 모드 이름 또는 GUID. label: 최대 120자. object_ids: 최상위 객체 GUID 1..512개. 생략하거나 비우면 공통 범위 또는 문서 표시 상태를 사용한다."
+          "description": "타일 1..16개. direction: current(기본), top, bottom, front, back, left, right, iso_ne, iso_nw, iso_se, iso_sw, below_ne, below_nw, below_se, below_sw. display_mode: 설치된 모드 이름 또는 GUID. label: 최대 120자. object_ids: 블록 인스턴스를 제외한 최상위 객체 GUID 1..512개. 생략하거나 비우면 공통 범위 또는 문서 표시 상태를 사용한다."
         },
         "width": {
           "default": 640,
@@ -702,7 +702,7 @@
             }
           ],
           "default": null,
-          "description": "모든 타일에 적용할 최상위 객체 GUID 1..4096개. 타일별 object_ids와 함께 지정할 수 없다."
+          "description": "모든 타일에 적용할 최상위 객체 GUID 1..4096개. 블록 인스턴스 제외. 타일별 object_ids와 함께 지정할 수 없다."
         }
       },
       "required": [
@@ -3528,6 +3528,44 @@
               },
               "error_code": {
                 "type": "string"
+              },
+              "assessment": {
+                "const": "incomplete",
+                "description": "미판정. 전체 범위의 겹침 건수 미확정."
+              },
+              "unsupported_objects": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object"
+                },
+                "description": "검사할 수 없는 것으로 확인된 객체와 사유. null은 확인 불가."
+              },
+              "failed_pairs": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object"
+                },
+                "description": "계산을 마치지 못한 쌍과 사유. null은 확인 불가."
+              },
+              "tolerance_model_units": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "미판정이 발생한 검사에서 확인한 모델 길이 공차. null은 확인 불가."
+              },
+              "document_units": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "해당 검사에서 확인한 문서 길이 단위. null은 확인 불가."
               }
             }
           }
@@ -7950,6 +7988,44 @@
               }
             }
           }
+        },
+        "assessment": {
+          "const": "incomplete",
+          "description": "미판정. 전체 범위의 겹침 건수 미확정."
+        },
+        "unsupported_objects": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object"
+          },
+          "description": "검사할 수 없는 것으로 확인된 객체와 사유. null은 확인 불가."
+        },
+        "failed_pairs": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object"
+          },
+          "description": "계산을 마치지 못한 쌍과 사유. null은 확인 불가."
+        },
+        "tolerance_model_units": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "미판정이 발생한 검사에서 확인한 모델 길이 공차. null은 확인 불가."
+        },
+        "document_units": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "해당 검사에서 확인한 문서 길이 단위. null은 확인 불가."
         }
       },
       "type": "object"
