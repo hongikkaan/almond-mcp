@@ -15,7 +15,7 @@
 | `tools/` | 빌드·패키징·설치·실행 파일 검증 도구 |
 | `AlmondRhino/` | AlmondRhino 출력 폴더. 구현은 [외부 연결기 모듈](../beyond/SPEC.md) 소유 |
 
-Bridge의 유일한 plugin entry가 패널 등록과 Terminal 종료를 담당한다. Engine과 AlmondRhino는 별도 assembly다. Engine은 호스트 프로젝트를 참조하지 않는다. Bridge는 MCP 소유 `features/<기능>/native`의 C# 도구 구현과 재료 정책을 링크하므로 해당 변경도 빌드 입력이다.
+Bridge의 유일한 plugin entry가 패널 등록과 Terminal 종료를 담당한다. Engine과 AlmondRhino는 별도 assembly다. Engine은 호스트 프로젝트를 참조하지 않는다. Bridge는 MCP 소유 `features/<기능>/native`의 C# 도구 구현, `src/mcp/rhino`의 공용 C# 소스와 재료 정책을 빌드 입력으로 사용한다. [GeometryJson.Point](../mcp/rhino/GeometryJson.cs)는 점의 세 좌표를 그대로 배열에 넣는다. 문서 관측에서 유한하지 않은 좌표를 `null`로 표시하는 처리는 `DocumentObservation`에 둔다.
 
 ## 실행·관찰
 
@@ -67,4 +67,4 @@ Bridge 일상 빌드와 Yak 빌드는 같은 컴파일·archive·라이선스 �
 
 현재 오프라인 fixture는 Bridge·연결 RHP의 실제 시작, 배포 명령 목록, 일상 worker와 배포 RHP의 라이브러리 캐시 일치를 검증하지 않는다. managed helper 검사는 Rhino 프로세스를 실행하거나 연결하지 않는다.
 
-Rhino의 지연 로드는 `LoadMode`와 `CommandList` 등록에 의존한다. 설치 스크립트는 바꿀 값을 계획하고 기존 키를 내보낸 다음 경로·로드 모드·명령을 적용한다. 쓰기나 최종 검증에 실패하면 이 실행이 수정한 값만 원복하며 이미 바뀐 다른 값은 보존한다. `-VerifyOnly`는 경로, 이름, DWORD 로드 모드, 명령 캐시를 대조한다. 오프라인 테스트는 대역 레지스트리로 반복 적용, 쓰기 실패 복구와 사용자 값 보존을 검증한다.
+Rhino의 지연 로드는 `LoadMode`와 `CommandList` 등록에 의존한다. 설치 스크립트는 바꿀 값을 계획하고 기존 키를 내보낸 다음 경로·로드 모드·명령을 적용한다. 명령 캐시에서는 등록 목록에 지정한 폐기 값만 제거한다. 쓰기나 최종 검증에 실패하면 이 실행이 수정한 값만 원복하며 이미 바뀐 다른 값은 보존한다. `-VerifyOnly`는 경로, 이름, DWORD 로드 모드, 현행 명령값과 폐기 값의 잔존 여부를 검사한다. 오프라인 테스트는 대역 레지스트리로 반복 적용, 쓰기 실패 복구와 사용자 값 보존을 검증한다.
