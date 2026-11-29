@@ -1,80 +1,124 @@
 # Personal Almond fork
 
-## Repository and ownership
+## Explain and deliver the complete user workflow
 
+- The user is not a developer. Explain the complete practical sequence before
+  abbreviating it; do not make the user infer missing steps or correct the workflow.
+- Distinguish the development worktree, GitHub main, everyday checkout, compiled
+  RHP/dependencies, Rhino registration, and the RHP already loaded in a process.
+  Give the actual affected folder/file and the user's resulting behavior.
+- The intended delivery is: develop and build in the worktree, commit source and
+  RHP together, push, open a PR, merge, then update the everyday main with
+  `git pull --ff-only` while Rhino is closed and start Rhino. Each checkout has
+  its own runtime files; Git transfers them through the commit, not by copying
+  from a developer's absolute worktree path on the user's next launch.
+- `fetch` only updates remote-tracking information. Never say it updates the
+  everyday working files or the running Rhino. Explain `pull --ff-only` as
+  fetching and fast-forwarding the current branch and its tracked working files.
+- Never use "updated", "applied", "configured", or "ready" without identifying
+  what changed and what was actually verified. Do not present copied/registered
+  files as a successful live Rhino load, or local commits as GitHub publication.
+- Before claiming a build/restart is required, inspect the actual startup code,
+  committed artifacts, registration and loaded modules. State unknowns explicitly.
+- Disclose code edits as code edits: name the affected entry point/script and
+  its purpose. Do not describe installation/verification code as "settings only".
+- When asked to finish setup before replying, suppress routine narration. Answer
+  direct questions plainly and report material blockers promptly. Do not substitute
+  repeated explanations or apologies for completing the authorized work.
+
+## Required runnable delivery
+
+The repository must include a ready-to-load RHP and its dependencies, not only
+source. Ship Bridge and COS under their fixed `src/rhp/*/plugin-runtime` paths.
+When changing RHP/native C# or packaged UI, build the affected RHPs, include the
+updated runtime files in the same commit, and record/check their hashes with
+`python tools/verify_runtime.py --record` and `python tools/verify_runtime.py`.
+Never deliver a source-only change that requires the everyday user to build,
+copy binaries, or edit registration after pulling. Keep Bridge/COS Engine DLLs
+identical. Test the registered runtime before reporting it ready to use.
+`tools/install_runtime.ps1` registers the fixed paths once; later `pull --ff-only`
+updates those same executable files. Pull/build only while Rhino is closed.
+Development outputs outside the committed `plugin-runtime` folders stay ignored.
+
+## Layout and ownership
+
+Read `SPEC.md` for the structure and `LOCAL_SETUP.md` for execution/build paths.
 This checkout is the `mcp/almond-mcp` submodule of the local Rhino repository.
-Commit/push source changes here first, then commit its gitlink in the parent.
-`main` is the personal integration branch. `codex/undo-recovery` and upstream
-PR #39 contain only the single Undo/Redo fix on `release/0.7.0rc2`.
+Commit/push this repository before committing its gitlink in the parent.
+`main` contains personal integration. The upstream `codex/undo-recovery` PR
+remains limited to the existing Undo/Redo fix on `release/0.7.0rc2`.
 
-| Component | Owner and role |
-|---|---|
-| `almond_mcp` | Upstream Python MCP server, executed from this editable checkout |
-| `RhinoAlmondBridge` | Upstream Rhino plugin, with the existing Undo/Redo patch |
-| `Almond/_engine` | User-made launcher, shared storage and `Almond.Engine.dll` transport |
-| `AlmondCOS` | User-made COS stdio host/workers and Rhino RHP |
-| `RhinoTerminal` | User-made Rhino terminal and connection to the shared Engine |
+- `src/mcp/almond_mcp`: upstream Python server, algorithms and library APIs.
+- `src/engine`: user-made execution, storage/connection layer and Almond.Engine.dll.
+- `src/cos`: user-made COS Python host/worker.
+- `src/rhp/RhinoTerminal`: Terminal source/resources included in the Bridge RHP.
+- `src/rhp/AlmondCOS`: separate user-made COS Rhino plugin.
+- `src/rhp/RhinoAlmondBridge`: upstream bridge project and core.
+- `src/rhp/Structural_Analysis`, `src/rhp/Asset_Panel`: feature sources compiled
+  into the same Bridge with RhinoTerminal. The shared panel web resources stay together.
 
-Keep general integration fixes in the three user-made components. Do not edit
-installed upstream package files or bypass integration bugs by changing upstream
-server/bridge implementation. The existing Undo/Redo patch is the narrow source
-exception; dependency metadata/lock changes for this personal fork are allowed.
-Do not confuse `Almond.Engine.dll` with upstream `RhinoAlmondBridge.rhp` or the
-parent workspace's unrelated `mcp/native` component.
+The integrated RHP keeps the Bridge assembly/version/GUID, panel GUIDs, namespaces,
+command names, solver logic and tool schemas. Terminal has no separate PlugIn entry.
+Engine and MCP remain separate. The latest
+reorganization permits path/packaging/reference changes in upstream files;
+do not use that permission for functional refactors. Preserve the Undo patch.
+Do not confuse Almond.Engine.dll with RhinoAlmondBridge.rhp or the parent's
+unrelated `mcp/native` project. Never patch installed package files.
+
+For current document/viewport queries and C# return values, read
+`docs/native-observation.md` and `docs/native-observation-verification.md`.
+Fixed observations must not use the mutating script executor. A `result_error`
+does not roll back completed edits or authorize an automatic retry.
 
 ## Runtime and data
 
-Follow `LOCAL_SETUP.md`. One Python 3.12.12 environment lives at
-`Almond/_engine/.venv`; `uv.lock` and local/dev groups reproduce dependencies.
-The project is installed editable. Normal startup does not sync dependencies.
-Source/schema changes require reviewed COS catalog regeneration and new workers.
-Do not disable version, source-fingerprint or tool-schema checks.
+The everyday Rhino/COS installation uses the original checkout at
+`C:\TOOL\Rhino\mcp\almond-mcp`, regardless of its branch name. Keep both Rhino
+plugin registrations and the CoS command/args there. Development worktrees
+must not repoint those registrations to their own builds.
 
-Model-folder `.almond/scene.sqlite3` and `.almond/tmp` are shared by models in
-that folder. Each connection owns a new `.sessions/<token>` and call root.
-Preserve shared DB locks, role leases, A–J slots, PID/start identity, UI-entry
-checks and acknowledged native completion. No session exclusively owns the DB.
-Timeout/EOF is not rollback; do not replay uncertain mutations automatically.
+One editable environment lives at `src/engine/.venv`, reproduced by `uv.lock`.
+Normal startup never syncs dependencies. Regenerate the COS catalog after source
+path/source changes and retain its version, source-fingerprint and schema checks.
+Build the integrated RHP with `src/rhp/build.ps1`; its output and dependencies live
+under `src/rhp/RhinoAlmondBridge/plugin-runtime`. Keep this depth for the shared Engine
+path. It targets .NET 8 and the installed Rhino 8 SDK (verified with 8.34).
+COS keeps its separate `src/rhp/AlmondCOS/plugin-runtime` output.
+The optional SDK is ignored at `src/rhp/RhinoTerminal/data/sdk`.
 
-Default libraries remain in AppData; explicit `RHINO_MCP_*_DIR` overrides win.
-Preserve release-specific paths and compare Python paths with native caches.
-Do not copy libraries/models/databases into Git or change their location just
-because the Python source moved. Task artifacts belong in the bound artifact_dir;
-repository development fixtures belong in ignored project-local `data/`.
+Preserve existing AppData libraries and explicit `RHINO_MCP_*_DIR` overrides.
+The repository `asset/` tree, wheel `almond_mcp/data/` names and user AppData
+names are different layouts. Do not rewrite upstream asset download URLs as
+local paths. Preserve manifest-relative paths and byte/hash integrity.
 
-Finish/detach before model switching, Save As, renaming or moving. Do not reset
-or delete user models/databases without an explicit request. Historical Undo
-backup folders are not runtime requirements: the fix is in Git and the installed
-RHP is separate. Do not create or retain redundant backups by default.
+A model folder shares `.almond/scene.sqlite3` and `.almond/tmp`. Each connection
+owns its token/session/call directory. Preserve shared DB locks, role leases,
+A-J slots, process identity, UI-thread checks and acknowledged native completion.
+No session owns the entire DB. Timeout is not rollback; never retry an uncertain
+mutation automatically. Finish/detach before moving or renaming a model.
 
-## Build, verification and installation
+Only delete user models/databases on explicit request. Put temporary development
+artifacts in ignored local `data/`, never in a model's data. Do not retain redundant
+Undo backups: the source fix is in Git and the installed RHP is separate.
 
-`RhinoTerminal/data/sdk` is the optional local .NET SDK, ignored by Git. A .NET 8
-SDK on PATH also works. RHP outputs stay directly under each project, alongside
-all dependencies. Build success, registered paths and live loaded assembly/MVID
-are separate evidence. Never replace a loaded RHP or force-close a user's Rhino.
-Keep the installed upstream Undo-patched bridge unless explicitly changing it.
+## Verification and changes
 
-Use the environment Python for Engine unit tests and library-routing probes;
-`AlmondCOS/run_tests.ps1` covers native/host/pipe/stdio fixtures. Terminal host
-checks use `dotnet run --project RhinoTerminal/tests/AlmondHostContracts -c Release
--- <absolute-existing-data-directory>`. Preserve unrelated Terminal UI/ConPTY/Ctrl
-behavior. Distinguish isolated fixtures from real Rhino model execution.
+Tests live in root `tests/engine`, `tests/mcp`, `tests/cos`, `tests/rhp`.
+Keep source, tests, locks, licenses and useful docs. Exclude venvs, SDKs, unshipped build outputs,
+local config, sessions, user models and logs. Keep asset contracts/vendor hashes
+and `.gitattributes` aligned when moving files. Preserve unrelated user changes.
 
-Track source, tests, dependency locks, licenses and current docs only. Exclude
-venvs, SDKs, binaries, local COS config, models, sessions and private logs. Do not
-import the parent's history or unrelated changes. Keep the dedicated PR branch
-free of personal integration commits.
+Build success, registry configuration and live Rhino loading are separate evidence.
+Never force-close a user's Rhino or overwrite loaded RHPs. An offline fixture is
+not actual modeling, panel interaction, placement or structural analysis in Rhino.
+Preserve Terminal UI/ConPTY/Ctrl behavior and all validation/error handling.
 
 ## Working style
 
-- Respond in Korean. Inspect callers and existing code before changing it; make
-  the smallest complete change and verify material regression risks.
-- State evidence, assumptions and actual verification limits. Ask only when a
-  consequential unknown cannot be discovered locally.
-- PowerShell is the default shell. Use UTF-8, single-quoted rg patterns/globs,
-  check native exit codes, and avoid cross-shell destructive commands.
-- Before recursive delete/move, verify exact absolute paths and scope. Preserve
-  unrelated work. Do not send Slack/email updates without explicit authorization.
-- Do not use SuperPower unless requested. No deployment/publishing machinery is
-  needed for this personal-use checkout.
+- Respond in Korean. Inspect existing callers and make the smallest verified change.
+- Keep a path-only reorganization free of functional changes and new abstractions.
+- Ask only when an important unknown cannot be resolved locally.
+- PowerShell and UTF-8 are defaults. Quote rg patterns/globs with single quotes.
+- Validate absolute paths before recursive move/delete; use one shell end-to-end.
+- Do not use SuperPower unless requested or message others without authorization.
+- Legal notices required by included code/assets are not disposable clutter.
