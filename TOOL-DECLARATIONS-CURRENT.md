@@ -2,8 +2,8 @@
 
 beyond와 CoS의 `tools/list`에서 읽은 설명 및 입출력 스키마다. 두 경로의 값이 같으면 한 번만 표시한다.
 
-- CoS 선언 SHA-256: `83a1ec14bc9d2037be9affb63a9e23e122854f675498d03edbf5e5c98e8322da`
-- beyond 선언 SHA-256: `5c7f974d03415a06525f781c9974ca3f41937e1089c2685f0cfc39789c6ece0b`
+- CoS 선언 SHA-256: `d6448c5471cbd8311537d2951b8caf66be30c66bbc3c16b88b3d37ba7e5310bd`
+- beyond 선언 SHA-256: `99d7eab6c1d3eba93bb99d46047e812a62095421a1d05249902af4ea81ac5fa2`
 
 ### 1. analysis_01-list_design_codes
 
@@ -11778,9 +11778,9 @@ Plan에 등록된 Scene·Holon 대상과 저장된 Holon 정보 조회. Step 지
 **CoS · beyond**
 
 ```txt
-Rhino 객체에 라이브러리 렌더 재료와 선택적 구축 메타데이터 지정. 렌더 재료를 적용하면 지정한 객체를 해당 재료의 레이어로 옮겨 ByLayer로 지정한다. 중복 GUID는 한 번만 처리. 메타데이터는 inspect_02-get_objects tool에서 fields=["user_text"]로 읽거나 filters.user_text로 검색.
+대상 객체마다 층과 일반 모델의 구조 역할을 기록한다. 렌더 재료를 적용하면 재료 전용 레이어로 옮겨 ByLayer로 지정한다. 구축 상세와 참조는 각각 입력한 값만 쓴다. 생략한 키는 객체에 없을 때만 공백 한 칸으로 추가한다. 중복 GUID는 한 번만 처리한다.
 
-success는 전체 처리, partial은 일부 처리. executed는 적용한 객체가 없거나 적용 결과를 읽지 못한 상태. 결과 확인이 안 된 경우 재시도 전에 Rhino에서 대상 객체 확인.
+inspect_02-get_objects tool의 fields=["user_dictionary","user_text"]로 기록을 확인한다. success는 전체 대상, partial은 일부 대상의 적용 확인을 뜻한다. 결과를 확인할 수 없으면 재시도 전에 대상 객체를 조회한다.
 ```
 
 <details><summary>CoS 입력 스키마</summary>
@@ -11791,17 +11791,17 @@ success는 전체 처리, partial은 일부 처리. executed는 적용한 객체
   "properties": {
     "apply_render_material": {
       "default": true,
-      "description": "true면 재료 전용 레이어(기본 M::<category>::<material_id>)에 배치한다. layer_settings는 새 레이어에만 적용한다. false면 객체 레이어와 재료를 유지한다.",
+      "description": "true면 재료 전용 레이어(기본 M::<category>::<material_id>)에 배치한다. layer_settings는 새 레이어에만 적용한다. false면 객체 레이어와 렌더 재료를 유지하고 메타데이터를 기록한다.",
       "type": "boolean"
     },
     "attach_metadata": {
       "default": false,
-      "description": "Almond 재료·구축 메타데이터를 객체 속성에 기록",
+      "description": "렌더 재료를 적용할 때 객체 User Text에 material_id도 기록할지 선택한다. 층·구조 역할 기록과 구축 필드 처리는 이 옵션과 독립적이다.",
       "type": "boolean"
     },
     "construction_detail": {
       "default": "",
-      "description": "attach_metadata=true일 때 기록할 구축 상세",
+      "description": "사람이 읽는 구축 상세 설명. 생략하거나 공백만 입력하면 키가 없는 객체에만 공백 한 칸을 쓴다.",
       "type": "string"
     },
     "construction_reference": {
@@ -11815,16 +11815,15 @@ success는 전체 처리, partial은 일부 처리. executed는 적용한 객체
         }
       ],
       "default": null,
-      "description": "{\"kind\":\"construction_system\",\"id\":\"확인한 system_id\"} 형식. attach_metadata=true일 때 기록하며 construction_system을 함께 지정하면 동일한 시스템 필요."
+      "description": "구법 라이브러리의 참조 {\"kind\":\"construction_system\",\"id\":\"확인한 system_id\"}. 두 참조 입력을 모두 생략하면 키가 없는 객체에만 공백 한 칸을 쓴다."
     },
     "construction_system": {
       "default": "",
-      "description": "라이브러리에서 확인한 구축 시스템 ID. attach_metadata=true일 때 기록하며 construction_reference와 함께 지정하면 동일한 시스템 필요.",
+      "description": "기존 호출에서 구법을 ID로 지정하는 입력. 예를 들어 wood-joist-floor는 construction_reference의 id로 쓰인다. 두 입력을 함께 쓰면 같은 구법이어야 한다.",
       "type": "string"
     },
     "floor": {
-      "default": "",
-      "description": "attach_metadata=true일 때 기록할 층 레이블",
+      "description": "필수 층 표기. 객체 속성 UserDictionary의 Floor에 기록한다. 기존 User Text의 floor는 유지한다.",
       "type": "string"
     },
     "guids": {
@@ -11839,14 +11838,15 @@ success는 전체 처리, partial은 일부 처리. executed는 적용한 객체
       "type": "string"
     },
     "structural_role": {
-      "default": "",
-      "description": "attach_metadata=true일 때 기록할 구조 역할",
+      "description": "필수 구조 역할. 일반 모델 분류를 객체 속성 User Text의 structural_role에 기록한다. 해석용 단면·단부·재질은 별도로 지정한다.",
       "type": "string"
     }
   },
   "required": [
     "guids",
-    "material_id"
+    "material_id",
+    "floor",
+    "structural_role"
   ],
   "type": "object"
 }
@@ -11862,12 +11862,12 @@ success는 전체 처리, partial은 일부 처리. executed는 적용한 객체
   "properties": {
     "apply_render_material": {
       "default": true,
-      "description": "true면 재료 전용 레이어(기본 M::<category>::<material_id>)에 배치한다. layer_settings는 새 레이어에만 적용한다. false면 객체 레이어와 재료를 유지한다.",
+      "description": "true면 재료 전용 레이어(기본 M::<category>::<material_id>)에 배치한다. layer_settings는 새 레이어에만 적용한다. false면 객체 레이어와 렌더 재료를 유지하고 메타데이터를 기록한다.",
       "type": "boolean"
     },
     "attach_metadata": {
       "default": false,
-      "description": "Almond 재료·구축 메타데이터를 객체 속성에 기록",
+      "description": "렌더 재료를 적용할 때 객체 User Text에 material_id도 기록할지 선택한다. 층·구조 역할 기록과 구축 필드 처리는 이 옵션과 독립적이다.",
       "type": "boolean"
     },
     "connection_id": {
@@ -11877,7 +11877,7 @@ success는 전체 처리, partial은 일부 처리. executed는 적용한 객체
     },
     "construction_detail": {
       "default": "",
-      "description": "attach_metadata=true일 때 기록할 구축 상세",
+      "description": "사람이 읽는 구축 상세 설명. 생략하거나 공백만 입력하면 키가 없는 객체에만 공백 한 칸을 쓴다.",
       "type": "string"
     },
     "construction_reference": {
@@ -11891,16 +11891,15 @@ success는 전체 처리, partial은 일부 처리. executed는 적용한 객체
         }
       ],
       "default": null,
-      "description": "{\"kind\":\"construction_system\",\"id\":\"확인한 system_id\"} 형식. attach_metadata=true일 때 기록하며 construction_system을 함께 지정하면 동일한 시스템 필요."
+      "description": "구법 라이브러리의 참조 {\"kind\":\"construction_system\",\"id\":\"확인한 system_id\"}. 두 참조 입력을 모두 생략하면 키가 없는 객체에만 공백 한 칸을 쓴다."
     },
     "construction_system": {
       "default": "",
-      "description": "라이브러리에서 확인한 구축 시스템 ID. attach_metadata=true일 때 기록하며 construction_reference와 함께 지정하면 동일한 시스템 필요.",
+      "description": "기존 호출에서 구법을 ID로 지정하는 입력. 예를 들어 wood-joist-floor는 construction_reference의 id로 쓰인다. 두 입력을 함께 쓰면 같은 구법이어야 한다.",
       "type": "string"
     },
     "floor": {
-      "default": "",
-      "description": "attach_metadata=true일 때 기록할 층 레이블",
+      "description": "필수 층 표기. 객체 속성 UserDictionary의 Floor에 기록한다. 기존 User Text의 floor는 유지한다.",
       "type": "string"
     },
     "guids": {
@@ -11915,14 +11914,15 @@ success는 전체 처리, partial은 일부 처리. executed는 적용한 객체
       "type": "string"
     },
     "structural_role": {
-      "default": "",
-      "description": "attach_metadata=true일 때 기록할 구조 역할",
+      "description": "필수 구조 역할. 일반 모델 분류를 객체 속성 User Text의 structural_role에 기록한다. 해석용 단면·단부·재질은 별도로 지정한다.",
       "type": "string"
     }
   },
   "required": [
     "guids",
     "material_id",
+    "floor",
+    "structural_role",
     "connection_id"
   ],
   "type": "object"
@@ -11951,7 +11951,48 @@ success는 전체 처리, partial은 일부 처리. executed는 적용한 객체
             },
             "type": "array"
           },
+          "changed_count": {
+            "type": "integer"
+          },
+          "changed_guids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "construction_detail": {
+            "description": "이번 호출에서 입력해 적용한 구축 상세. 상세 입력을 생략하면 결과에서도 이 필드를 생략한다.",
+            "type": "string"
+          },
+          "construction_reference": {
+            "additionalProperties": false,
+            "description": "이번 호출에서 지정해 적용한 구법 참조. 참조 입력을 생략하면 결과에서도 이 필드를 생략한다.",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "construction_system"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "type": "object"
+          },
+          "construction_system": {
+            "description": "설정된 구축 참조의 시스템 ID.",
+            "type": "string"
+          },
           "error_code": {
+            "type": "string"
+          },
+          "floor": {
+            "description": "적용한 객체 속성 UserDictionary의 Floor.",
             "type": "string"
           },
           "layer_action": {
@@ -11981,14 +12022,14 @@ success는 전체 처리, partial은 일부 처리. executed는 적용한 객체
             "type": "string"
           },
           "material_metadata_attached": {
-            "description": "attach_metadata와 apply_render_material을 모두 요청했는지 표시",
+            "description": "렌더 재료와 함께 material_id를 기록하고 확인한 대상이 있는지 표시",
             "type": "boolean"
           },
           "message": {
             "type": "string"
           },
           "metadata_attached": {
-            "description": "attach_metadata와 함께 렌더 재료 적용 또는 추가 구축 메타데이터를 지정했는지 표시",
+            "description": "Floor·구조 역할 및 요청한 구축 필드를 확인한 대상이 있는지 표시",
             "type": "boolean"
           },
           "next_step_guide": {
@@ -12008,6 +12049,10 @@ success는 전체 처리, partial은 일부 처리. executed는 적용한 객체
             "type": "string"
           },
           "status": {
+            "type": "string"
+          },
+          "structural_role": {
+            "description": "적용한 객체 속성 User Text의 일반 모델 구조 역할.",
             "type": "string"
           },
           "ue_material_slot": {
@@ -12509,189 +12554,7 @@ success는 전체 처리, partial은 일부 처리. executed는 적용한 객체
 </details>
 
 
-### 54. model_05-setup
-
-**CoS · beyond**
-
-```txt
-연결된 Rhino 문서에 표준 재료를 등록하고 M 아래 분류·시스템·부재 역할별 레이어와 색·재료를 설정.
-
-overwrite=false는 누락 항목만 생성하고 기존 속성의 차이를 보고. true는 누락 항목을 생성하고 기존 항목의 사전 정의 속성도 갱신. applied=true는 차이와 오류가 없는 상태. incomplete여도 일부 항목이 이미 생성·변경됐을 수 있다.
-
-객체별 재료는 model_04-list_materials tool로 찾고 model_01-assign_material tool로 지정.
-```
-
-<details><summary>CoS 입력 스키마</summary>
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "overwrite": {
-      "type": "boolean"
-    }
-  },
-  "required": [
-    "overwrite"
-  ],
-  "type": "object"
-}
-```
-
-</details>
-
-<details><summary>beyond 입력 스키마</summary>
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "connection_id": {
-      "description": "이 대화에서 connect_02-session tool 또는 connect_03-start_session tool로 받은 연결 ID.",
-      "pattern": "^[0-9a-f]{32}$",
-      "type": "string"
-    },
-    "overwrite": {
-      "type": "boolean"
-    }
-  },
-  "required": [
-    "overwrite",
-    "connection_id"
-  ],
-  "type": "object"
-}
-```
-
-</details>
-
-<details><summary>CoS · beyond 출력 스키마</summary>
-
-```json
-{
-  "properties": {
-    "result": {
-      "contentMediaType": "application/json",
-      "contentSchema": {
-        "properties": {
-          "applied": {
-            "type": "boolean"
-          },
-          "changes": {
-            "description": "재료 레시피별 RenderMaterial과 지정 레이어의 처리 내역. 레이어 재료 지정으로 추가된 Rhino Materials 테이블 항목은 집계에서 제외. 변경 내역을 지원하는 Bridge에서 제공.",
-            "items": {
-              "properties": {
-                "action": {
-                  "description": "created: RenderMaterial 수 증가 또는 레이어 생성. updated: 기존 값 변경. preserved: 기존 값 유지. unchanged: 작성 후 관측값 동일. unconfirmed: 작성 후 확인 실패. skipped: 작성 전 중단.",
-                  "enum": [
-                    "created",
-                    "updated",
-                    "preserved",
-                    "unchanged",
-                    "unconfirmed",
-                    "skipped"
-                  ],
-                  "type": "string"
-                },
-                "current_count": {
-                  "description": "처리 후 일치하는 RenderMaterial 수 또는 지정 레이어의 존재 여부(0/1)",
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
-                },
-                "kind": {
-                  "description": "material: RenderMaterial을 확인한 재료 레시피. layer: 지정 레이어.",
-                  "enum": [
-                    "material",
-                    "layer"
-                  ],
-                  "type": "string"
-                },
-                "name": {
-                  "description": "재료 레시피 이름 또는 레이어 전체 경로",
-                  "type": "string"
-                },
-                "previous_count": {
-                  "description": "처리 전 일치하는 RenderMaterial 수 또는 지정 레이어의 존재 여부(0/1)",
-                  "type": [
-                    "integer",
-                    "null"
-                  ]
-                }
-              },
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "differences": {
-            "description": "설정 기준과 최종 관측값이 다른 항목",
-            "items": {
-              "properties": {
-                "current": {},
-                "expected": {},
-                "kind": {
-                  "type": "string"
-                },
-                "name": {
-                  "description": "재료 이름 또는 레이어 경로",
-                  "type": "string"
-                },
-                "property": {
-                  "type": "string"
-                }
-              },
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "error_code": {
-            "type": "string"
-          },
-          "errors": {
-            "items": {
-              "properties": {
-                "kind": {
-                  "type": "string"
-                },
-                "message": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                }
-              },
-              "type": "object"
-            },
-            "type": "array"
-          },
-          "message": {
-            "type": "string"
-          },
-          "next_step_guide": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "type": "string"
-    }
-  },
-  "required": [
-    "result"
-  ],
-  "type": "object",
-  "x-fastmcp-wrap-result": true
-}
-```
-
-</details>
-
-
-### 55. plan_02-create
+### 54. plan_02-create
 
 **CoS · beyond**
 
@@ -13204,7 +13067,7 @@ Phase 또는 Plan 생성. Plan은 `scope`의 Step 템플릿을 적용해 `loop_n
 </details>
 
 
-### 56. plan_03-execute_looping
+### 55. plan_03-execute_looping
 
 **CoS · beyond**
 
@@ -13487,7 +13350,7 @@ Plan의 새 작업 회차 시작 또는 최신 회차 재개. Step 실행은 에
 </details>
 
 
-### 57. plan_05-get
+### 56. plan_05-get
 
 **CoS · beyond**
 
@@ -14010,7 +13873,7 @@ Plan·Step 조회에 `revision`을 지정하면 현재 번호여도 읽기 전�
 </details>
 
 
-### 58. plan_07-list_revisions
+### 57. plan_07-list_revisions
 
 **CoS · beyond**
 
@@ -14218,7 +14081,7 @@ Plan 리비전 목록을 최신 회차·리비전 순으로 조회. Step 필터�
 </details>
 
 
-### 59. plan_08-list
+### 58. plan_08-list
 
 **CoS · beyond**
 
@@ -14668,7 +14531,7 @@ Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset`
 </details>
 
 
-### 60. plan_09-rename_artifact_folder
+### 59. plan_09-rename_artifact_folder
 
 **CoS · beyond**
 
@@ -14769,7 +14632,7 @@ Loop를 이미 실행했거나 다른 Plan의 과거 회차가 참조하는 폴�
 </details>
 
 
-### 61. plan_10-set_working
+### 60. plan_10-set_working
 
 **CoS · beyond**
 
@@ -14916,7 +14779,7 @@ Loop를 이미 실행했거나 다른 Plan의 과거 회차가 참조하는 폴�
 </details>
 
 
-### 62. plan_12-update
+### 61. plan_12-update
 
 **CoS · beyond**
 
@@ -16072,7 +15935,7 @@ Plan 완료는 사용자 확인 후 지정.
 </details>
 
 
-### 63. research_01-get_construction_guidance
+### 62. research_01-get_construction_guidance
 
 **CoS · beyond**
 
@@ -16318,7 +16181,7 @@ Plan 완료는 사용자 확인 후 지정.
 </details>
 
 
-### 64. research_02-get_typology_narrative
+### 63. research_02-get_typology_narrative
 
 **CoS · beyond**
 
@@ -16511,7 +16374,7 @@ Plan 완료는 사용자 확인 후 지정.
 </details>
 
 
-### 65. research_03-search_details
+### 64. research_03-search_details
 
 **CoS · beyond**
 
@@ -16681,7 +16544,7 @@ Plan 완료는 사용자 확인 후 지정.
 </details>
 
 
-### 66. scene_01-add_objects
+### 65. scene_01-add_objects
 
 **CoS · beyond**
 
@@ -16809,7 +16672,7 @@ Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구�
 </details>
 
 
-### 67. scene_02-create
+### 66. scene_02-create
 
 **CoS · beyond**
 
@@ -16932,7 +16795,7 @@ Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구�
 </details>
 
 
-### 68. scene_03-focus_holons
+### 67. scene_03-focus_holons
 
 **CoS · beyond**
 
@@ -17251,7 +17114,7 @@ Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구�
 </details>
 
 
-### 69. scene_04-get
+### 68. scene_04-get
 
 **CoS · beyond**
 
@@ -17411,7 +17274,7 @@ Scene의 등록 정보와 저장된 Holon·객체 수 조회. 현재 Rhino 구�
 </details>
 
 
-### 70. scene_05-get_holon
+### 69. scene_05-get_holon
 
 **CoS · beyond**
 
@@ -17577,7 +17440,7 @@ Holon의 등록 정보와 구성원 조회. live=true로 현재 Rhino 상태를 
 </details>
 
 
-### 71. scene_06-get_objects
+### 70. scene_06-get_objects
 
 **CoS · beyond**
 
@@ -17760,7 +17623,7 @@ Holon의 등록 정보와 구성원 조회. live=true로 현재 Rhino 상태를 
 </details>
 
 
-### 72. scene_07-list
+### 71. scene_07-list
 
 **CoS · beyond**
 
@@ -17935,7 +17798,7 @@ Holon의 등록 정보와 구성원 조회. live=true로 현재 Rhino 상태를 
 </details>
 
 
-### 73. scene_08-list_holons
+### 72. scene_08-list_holons
 
 **CoS · beyond**
 
@@ -18091,7 +17954,7 @@ Holon의 등록 정보와 구성원 조회. live=true로 현재 Rhino 상태를 
 </details>
 
 
-### 74. scene_09-remove_holon
+### 73. scene_09-remove_holon
 
 **CoS · beyond**
 
@@ -18197,7 +18060,7 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존.
 </details>
 
 
-### 75. scene_10-remove_objects
+### 74. scene_10-remove_objects
 
 **CoS · beyond**
 
@@ -18325,7 +18188,7 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존.
 </details>
 
 
-### 76. scene_11-sync_holon
+### 75. scene_11-sync_holon
 
 **CoS · beyond**
 
@@ -18497,7 +18360,7 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존.
 </details>
 
 
-### 77. scene_12-update
+### 76. scene_12-update
 
 **CoS · beyond**
 
@@ -18625,7 +18488,7 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
 </details>
 
 
-### 78. scene_13-upsert_holon
+### 77. scene_13-upsert_holon
 
 **CoS · beyond**
 
@@ -18854,7 +18717,7 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
 </details>
 
 
-### 79. script_01-run_project_python
+### 78. script_01-run_project_python
 
 **CoS · beyond**
 
@@ -19037,7 +18900,7 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
 </details>
 
 
-### 80. script_02-run_rhino
+### 79. script_02-run_rhino
 
 **CoS · beyond**
 
@@ -19235,7 +19098,7 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
 </details>
 
 
-### 81. script_03-get_execution
+### 80. script_03-get_execution
 
 **CoS · beyond**
 
@@ -19463,7 +19326,7 @@ Scene의 프로젝트 파일 연결 변경 또는 해제
 </details>
 
 
-### 82. script_04-save_document
+### 81. script_04-save_document
 
 **CoS · beyond**
 
