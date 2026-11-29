@@ -47,6 +47,10 @@ def test_topic_references_and_conditional_hints_match_current_exposed_tools():
     tools = {tool['name']: tool for tool in catalog['tools']}
     manifest = json.loads((ROOT / 'src/mcp/modeling_guides/manifest.json').read_text(encoding='utf-8'))
     assert set(manifest['tool_hints']) <= tools.keys()
+    retired = {'upsert_design_room','remove_design_room','register_scene_instance','remove_scene_instance','validate_scene_layout'}
+    assert not retired & tools.keys()
+    assert not any('design_component' in name for name in tools)
+    assert {verb+'_ontological_component' for verb in ('upsert','get','sync','remove')} <= tools.keys()
     index, _ = read_guide()
     topic_ids = {item['id'] for item in index['topics']}
     for id in topic_ids:
