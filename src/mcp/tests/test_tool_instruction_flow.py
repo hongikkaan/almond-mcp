@@ -12,6 +12,7 @@ from jsonschema import validate
 from almond_mcp.features.planning.tools import register
 from almond_mcp.retrieval_store import AlmondStore
 from almond_mcp.tool_guidance import guide_payload, guide_result
+from test_planning_details import request_branch
 
 
 def test_public_phase_input_and_optional_details_survive_restart(tmp_path):
@@ -23,29 +24,29 @@ def test_public_phase_input_and_optional_details_survive_restart(tmp_path):
     async def run():
         async with Client(server) as client:
             tools = {t.name:t for t in await client.list_tools()}
-            create = tools['create_phase'].input_schema['properties']
+            create = request_branch(tools['plan_02-create'].input_schema, 'phase')['properties']
             assert create['status']['enum'] == ['pending','running','paused','completed','failed','blocked']
             assert {item['type'] for item in create['file_name']['anyOf']} == {'string','array'}
             assert 'project_file_id' not in create
-            assert 'include_details' in tools['get_phase_plan_step'].input_schema['properties']
-            result = await client.call_tool('create_phase', {'name':'Site and building', 'file_name':['site.3dm','building.3dm']})
+            assert 'include_details' in request_branch(tools['plan_05-get'].input_schema, 'phase')['properties']
+            result = await client.call_tool('plan_02-create', {'request': {'target': 'phase', 'name':'Site and building', 'file_name':['site.3dm','building.3dm']}})
             value = json.loads(result.content[0].text)
             pid = value['phase']['phase_id']
             for details in (False, True):
-                result = await client.call_tool('get_phase_plan_step', {'phase_id':pid,'include_details':details})
+                result = await client.call_tool('plan_05-get', {'request': {'target': 'phase', 'phase_id':pid,'include_details':details}})
                 value = json.loads(result.content[0].text)
                 assert value['name'] == 'Site and building' and ('phase' in value) == details
                 if details:
                     assert value['phase']['file_name'] == ['site.3dm','building.3dm']
                     assert 'project_file_id' not in value['phase']
-                output = tools['get_phase_plan_step'].output_schema['properties']['result']['contentSchema']
+                output = tools['plan_05-get'].output_schema['properties']['result']['contentSchema']
                 validate(value, output)
-            await client.call_tool('update_phase', {'phase_id': pid, 'status': 'failed'})
-            failed_phase = await client.call_tool('get_phase_plan_step', {'phase_id': pid})
+            await client.call_tool('plan_12-update', {'request': {'target': 'phase', 'phase_id': pid, 'status': 'failed'}})
+            failed_phase = await client.call_tool('plan_05-get', {'request': {'target': 'phase', 'phase_id': pid}})
             failed_record = json.loads(failed_phase.content[0].text)
             assert failed_record['status'] == 'failed'
             assert 'include_details=true' in failed_record['next_step_guide']
-            result = await client.call_tool('update_phase', {'phase_id':pid,'status':'finished','file_name':['should-not-exist.3dm']}, raise_on_error=False)
+            result = await client.call_tool('plan_12-update', {'request': {'target': 'phase', 'phase_id':pid,'status':'finished','file_name':['should-not-exist.3dm']}}, raise_on_error=False)
             assert result.is_error
             reopened = AlmondStore(path)
             assert reopened.get_phase(pid)['file_names'] == ['site.3dm','building.3dm']
@@ -62,14 +63,28 @@ def test_failed_or_incomplete_work_has_no_success_suggestion(payload):
 
 
 def test_history_partial_updates_empty_lists_and_execution_recovery():
-    past = guide_payload('get_phase_plan_step', {'status':'completed','type':'plan','read_only':True}, {'include_details':True})
-    assert '생략' in past['next_step_guide'] and 'set_working_plan' not in past['next_step_guide']
-    partial = guide_payload('update_step', {'status':'partial_success','issues':[{'reason':'missing'}]})
-    assert 'issues' in partial['next_step_guide'] and 'set_working_plan' not in partial['next_step_guide']
-    empty = guide_payload('list_plans', {'status':'success','plans':[]})
+    past = guide_payload('get_planning', {'status':'completed','type':'plan','read_only':True},
+                         {'request': {'target': 'plan', 'include_details': True}})
+    assert '생략' in past['next_step_guide'] and 'plan_10-set_working' not in past['next_step_guide']
+    partial = guide_payload('update_planning', {'status':'partial_success','issues':[{'reason':'missing'}]},
+                            {'request': {'target': 'step'}})
+    assert 'issues' in partial['next_step_guide'] and 'plan_10-set_working' not in partial['next_step_guide']
+    empty = guide_payload('list_planning', {'status':'success','plans':[]}, {'request': {'target': 'plan'}})
     assert 'next_step_guide' not in empty
     pending = guide_payload('execute_rhino_script', {'status':'timeout','completed':False,'request_id':'saved'})
-    assert 'get_rhino_execution' in pending['next_step_guide'] and '다시 제출하지' in pending['next_step_guide']
+    assert 'script_03-get_execution' in pending['next_step_guide'] and '다시 제출하지' in pending['next_step_guide']
+
+
+@pytest.mark.parametrize('target,step_id', [('plan', ''), ('step', 'step_selected')])
+def test_revision_guidance_preserves_selected_target(target, step_id):
+    value = guide_payload('list_plan_revisions', {
+        'status': 'success', 'plan_id': 'plan_selected',
+        'revisions': [{'loop_no': 2, 'revision': 7}],
+    }, {'plan_id': 'plan_selected', 'step_id': step_id})
+    guide = value['next_step_guide']
+    assert f"target='{target}'" in guide
+    assert all(field in guide for field in ('plan_id', 'loop_no', 'revision'))
+    assert ('step_id' in guide) == bool(step_id)
 
 
 def test_capture_guidance_keeps_binary_content_and_error_flags():
@@ -83,6 +98,53 @@ def test_capture_guidance_keeps_binary_content_and_error_flags():
     error = original.model_copy(update={'is_error':True})
     assert guide_result('capture_rhino_inspection',error,{}) is error
     assert original.structured_content == payload
+
+
+@pytest.mark.parametrize('name,payload', [
+    ('execute_looping', {'status': 'success', 'loop_no': 1}),
+    ('set_working_plan', {'status': 'success', 'loop_no': 1, 'step_id': 'step_selected'}),
+    *[(name, {'status': 'success', 'image_file': {
+        'status': 'saved', 'path': '.almond/produced/review/01/evidence.png', 'lifetime': 'plan',
+    }}) for name in ('get_current_viewcapture', 'get_defined_viewcapture', 'capture_rhino_inspection')],
+    ('capture_conditioning_pass', {'status': 'success', 'frames_captured': 1, 'frames_requested': 1}),
+])
+def test_evidence_guidance_preserves_source_loop(name, payload):
+    guide = guide_payload(name, payload)['next_step_guide']
+    assert all(field in guide for field in ('plan_12-update', 'plan_id', 'step_id', 'loop_no'))
+    assert '근거를 얻은' in guide and 'loop_no를 유지' in guide
+    assert 'expected_revision' in guide and '최신 revision' in guide
+    if name in {'get_current_viewcapture', 'get_defined_viewcapture', 'capture_rhino_inspection', 'capture_conditioning_pass'}:
+        assert 'Step ID가 없으면' in guide and 'plan_08-list' in guide
+
+
+@pytest.mark.parametrize('step_id', ['', 'step_selected'])
+def test_working_selection_guidance_requires_a_step_before_recording(step_id):
+    guide = guide_payload('set_working_plan', {
+        'status': 'success', 'plan_id': 'plan_selected', 'step_id': step_id, 'loop_no': 1,
+    })['next_step_guide']
+    assert 'plan_id' in guide and 'loop_no' in guide
+    if step_id:
+        assert 'plan_12-update' in guide and 'step_id' in guide and 'output_refs.add' in guide
+    else:
+        assert 'plan_08-list' in guide and "target='step'" in guide and 'Step을 선택' in guide
+        assert 'plan_12-update' not in guide
+
+
+@pytest.mark.parametrize('target', ['plan', 'step'])
+def test_partial_retry_guidance_keeps_loop_and_refreshes_optional_revision(target):
+    guide = guide_payload('update_planning', {
+        'status': 'partial_success', 'issues': [{'reason': 'not_found'}],
+    }, {'request': {'target': target, 'loop_no': 1, 'expected_revision': 2}})['next_step_guide']
+    assert '같은 request.target·ID·loop_no' in guide
+    assert 'expected_revision' in guide and '최신 revision' in guide
+    assert '필요한 필드만' in guide
+
+
+def test_phase_retry_does_not_offer_loop_fields():
+    guide = guide_payload('update_planning', {
+        'status': 'partial_success', 'issues': [{'reason': 'not_found'}],
+    }, {'request': {'target': 'phase'}})['next_step_guide']
+    assert 'loop_no' not in guide and 'expected_revision' not in guide
 
 
 def test_user_script_result_keys_are_not_rewritten():
@@ -133,12 +195,12 @@ def test_unconfirmed_asset_publication_preserves_nullable_contract(tmp_path, mon
     async def run():
         async with Client(server) as client:
             schemas = {t.name: t.output_schema for t in await client.list_tools()}
-            response = await client.call_tool('register_drawing_asset', {
+            response = await client.call_tool('asset_09-register', {
                 'source_3dm': str(tmp_path / 'source.3dm'), 'asset_id': 'asset', 'name': 'Fixture',
             })
             value = json.loads(response.content[0].text)
             assert value['registration_applied'] is None and value['requires_reconciliation'] is True
             assert 'next_step_guide' not in value
-            validate(value, schemas['register_drawing_asset'])
+            validate(value, schemas['asset_09-register'])
 
     asyncio.run(run())
