@@ -79,7 +79,7 @@ Almond schema에 맞춘 UI 목록을 유지하지 않는다. 기존 store의 초
 
 ### 공개 도구 위치
 
-package는 69개, 문서 전용 runtime은 7개를 더한 공통 76개 도구를 공개한다. beyond는 연결 관리 5개를 더해 81개를 노출한다. 공개 호출명은 `<category>_<NN>-<name>`이며 `public_names.py`가 공개 호출과 내부 Python 함수를 연결한다. 구현 등록 위치는 `features/*/tools.py`, `runtime/mcp_server.py`, 외부 연결 관리는 `src/beyond/codex_host.py`다. 공개 설명과 스키마의 작성 원본은 [공개 도구 선언](../../TOOL-DECLARATIONS-CURRENT.md)이다.
+package는 62개, 문서 전용 runtime은 7개를 더한 공통 69개 도구를 공개한다. beyond는 연결 관리 5개를 더해 74개를 노출한다. 공개 호출명은 `<category>_<NN>-<name>`이며 `public_names.py`가 공개 호출과 내부 Python 함수를 연결한다. 구현 등록 위치는 `features/*/tools.py`, `runtime/mcp_server.py`, 외부 연결 관리는 `src/beyond/codex_host.py`다. 공개 설명과 스키마의 작성 원본은 [공개 도구 선언](../../TOOL-DECLARATIONS-CURRENT.md)이다.
 
 | 기능 | 공개 도구 |
 |---|---|
@@ -88,9 +88,9 @@ package는 69개, 문서 전용 runtime은 7개를 더한 공통 76개 도구를
 | Scene | `scene_02-create` tool, `scene_12-update` tool, `scene_04-get` tool, `scene_07-list` tool, `scene_06-get_objects` tool, `scene_01-add_objects` tool, `scene_10-remove_objects` tool |
 | Component | `scene_13-upsert_holon` tool, `scene_05-get_holon` tool, `scene_08-list_holons` tool, `scene_11-sync_holon` tool, `scene_09-remove_holon` tool, `intersect_02-resolve` tool, `scene_03-focus_holons` tool |
 | 설계 참고자료 | `context_01-get_policy` tool, `research_01-get_construction_guidance` tool, `research_02-get_typology_narrative` tool, `research_03-search_details` tool |
-| 모델링·재료 | `script_02-run_rhino` tool, `script_04-save_document` tool, `model_02-edit_planar_face` tool, `model_03-edit_planar_faces` tool, `model_04-list_materials` tool, `model_01-assign_material` tool, `drawing_06-generate_plan_section` tool |
+| 모델링·재료 | `script_02-run_rhino` tool, `script_04-save_document` tool, `model_03-edit_planar_faces` tool, `model_04-list_materials` tool, `model_01-assign_material` tool, `drawing_06-generate_plan_section` tool |
 | Grasshopper | `grasshopper_03-list_library` tool, `grasshopper_01-get_logic` tool, `grasshopper_02-list_capsules` tool, `grasshopper_04-run_definition` tool |
-| 자산 | `asset_05-list` tool, `asset_11-search` tool, `asset_04-get` tool, `asset_07-prepare` tool, `asset_09-register` tool, `asset_08-refresh` tool, `asset_03-get_drawings` tool, `asset_02-generate_drawing_views` tool, `asset_01-audit_drawing` tool, `asset_06-place` tool, `asset_10-search_repository` tool |
+| 자산 | `asset_00-search_list` tool, `asset_01-get` tool, `asset_02-place` tool, `asset_03-refresh` tool, `asset_04-register` tool |
 | 다이어그램 | `diagram_02-list` tool, `diagram_04-search` tool, `diagram_01-get` tool, `diagram_03-place` tool |
 | 도면·Sheet | `drawing_05-list_recipes` tool, `drawing_02-get_recipe` tool, `drawing_01-apply_style` tool, `drawing_04-import_hatches` tool |
 | 구조검토 | `analysis_02-validate_structure` tool, `analysis_01-list_design_codes` tool, `analysis_03-visualize_structure` tool, `analysis_04-export_structural_report` tool |
@@ -201,7 +201,9 @@ Phase는 `generation_phase_files`에서 순서 있는 여러 등록 파일명을
 
 ## 재료·도면·자산
 
-재료 배정은 MCP가 recipe를 해석하고 공통 native 구현을 호출한다. 호출할 때마다 대상 객체 속성 UserDictionary에 `Floor`, User Text에 `structural_role`을 기록한다. 기존 User Text의 `floor`는 유지한다. 구축 상세와 참조는 객체마다 독립적으로 처리한다. 입력한 값이 있으면 해당 키에 쓰고, 생략한 키는 객체에 없을 때만 ASCII 공백 한 칸으로 추가한다. `model_01-assign_material` tool은 렌더 재료를 적용할 때 지정한 객체를 재료 전용 레이어에 배치해 ByLayer로 지정한다. 세부 recipe·레이어·메타데이터 계약은 [구법 안내](features/guidance/construction-guide.md#재료구축-레이어-구현), 종료된 Sheet 등록과 기존 Layout 보존은 [자산 안내](features/assets/SPEC.md#layoutsheet-호환)를 따른다.
+재료 배정은 MCP가 해석한 recipe의 재료 전용 레이어로 객체를 옮기고 ByLayer를 지정한다. 필수 입력인 층과 역할은 속성 UserDictionary의 `Floor`와 User Text의 `structural_role`에 기록한다. 빈 입력은 기존 값을 보존하고 키가 없으면 길이 0 값을 생성한다. 기존 User Text의 `floor`는 유지한다. 구법 상세와 참조는 각각 생략 시 기존 상태를 보존하고 `""`를 입력하면 실제 빈값을 기록한다. 세부 계약은 [구법 안내](features/guidance/construction-guide.md#재료구축-레이어-구현), 종료된 Sheet 등록과 기존 Layout 보존은 [자산 안내](features/assets/SPEC.md#layoutsheet-호환)를 따른다.
+
+객체 속성 User Text를 검증할 때는 키 존재와 값 길이를 함께 확인한다. 관리형 조회가 빈 값의 키를 누락하는 경우와 3DM 재개방 검증 기준은 [객체 관측 계약](rhino/OBSERVATION-SPEC.md)에 따른다.
 
 저장소 `asset/`, wheel `almond_mcp/data/`, AppData 라이브러리의 배치는 다르다. 명시적 `RHINO_MCP_*_DIR`이 우선하며 기존 사용자 파일·manifest 상대 경로·계약/모델 해시를 보존한다. 다운로드한 community model과 원시 생성 파일은 기본 패키지에 포함하지 않는다. 자산·도면 도구와 단위·출처 계약은 [자산 안내](features/assets/SPEC.md)를 따른다.
 
@@ -211,11 +213,15 @@ Phase는 `generation_phase_files`에서 순서 있는 여러 등록 파일명을
 
 ## 조회와 작업자료 계약
 
-`context_04-get_project_info` tool은 project, document, named_views, layouts, layer_tree, locations를 기본 조회한다. `sections`로 필요한 항목 또는 runtime 진단만 고른다. 연결 후 이 도구를 호출해야 관찰이 실행되며 한 호출에서 요청한 문서·뷰·레이어 정보를 한 번에 관찰한다. project는 문서 이름·경로와 연결 모델의 `is_bound_document` 일치 여부를 반환한다. 문서 관찰 실패와 경로 누락은 오류로 반환한다. 문서 변경·재연결 후에는 project를 다시 조회한다. document에는 단위·공차·수정 상태·수량을 제공한다. `include_ids=true`이면 문서 `runtime_serial_number`와 runtime의 `rhinocode.pipe_id`도 제공한다.
+`context_04-get_project_info` tool은 project, document, named_views, layouts, layer_tree, current_plan_loop_step을 기본 조회한다. `option`으로 필요한 항목 또는 runtime 진단만 고른다. 연결 후 이 도구를 호출해야 관찰이 실행되며 한 호출에서 요청한 문서·뷰·레이어 정보를 한 번에 관찰한다. project는 문서 이름·경로와 연결 모델의 `is_bound_document` 일치 여부를 반환한다. 문서 관찰 실패와 경로 누락은 오류로 반환한다. 문서 변경·재연결 후에는 project를 다시 조회한다. document에는 단위·공차·수정 상태·수량을 제공한다. `include_ids=true`이면 문서 `runtime_serial_number`와 runtime의 `rhinocode.pipe_id`도 제공한다.
+
+`layer_tree`는 레이어 이름을 키로 하는 중첩 객체이며 말단은 `{}`다. `option`에 `document`를 명시하면 최상위 `layer_tree`, `named_views`, `layouts`도 반환하며 뷰 항목은 이름만 담는다. 기본 조회와 `document`를 포함하지 않는 뷰 목록 조회는 뷰 ID를 포함한다.
 
 project의 `files`는 `context_05-upsert_project_file` tool로 등록한 파일명과 설명의 카탈로그다. 파일명은 Windows 대소문자 기준으로 프로젝트 안에서 고유하며 현재 관계의 키다. 기존 DB 파일 관계는 파일명으로 이관한다. 둘 이상의 기록이 같은 이름으로 해석되면 이름 및 알려진 경로를 보고하고 이관을 중단한다. 설명이 없으면 null이다. `files_limit`은 1–500(기본 50), `files_offset`은 0 이상이다. `files_page`의 `total`과 `offset`으로 페이지를 추적한다. `worksession_files`는 활성 문서를 제외한 현재 Rhino 첨부 경로다. 첨부가 없으면 빈 배열, 관찰에 실패하면 null과 경고를 반환한다.
 
-`locations`는 프로젝트 공통 `database`, `plan_artifact_dir`, 현재 선택한 `artifact_dir`를 제공한다. 산출물 폴더 미선택은 null이며 Plan·Step ID는 `include_ids=true`일 때 포함한다. `project_root`는 절대경로이고 관리 경로는 프로젝트 상대경로다. `locations`와 `runtime`만 요청하면 문서 관찰을 건너뛴다. `inspect_03-get_document_context` tool의 기본 섹션은 `document`, `named_views`, `layouts`, `layer_tree`, `display_modes`다. Named View·Layout·표시 모드 ID는 항상 제공한다. `editor`의 공급자·명령·Undo 근거는 `include_editor_details`로 선택한다.
+`current_plan_loop_step`은 프로젝트 공통 `database`, 선택 회차의 `plan`, `step`, `loop_no`, `read_only`를 반환한다. 선택한 Plan 또는 Step이 없으면 해당 값은 null이다. `plan`과 `step`은 각각 이름과 목표를 제공하며 `include_ids=true`일 때 `id`도 제공한다. `takeaways`와 `design_rationale`은 Step에만 있으며, 저장된 Step 목표가 없으면 `step.goal`은 빈 문자열이다. `produced_location`에는 `plan_artifact_dir`와 `artifact_dir`가 있으며 미선택 경로는 null이다.
+
+`project_root`는 절대경로이고 관리 경로는 프로젝트 상대경로다. `current_plan_loop_step`과 `runtime`만 요청하면 문서 관찰을 건너뛴다. `inspect_03-get_document_context` tool의 기본 섹션은 `document`, `named_views`, `layouts`, `layer_tree`, `display_modes`다. Named View·Layout·표시 모드 ID는 항상 제공한다. `editor`의 공급자·명령·Undo 근거는 `include_editor_details`로 선택한다.
 `inspect_02-get_objects` tool의 기본 `current` 범위는 화면 밖을 포함한 표시·비잠금 모델 객체이며 `selected` 또는 `inside_window`로 좁힐 수 있다. `document`는 숨김·잠금 객체와 명시 `object_ids` 조회를 포함한다. `inside_viewport`는 활성 뷰포트나 Layout Detail과 경계가 교차하는 객체를 읽으며 `group_ids`는 모든 범위에서 사용할 수 있다. `recursive=true`는 그룹·블록을 펼친 계층을 반환한다. 후속 페이지에 `snapshot`을 `expected_snapshot`으로 전달한다. `capture_04-defined_view` tool은 Named View와 실제 Layout 용지를, `capture_03-current_view` tool은 현재 모델 화면을 캡처한다. 현재 화면을 캡처할 때 대상 선택·확대 및 격리 상태가 Rhino에 남을 수 있다. [관측 계약](rhino/OBSERVATION-SPEC.md)
 `include_ids`가 있는 조회는 이 인자로 선택적 ID를 표시한다. `field_groups`는 요약에 도구별 필드를 추가한다. 응답별 오류와 완료 근거는 [조회 응답 계약](QUERY_OUTPUT.md)을 따른다.
 
@@ -239,7 +245,7 @@ Plan별 .almond/produced/YYMMDD_name 폴더는 재사용하며 plan_09-rename_ar
 
 ## 모델링 안내 전달
 
-`tools/list`에서 해당 연결에 공개된 도구의 설명과 입력·출력 스키마를 조회한다. `context_01-get_policy` tool의 기본값 `basic`은 공통 도구명과 `available_policies`를 반환한다. `metadata`는 객체 키 사전, `rhinocode`는 코드·명령 실행 지침, `rhino_scripting`은 내장 스크립팅 본문과 참고자료를 제공한다.
+`tools/list`에서 해당 연결에 공개된 도구의 설명과 입력·출력 스키마를 조회한다. `context_01-get_policy` tool의 기본값 `basic`은 공통 도구명과 `available_policies`를 반환한다. `metadata`는 객체 메타데이터 키·저장·조회 규칙, `rhinocode`는 코드·명령 실행 지침, `rhino_scripting`은 내장 스크립팅 본문과 참고자료를 제공한다.
 
 RhinoTerminal과 별도 창의 문서 전용 세션, beyond 외부 host는 `initialize.instructions`로 서버 소개, 기술 참고 자료 조회 방법과 `guide_version`을 전달한다. 런타임은 설계 지침 파일이나 별도 설치 스킬을 읽지 않는다.
 

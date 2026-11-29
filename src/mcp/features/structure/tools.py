@@ -111,6 +111,10 @@ def register(mcp, context):
                 result.setdefault("warnings", []).append(
                     "The Karamba route checks unfactored loads; EN 1990 combinations apply to the native engine only.")
 
+        # Only the project store can issue a reportable run ID.
+        if isinstance(result, dict):
+            result.pop("run_id", None)
+
         # Attach the constructibility cross-check (curated construction-system
         # span/depth guidance), then persist the run in the state DB so
         # export_structural_report can render an auditable history. Neither step
@@ -145,7 +149,9 @@ def register(mcp, context):
                     # must not be recorded as if Karamba/template/rule-based used them.
                     inputs = dict(request, fixed_rotations=fixed_supports, self_weight=self_weight)
                 analysis = dict(engine=method, version=__version__, inputs=inputs)
-                context.retrieval_store.record_validation_run(requested, result, guids, analysis=analysis)
+                result["run_id"] = context.retrieval_store.record_validation_run(
+                    requested, result, guids, analysis=analysis,
+                )
         except Exception:
             pass
         return json.dumps(validation_result(result))
@@ -583,12 +589,14 @@ def register(mcp, context):
 
 
     @public_tool(mcp)
-    def export_structural_report(path: str = "", limit: int = 50) -> str:
+    def export_structural_report(path: str = "", limit: int = 50, run_id: int | None = None) -> str:
         from datetime import datetime, timezone
 
         try:
-            runs = context.retrieval_store.list_validation_runs(limit=limit)
+            runs = context.retrieval_store.list_validation_runs(limit=limit, run_id=run_id)
             if not runs:
+                if run_id is not None:
+                    return json.dumps(error_payload(f"No structural validation run with ID {run_id} in this project."))
                 return json.dumps(error_payload('No validation runs recorded yet - call analysis_02-validate_structure tool first.'))
             target = Path(path) if path else (
                 paths.user_data_dir() / "reports" /

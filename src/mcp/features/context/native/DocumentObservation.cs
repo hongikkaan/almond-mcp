@@ -22,6 +22,7 @@ namespace RhinoAlmondBridge
         public const int MaxSelectionLimit = 200;
         public const int MaxImageBytes = 4 * 1024 * 1024;
         private const double RasterCaptureDpi = 144.0;
+        private const int DrawingAssetExtractVersion = 4;
 
         public static string HandleContext(JObject request) => HandleContext(RhinoDoc.ActiveDoc, request);
 
@@ -90,14 +91,14 @@ namespace RhinoAlmondBridge
             {
                 ["status"] = "success",
                 ["capabilities"] = new JObject { ["block_analysis"] = 1, ["modeling_materials"] = 2, ["design_components"] = 1, ["component_registry"] = 2, ["component_group_inference"] = 1,
-                    ["component_operations"] = 1, ["drawing_asset_extract"] = 2, ["context_sections"] = 2, ["document_save"] = 1, ["editing_context"] = 1, ["capture_options"] = 1,
-                    ["object_observation"] = 8, ["inspection_capture"] = 1, ["inspection_model_view"] = 1,
+                    ["component_operations"] = 1, ["drawing_asset_extract"] = DrawingAssetExtractVersion, ["context_sections"] = 2, ["document_save"] = 1, ["editing_context"] = 1, ["capture_options"] = 1,
+                    ["object_observation"] = 9, ["inspection_capture"] = 1, ["inspection_model_view"] = 1,
                     ["inspection_shared_scope"] = 1, ["inspection_editing_context"] = 1,
-                    ["capture_output_size"] = 1, ["display_mode_menu"] = 1, ["face_edit"] = 1,
-                    ["face_edit_batch"] = 1, ["intersection_queries"] = 1, ["intersection_tools"] = 1,
-                    ["intersection_review"] = 1, ["intersection_user_text"] = 1, ["intersection_user_dictionary"] = 1,
+                    ["capture_output_size"] = 1, ["display_mode_menu"] = 1,
+                    ["face_edit_batch"] = 2, ["intersection_queries"] = 1, ["intersection_tools"] = 1,
+                    ["intersection_review"] = 2, ["intersection_user_text"] = 1, ["intersection_user_dictionary"] = 1,
                     ["view_manipulation"] = 1, ["drawing_style_protection"] = 1,
-                    ["drawing_asset_linked"] = 1, ["material_layer_assignment"] = 1, ["material_assignment_metadata"] = 2, ["view_capture"] = 1, ["plan_section"] = 4,
+                    ["drawing_asset_linked"] = 1, [FurnitureAssetManager.FloorCapability] = 1, ["material_layer_assignment"] = 1, ["material_assignment_metadata"] = 3, ["view_capture"] = 1, ["plan_section"] = 5,
                     ["step_temp_cleanup"] = 1 },
                 ["warnings"] = warnings
             };

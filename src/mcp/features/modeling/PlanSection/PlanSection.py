@@ -10,7 +10,6 @@ import clr
 import Rhino as R
 import System
 from System.Drawing import Color
-from System.Collections.Generic import List, IEnumerable
 
 G = R.Geometry
 D = R.DocObjects
@@ -21,6 +20,7 @@ SECTION_LAYER = DRAWING_ROOT+'::Section'
 HATCH_LAYER = DRAWING_ROOT+'::Hatch'
 ELEVATION_LAYER = DRAWING_ROOT+'::Elevation'
 OWNER = 'PlanSection/2'
+SOURCE_PATHS_KEY = 'ps:sources'
 ATTACHMENT_SCOPE_KEY = 'ps:include_attachments'
 try:
     STRING_TYPES = (basestring,)
@@ -84,15 +84,18 @@ def same_placement(a, b, origin_only=False):
 
 
 def read_saved_plane(attributes, key):
+    return decode_saved_plane(attributes, key, attributes.GetUserString(key), G.Plane.WorldXY)
+
+
+def decode_saved_plane(attributes, key, legacy, default):
     """Typed metadata wins only if the historical JSON mirror agrees with it."""
     if key not in ('draft_plane', 'ps:placement'):
         raise ValueError('Unknown PlanSection placement key')
     # Duplicating avoids attaching an empty UserDictionary to a live RhinoObject.
     values = attributes.Duplicate()
     dictionary = getattr(values, 'UserDictionary', None)
-    legacy = attributes.GetUserString(key)
     if dictionary is None or not dictionary.ContainsKey(key):
-        return draft_plane(legacy)
+        return default if legacy is None else draft_plane(legacy)
     typed = dictionary[key]
     point = key == 'ps:placement'
     if point:
@@ -120,120 +123,6 @@ def write_saved_plane(attributes, key, plane):
         raise ValueError('Cannot write typed '+key)
     if attributes.SetUserString(key, plane_json(plane)) is False:
         raise ValueError('Cannot write JSON mirror for '+key)
-
-
-def _signature(value):
-    """Only metadata types with deterministic comparison and lossless storage."""
-    if isinstance(value, STRING_TYPES): return ('string', value)
-    if isinstance(value, bool): return ('bool', value)
-    if isinstance(value, (int, float)) and finite(float(value)):
-        return ('number', type(value).__name__, value)
-    # CLR geometry value types are safe to store, but their implicit equality
-    # must never be confused with comparison of arbitrary user-data objects.
-    for kind, value_type in (('Point3d', G.Point3d), ('Plane', G.Plane),
-                             ('Vector3d', G.Vector3d)):
-        try:
-            matches = isinstance(value, value_type)
-        except TypeError:
-            matches = False  # The model-free tests use partial Rhino doubles.
-        if matches:
-            if kind == 'Point3d':
-                coords = (value.X, value.Y, value.Z)
-            elif kind == 'Plane':
-                coords = plane_components(value)
-            else:
-                coords = (value.X, value.Y, value.Z)
-            return (kind, tuple(coords)) if all(finite(number) for number in coords) else None
-    try:
-        if isinstance(value, System.Guid): return ('Guid', str(value))
-    except TypeError:
-        pass
-    try:
-        if isinstance(value, Color): return ('Color', value.ToArgb())
-    except TypeError:
-        pass
-    if isinstance(value, (list, tuple)) or (
-            hasattr(value, '__iter__') and not hasattr(value, 'Keys')
-            and not isinstance(value, STRING_TYPES)):
-        try:
-            parts = list(value)
-        except (TypeError, ValueError):
-            return None
-        if len(parts) <= 256 and all(isinstance(part, STRING_TYPES) for part in parts):
-            return ('string_array', tuple(parts))
-    return None
-
-
-def source_metadata(attributes):
-    """Copy document-independent fields only; never transfer object ownership."""
-    strings = getattr(attributes, 'GetUserStrings', lambda: None)()
-    text = {}
-    for key in strings.AllKeys if strings is not None else ():
-        if key and not key.startswith('ps:') and key not in ('draft_plane', 'Floor'):
-            text[key] = attributes.GetUserString(key)
-    dictionary = getattr(attributes, 'UserDictionary', None)
-    values = {}
-    if dictionary is not None:
-        for key in dictionary.Keys:
-            if key and key != 'Floor' and not key.startswith('ps:') and key != 'draft_plane':
-                values[key] = dictionary[key]
-    return dict(name=attributes.Name or '', user_text=text, dictionary=values)
-
-
-def consensus_metadata(sources):
-    """Only fields agreed by *every* contributor survive; record real disagreements."""
-    sources = sorted(sources, key=lambda item: item[0])
-    if not sources:
-        return dict(name='', user_text={}, dictionary={}, conflicts=[])
-    identifiers = [source for source, _ in sources]
-    names = [metadata['name'] for _, metadata in sources]
-    name = names[0] if names[0] and all(value == names[0] for value in names) else ''
-    conflicts = []
-    if any(names) and len(set(names)) != 1:
-        conflicts.append(dict(field='Name', sources=identifiers,
-                              reason='conflicting_or_missing_name'))
-    result = dict(name=name, user_text={}, dictionary={}, conflicts=conflicts)
-    for category in ('user_text', 'dictionary'):
-        keys = sorted(set(key for _, metadata in sources for key in metadata[category]))
-        for key in keys:
-            present = [(key in metadata[category]) for _, metadata in sources]
-            values = [metadata[category].get(key) for _, metadata in sources]
-            signatures = [_signature(value) if exists else None
-                          for exists, value in zip(present, values)]
-            if all(present) and signatures[0] is not None and all(value == signatures[0] for value in signatures):
-                result[category][key] = values[0]
-            else:
-                reason = ('missing_on_contributor' if not all(present) else
-                          'unsupported_type' if any(value is None for value in signatures) else
-                          'different_values')
-                conflicts.append(dict(field=('user_text.' if category == 'user_text' else
-                                              'user_dictionary.')+key, sources=identifiers,
-                                      reason=reason))
-    return result
-
-
-def set_dictionary_field(dictionary, key, value):
-    signature = _signature(value)
-    if signature is None:
-        raise ValueError('Unsupported inherited user dictionary field: '+key)
-    # Python.NET can choose a Boolean overload for CLR String[] without an explicit signature.
-    if signature[0] == 'string_array':
-        values = System.Array[System.String](list(value))
-        return dictionary.Set.Overloads[System.String, IEnumerable[System.String]](key, values)
-    return dictionary.Set(key, value)
-
-
-def apply_source_metadata(attributes, agreed):
-    attributes.Name = agreed['name']
-    for key, value in agreed['user_text'].items():
-        if attributes.SetUserString(key, value) is False:
-            raise ValueError('Cannot inherit source user text: '+key)
-    for key, value in agreed['dictionary'].items():
-        if set_dictionary_field(attributes.UserDictionary, key, value) is False:
-            raise ValueError('Cannot inherit source dictionary key: '+key)
-    # The marker is discarded by output_attributes; arbitrary user strings remain excluded.
-    if attributes.SetUserString('ps:inherited_keys', json.dumps(sorted(agreed['user_text']))) is False:
-        raise ValueError('Cannot record inherited user text keys')
 
 
 def relative_style(distance, nearest, farthest, near_width, far_width, near_dark, far_dark):
@@ -470,8 +359,7 @@ def model_objects(doc, clip, issues, model_cache=None):
             entry['prepared'] = True
         geo = entry['geometry']
         if geo is None:
-            issues['invalid'] = issues.get('invalid', 0)+1
-            return
+            raise ValueError('Cannot prepare section geometry: '+source)
         record = dict(geometry=geo, source=source)
         records.append(record)  # Own the copy even if attribute resolution fails.
         if model_cache is not None:
@@ -480,7 +368,6 @@ def model_objects(doc, clip, issues, model_cache=None):
         record['attributes'] = obj.Attributes.Duplicate()
         record['layer'] = doc.Layers[record['attributes'].LayerIndex].FullPath
         record['resolved'] = resolved_attributes(doc, obj.Attributes, parents)
-        record['source_metadata'] = source_metadata(record['attributes'])
 
     try:
         identity = G.Transform.Identity
@@ -498,19 +385,15 @@ def model_objects(doc, clip, issues, model_cache=None):
         raise
 
 
-def drawing_metadata(doc, resolved, sources):
-    return (json.dumps(sorted(set(sources))), doc.Layers[resolved.LayerIndex].FullPath,
-            json.dumps(style_key(resolved)))
+def drawing_metadata(doc, resolved):
+    return (doc.Layers[resolved.LayerIndex].FullPath, json.dumps(style_key(resolved)))
 
 
-def drawing_attributes(doc, resolved, sources, role, metadata=None):
+def drawing_attributes(doc, resolved, role, metadata=None):
     a = resolved.Duplicate()
-    metadata = metadata or drawing_metadata(doc, resolved, sources)
-    a.SetUserString('ps:generator', OWNER)
-    a.SetUserString('ps:role', role)
-    a.SetUserString('ps:sources', metadata[0])
-    a.SetUserString('ps:source_layer', metadata[1])
-    a.SetUserString('ps:style', metadata[2])
+    metadata = metadata or drawing_metadata(doc, resolved)
+    a.SetUserString('ps:source_layer', metadata[0])
+    a.SetUserString('ps:style', metadata[1])
     style = a.GetCustomSectionStyle()
     if role == 'section' and style is not None:
         if style.BoundaryColor.A: a.ObjectColor = style.BoundaryColor
@@ -520,9 +403,19 @@ def drawing_attributes(doc, resolved, sources, role, metadata=None):
     return a
 
 
-def output(geo, attrs, role, contributors=None):
-    return dict(geometry=geo, attributes=attrs, role=role,
-                contributors=dict(contributors or {}))
+def output(geo, attrs, role, contributors=(), whole_sources=None):
+    # A source known somewhere on a curve may be unknown on a trimmed part.
+    return dict(geometry=geo, attributes=attrs, role=role, contributors=set(contributors),
+                whole_sources=set(contributors if whole_sources is None else whole_sources))
+
+
+def overlap_events(first, second, tol):
+    events = G.Intersect.Intersection.CurveCurve(first, second, tol, tol)
+    return (event for event in events or () if event.IsOverlap and event.OverlapA.T0 != event.OverlapA.T1)
+
+
+def covers_domain(interval, domain):
+    return min(interval.T0, interval.T1) <= domain.T0 and max(interval.T0, interval.T1) >= domain.T1
 
 
 def dispose_drawing_items(items, retained=()):
@@ -539,14 +432,22 @@ def dispose_drawing_items(items, retained=()):
     if errors: raise ValueError('Geometry cleanup failed: '+' / '.join(errors))
 
 
-def intersect(geo, plane, tol):
+def intersect(geo, plane, tol, source):
     """Intersect a prepared Brep or mesh after section candidate culling."""
     if isinstance(geo, G.Mesh):
         curves = [p.ToNurbsCurve() for p in G.Intersect.Intersection.MeshPlane(geo, None, plane, tol) or []]
     else:
         ok, curves, points = G.Intersect.Intersection.BrepPlane(geo, plane, tol)
+        if not ok:
+            for curve in curves or (): curve.Dispose()
+            raise ValueError('Section intersection failed: '+source)
         curves = list(curves or [])
-    return list(G.Curve.JoinCurves(curves, tol) or [])
+    if not curves:
+        return []
+    joined = list(G.Curve.JoinCurves(curves, tol) or [])
+    if not joined and any(not curve.IsShort(tol) for curve in curves):
+        raise ValueError('Cannot join section intersection curves: '+source)
+    return joined
 
 
 def planar_union(regions, plane, tol):
@@ -596,7 +497,7 @@ def planar_union(regions, plane, tol):
         tree.Dispose()
 
 
-def section_region_contributors(results, source_regions, source_metadata_by_id, plane, tol):
+def section_region_contributors(results, source_regions, plane, tol):
     """Associate each union result with regions proven to occupy its planar area."""
     if not results: return []
     tree = G.RTree()
@@ -637,14 +538,34 @@ def section_region_contributors(results, source_regions, source_metadata_by_id, 
                                 area.Dispose()
                     finally:
                         for region in intersection: region.Dispose()
-                if contributes and source_id in source_metadata_by_id:
-                    contributors[source_id] = source_metadata_by_id[source_id]
-            if not contributors and source_regions and source_metadata_by_id:
+                if contributes:
+                    contributors.setdefault(source_id, []).append(source)
+            if not contributors:
                 raise ValueError('Cannot identify contributors to section union; previous drawing retained')
             output.append(contributors)
         return output
     finally:
         tree.Dispose()
+
+
+def section_line_sources(curve, by_source, tol):
+    if len(by_source) == 1:
+        # Only one source region lineage contributed to this boundary.
+        sources = set(by_source)
+        return sources, sources
+    # Area can fill a hatch without contributing any visible outline or hole.
+    contributors = set()
+    whole = set()
+    for source, regions in by_source.items():
+        for edge in (edge for region in regions for edge in region.Edges
+                     if edge.Valence == G.EdgeAdjacency.Naked):
+            for event in overlap_events(curve, edge, tol):
+                contributors.add(source)
+                if covers_domain(event.OverlapA, curve.Domain):
+                    whole.add(source)
+            if source in whole:
+                break
+    return contributors, whole
 
 
 def clean_closed_curve(curve, plane, tol, angle_tol):
@@ -769,18 +690,14 @@ def sections(doc, records, plane, hatch_on, progress=None):
             for geo in pieces:
                 if split and not meets_plane(geo.GetBoundingBox(True), plane, tol):
                     continue
-                curves = intersect(geo, plane, tol)
+                curves = intersect(geo, plane, tol, record['source'])
                 if not curves:
                     continue
                 if group is None:
                     resolved = record.get('resolved') or resolved_attributes(doc, record['attributes'])
                     key = style_key(resolved)
                     group = groups.setdefault(key, dict(regions=[], region_sources=[], fill=[], open=[],
-                                                         sources=[], contributors={},
                                                          attrs=resolved, style=resolved.GetCustomSectionStyle()))
-                    group['sources'].append(record['source'])
-                    if 'attributes' in record:
-                        group['contributors'][record['source']] = record.get('source_metadata') or source_metadata(record['attributes'])
                 if isinstance(geo, G.Brep) and geo.Faces.Count == 1 and not geo.IsSolid:
                     group['open'].extend((curve, record['source']) for curve in curves)
                     continue
@@ -821,22 +738,18 @@ def sections(doc, records, plane, hatch_on, progress=None):
         layer = key[0]
         if progress: checkpoint('union '+doc.Layers[layer].FullPath+' ('+str(len(group['regions']))+' regions)')
         regions = planar_union(group['regions'], plane, tol)
-        region_sources = section_region_contributors(regions, group['region_sources'],
-                                                     group['contributors'], plane, tol)
+        region_sources = section_region_contributors(regions, group['region_sources'], plane, tol)
         boundaries = [region_boundaries(region, tol, doc.ModelAngleToleranceRadians,
                                        doc.ModelAbsoluteTolerance) for region in regions]
-        curves = [(piece, {source: group['contributors'][source]}
-                   if source in group['contributors'] else {})
-                  for c, source in group['open']
-                  for piece in split_crossings(c, tol, doc.ModelAngleToleranceRadians)[0]]
-        for boundary, contributors in zip(boundaries, region_sources):
-            curves.extend((curve, contributors) for curve in boundary)
-        metadata = drawing_metadata(doc, group['attrs'], group['sources'])
-        attributes = drawing_attributes(doc, group['attrs'], group['sources'], 'section', metadata)
-        for curve, contributors in curves:
-            attrs = attributes.Duplicate()
-            attrs.SetUserString('ps:sources', json.dumps(sorted(contributors)))
-            results.append(output(curve, attrs, 'section', contributors))
+        metadata = drawing_metadata(doc, group['attrs'])
+        attributes = drawing_attributes(doc, group['attrs'], 'section', metadata)
+        for curve, source in group['open']:
+            pieces = split_crossings(curve, tol, doc.ModelAngleToleranceRadians)[0]
+            results.extend(output(piece, attributes.Duplicate(), 'section', {source}) for piece in pieces)
+        for boundary, by_source in zip(boundaries, region_sources):
+            for curve in boundary:
+                contributors, whole = section_line_sources(curve, by_source, tol)
+                results.append(output(curve, attributes.Duplicate(), 'section', contributors, whole))
         if not hatch_on or not group['fill']:
             continue
         style = group['style']
@@ -848,8 +761,7 @@ def sections(doc, records, plane, hatch_on, progress=None):
             eligible = set(id(region) for region in group['fill'])
             fill_inputs = [(region, source) for region, source in group['region_sources']
                            if id(region) in eligible]
-            fill_sources = section_region_contributors(fill, fill_inputs, group['contributors'],
-                                                       plane, tol)
+            fill_sources = section_region_contributors(fill, fill_inputs, plane, tol)
             boundaries = [region_boundaries(region, tol, doc.ModelAngleToleranceRadians,
                                            doc.ModelAbsoluteTolerance) for region in fill]
         if progress: checkpoint('hatch '+doc.Layers[layer].FullPath)
@@ -873,13 +785,12 @@ def sections(doc, records, plane, hatch_on, progress=None):
                     hatch.PatternRotation = math.atan2(direction*hatch.Plane.YAxis,
                                                         direction*hatch.Plane.XAxis)
                     hatch.BasePoint = plane.Origin
-                    a = drawing_attributes(doc, group['attrs'], group['sources'], 'hatch', metadata)
+                    a = drawing_attributes(doc, group['attrs'], 'hatch', metadata)
                     if color.A:
                         a.ObjectColor, a.ColorSource = color, D.ObjectColorSource.ColorFromObject
                     else:
                         a.ObjectColor, a.ColorSource = group['attrs'].ObjectColor, D.ObjectColorSource.ColorFromObject
                     a.PlotColorSource = D.ObjectPlotColorSource.PlotColorFromLayer
-                    a.SetUserString('ps:sources', json.dumps(sorted(contributors)))
                     results.append(output(hatch, a, 'hatch', contributors))
     return results
 
@@ -957,7 +868,10 @@ def elevations(doc, records, plane, depth, near_width, far_width, near_dark, far
                 continue
             index = int(parent.SourceObject.Tag)
             curve = segment.CurveGeometry.DuplicateCurve()
-            if not curve.Transform(restore) or curve.IsShort(R.RhinoMath.ZeroTolerance):
+            if not curve.Transform(restore):
+                curve.Dispose()
+                raise ValueError('Cannot restore elevation coordinates: '+candidates[index]['source'])
+            if curve.IsShort(R.RhinoMath.ZeroTolerance):
                 curve.Dispose()
                 continue
             if index not in distances:
@@ -973,16 +887,14 @@ def elevations(doc, records, plane, depth, near_width, far_width, near_dark, far
                 source = candidates[index]
                 width, gray = relative_style(distance, near, far, near_width, far_width, near_dark, far_dark)
                 resolved = source.get('resolved') or resolved_attributes(doc, source['attributes'])
-                a = drawing_attributes(doc, resolved, [source['source']], 'elevation')
+                a = drawing_attributes(doc, resolved, 'elevation')
                 a.PlotWeight, a.PlotWeightSource = width, D.ObjectPlotWeightSource.PlotWeightFromObject
                 a.PlotColor = Color.FromArgb(gray, gray, gray)
                 a.PlotColorSource = D.ObjectPlotColorSource.PlotColorFromObject
                 a.SetUserString('ps:depth', str(distance))
                 attributes[index] = a
             source = candidates[index]
-            contributors = ({source['source']: source.get('source_metadata') or source_metadata(source['attributes'])}
-                            if 'attributes' in source else {})
-            result.append(output(curve, attributes[index].Duplicate(), 'elevation', contributors))
+            result.append(output(curve, attributes[index].Duplicate(), 'elevation', {source['source']}))
         if watch is not None:
             profile['hld_output_seconds'] = watch.Elapsed.TotalSeconds
         return result
@@ -991,9 +903,19 @@ def elevations(doc, records, plane, depth, near_width, far_width, near_dark, far
         viewport.Dispose()
 
 
+def trim_overlap_piece(curve, start, end, created):
+    piece = curve.Trim(start, end)
+    if piece is None:
+        raise ValueError('Cannot trim overlapping drawing curves')
+    created.append(dict(geometry=piece))
+    return piece
+
+
 def deduplicate(items, tol, section_tol=None):
     """Keep sections first; elevation overlap uses the document's cleanup tolerance."""
-    trees, kept, kept_items, result = {}, {}, {}, []
+    trees, kept, result = {}, {}, []
+    created = []
+    complete = False
     try:
         for item in items:
             curve = item['geometry']
@@ -1002,45 +924,50 @@ def deduplicate(items, tol, section_tol=None):
                 continue
             layer = (item['attributes'].LayerIndex, item['attributes'].GetUserString('ps:style'))
             if layer not in trees:
-                trees[layer], kept[layer], kept_items[layer] = G.RTree(), [], []
+                trees[layer], kept[layer] = G.RTree(), []
             item_tol = section_tol if item['role']=='section' and section_tol is not None else tol
             box = curve.GetBoundingBox(True); box.Inflate(item_tol)
             hits = []
             trees[layer].Search(box, lambda sender, args: hits.append(args.Id))
             intervals = []
             for index in hits:
-                events = G.Intersect.Intersection.CurveCurve(curve, kept[layer][index], item_tol, item_tol)
-                for event in events or []:
-                    if not event.IsOverlap: continue
-                    intervals.append((event.OverlapA.T0, event.OverlapA.T1))
-                    existing = kept_items[layer][index]
-                    # A duplicate/overlap has multiple contributors even if
-                    # native deduplication retains only the earlier geometry.
-                    merged = dict(existing.get('contributors', {}))
-                    merged.update(item.get('contributors', {}))
-                    existing['contributors'] = merged
+                existing = kept[layer][index]
+                for event in overlap_events(curve, existing['geometry'], item_tol):
+                    span = event.OverlapA
+                    intervals.append((min(span.T0, span.T1), max(span.T0, span.T1)))
+                    existing['contributors'].update(item['whole_sources'])
+                    if covers_domain(span, curve.Domain):
+                        existing['contributors'].update(item['contributors'])
+                    if covers_domain(event.OverlapB, existing['geometry'].Domain):
+                        existing['whole_sources'].update(item['whole_sources'])
             cursor, end = curve.Domain.T0, curve.Domain.T1
             pieces = []
             for start, stop in sorted(intervals):
                 start, stop = max(cursor, start), min(end, stop)
                 if stop <= cursor: continue
-                if start > cursor: pieces.append(curve.Trim(cursor, start))
+                if start > cursor: pieces.append(trim_overlap_piece(curve, cursor, start, created))
                 cursor = max(cursor, stop)
             if cursor < end:
-                pieces.append(curve if cursor == curve.Domain.T0 else curve.Trim(cursor, end))
+                pieces.append(curve if cursor == curve.Domain.T0 else trim_overlap_piece(curve, cursor, end, created))
             for piece in pieces:
                 minimum = R.RhinoMath.ZeroTolerance if item['role']=='elevation' else item_tol
-                if piece is None or piece.IsShort(minimum):
+                if piece.IsShort(minimum):
                     continue
                 entry = dict(item); entry['geometry'] = piece
-                entry['contributors'] = dict(item.get('contributors', {}))
+                entry['whole_sources'] = set(item['whole_sources'])
+                sources = item['contributors'] if piece is curve else item['whole_sources']
+                entry['contributors'] = set(sources)
                 result.append(entry)
                 trees[layer].Insert(piece.GetBoundingBox(True), len(kept[layer]))
-                kept[layer].append(piece)
-                kept_items[layer].append(entry)
+                kept[layer].append(entry)
+        complete = True
         return result
     finally:
-        for tree in trees.values(): tree.Dispose()
+        try:
+            # Only a complete result transfers ownership of the retained trims.
+            dispose_drawing_items(created, result if complete else ())
+        finally:
+            for tree in trees.values(): tree.Dispose()
 
 
 def repair_invalid_polyline(curve):
@@ -1091,6 +1018,19 @@ def split_crossings(curve, tol, angle_tol):
     return pieces, bool(parameters), any(event.IsOverlap for event in events or [])
 
 
+def split_curve_sources(piece, members, tol):
+    contributors, whole = set(), set()
+    for member in members:
+        original = member['geometry']
+        for event in overlap_events(piece, original, tol):
+            contributors.update(member['whole_sources'])
+            if covers_domain(event.OverlapB, original.Domain):
+                contributors.update(member['contributors'])
+            if covers_domain(event.OverlapA, piece.Domain):
+                whole.update(member['whole_sources'])
+    return contributors, whole
+
+
 def cleanup_elevations(doc, items, plane=G.Plane.WorldXY, small_details=True):
     """Join equal styles; optionally omit small details without cutting long contours."""
     mm = R.RhinoMath.UnitScale(R.UnitSystem.Millimeters, doc.ModelUnitSystem)
@@ -1139,19 +1079,20 @@ def cleanup_elevations(doc, items, plane=G.Plane.WorldXY, small_details=True):
             if not curve.IsClosed and curve.PointAtStart.DistanceTo(curve.PointAtEnd)<=tol:
                 curve.MakeClosed(tol)  # Only close the numerical seam, not missing edges.
             attrs = members[0]['attributes'].Duplicate()
-            sources = set(s for i in members for s in json.loads(i['attributes'].GetUserString('ps:sources') or '[]'))
-            attrs.SetUserString('ps:sources', json.dumps(sorted(sources)))
-            contributors = {}
-            for member in members:
-                contributors.update(member.get('contributors', {}))
             depths = set(i['attributes'].GetUserString('ps:depth') for i in members)
             if len(depths)>1: attrs.DeleteUserString('ps:depth')
             try:
                 pieces, split, overlaps = split_crossings(curve, tol, doc.ModelAngleToleranceRadians)
             except ValueError as error:
                 raise ValueError(str(error)+' on '+str(attrs.GetUserString('ps:source_layer')))
-            if split: report['self_split'] += 1
-            entries = [output(c, attrs.Duplicate(), 'elevation', contributors) for c in pieces]
+            if split:
+                report['self_split'] += 1
+            contributors = set().union(*(member['contributors'] for member in members))
+            whole = set.intersection(*(member['whole_sources'] for member in members))
+            entries = []
+            for piece in pieces:
+                verified, complete = split_curve_sources(piece, members, tol) if split else (contributors, whole)
+                entries.append(output(piece, attrs.Duplicate(), 'elevation', verified, complete))
             if overlaps: entries = deduplicate(entries,tol)
             result.extend(entries)
     # Different styles cannot share one curve. Preserve endpoint bridges in Omit;
@@ -1241,23 +1182,17 @@ def generate(doc, cp, hatch=True, elevation=True, target=None,
         dispose_drawing_items(previous, items)
         if place:
             move_drawing(dict(objects=items), clip['plane'], clip['target'])
-        conflicts = {}
         for item in items:
-            agreed = consensus_metadata(list(item.get('contributors', {}).items()))
-            apply_source_metadata(item['attributes'], agreed)
-            for conflict in agreed['conflicts']:
-                key = (item['role'], conflict['field'], tuple(conflict['sources']))
-                conflicts[key] = dict(role=item['role'], field=conflict['field'],
-                                      sources=conflict['sources'], reason=conflict['reason'])
-            item['attributes'].SetUserString('ps:clip', str(cp.Id))
+            # Write provenance after the joins, splits and overlap cleanup have finished.
+            sources = json.dumps(sorted(item['contributors']))
+            if item['attributes'].SetUserString(SOURCE_PATHS_KEY, sources) is False:
+                raise ValueError('Cannot record drawing source paths')
             if item['attributes'].SetUserString(ATTACHMENT_SCOPE_KEY, scope_marker) is False:
                 raise ValueError('Cannot record drawing attachment scope')
         report = dict(sources=len(records), skipped=issues, cleanup=cleanup,
                       section=sum(i['role']=='section' for i in items),
                       hatch=sum(i['role']=='hatch' for i in items),
-                      elevation=sum(i['role']=='elevation' for i in items),
-                      metadata_conflict_count=len(conflicts),
-                      metadata_conflicts=[conflicts[key] for key in sorted(conflicts)][:64])
+                      elevation=sum(i['role']=='elevation' for i in items))
         extraction = dict(layers=sorted(set(r['layer'] for r in records)),
                           source_object_count=len(records), include_hidden=True,
                           include_locked=True, include_attachments=include_attachments)
@@ -1285,19 +1220,13 @@ def drawing_objects(doc, cp):
 
 
 def saved_placement(cp, existing):
-    # Catch inconsistent legacy mirrors even before applying typed migration.
-    legacy_values = set(obj.Attributes.GetUserString('ps:placement') for obj in existing)
-    if len(legacy_values) > 1:
+    attributes = [obj.Attributes for obj in existing]
+    legacy = [attrs.GetUserString('ps:placement') for attrs in attributes]
+    # Compare the existing JSON mirrors before typed migration.
+    if len(set(legacy)) > 1:
         raise ValueError('Drawing has inconsistent placement metadata; regenerate it first')
-    saved = []
-    for obj in existing:
-        attrs = obj.Attributes
-        dictionary = getattr(attrs.Duplicate(), 'UserDictionary', None)
-        has_typed = dictionary is not None and dictionary.ContainsKey('ps:placement')
-        if has_typed or attrs.GetUserString('ps:placement') is not None:
-            saved.append(read_saved_plane(attrs, 'ps:placement'))
-        else:
-            saved.append(None)
+    saved = [decode_saved_plane(attrs, 'ps:placement', value, None)
+             for attrs, value in zip(attributes, legacy)]
     if any(value is not None for value in saved):
         if any(value is None for value in saved):
             raise ValueError('Drawing has inconsistent placement metadata; regenerate it first')
@@ -1317,10 +1246,7 @@ def saved_include_attachments(existing):
 
 def output_attributes(original, role=None, section_width_source='source'):
     attrs = original.Duplicate()
-    selected = ['ps:source_layer', 'ps:placement', ATTACHMENT_SCOPE_KEY]
-    inherited = attrs.GetUserString('ps:inherited_keys')
-    if inherited:
-        selected.extend(json.loads(inherited))
+    selected = (SOURCE_PATHS_KEY, 'ps:source_layer', 'ps:placement', ATTACHMENT_SCOPE_KEY)
     values = [(key, attrs.GetUserString(key)) for key in selected]
     attrs.DeleteAllUserStrings()
     # Elevation already carries the distance-interpolated object print style.
@@ -1335,7 +1261,8 @@ def output_attributes(original, role=None, section_width_source='source'):
         # Generation already resolved the effective source width, including ByParent.
         attrs.PlotWeightSource = D.ObjectPlotWeightSource.PlotWeightFromObject
     for key, value in values:
-        if value is not None: attrs.SetUserString(key, value)
+        if value is not None and attrs.SetUserString(key, value) is False:
+            raise ValueError('Cannot preserve drawing output field '+key)
     return attrs
 
 
@@ -1398,11 +1325,9 @@ def save_drawing_registry(doc, cp, value, recovery=None):
     layer = doc.Layers[index]
     layer.EnsurePrivateCopy()  # Keep the pre-edit layer available to native Undo.
     key = 'ps:clip:'+str(cp.Id)
-    previous = layer.GetUserString(key)
     if not layer.SetUserString(key, value): raise ValueError('Cannot set drawing ownership')
-    if not doc.Layers.Modify(layer, index, True):
+    if not doc.Layers.Modify(layer, index, True) or doc.Layers[index].GetUserString(key) != value:
         raise ValueError('Cannot save PlanSection drawing ownership')
-    return previous
 
 
 def output_layer(role):
@@ -1469,84 +1394,91 @@ def model_output_view(doc, model_view):
                 raise ValueError('Cannot restore the previously active layout detail')
 
 
-def bake(doc, cp, drawing, target=None, is_cancelled=None):
-    model_views = doc.Views.GetViewList(True, False)
-    if not model_views:
-        raise ValueError('An existing model viewport is required for drawing output')
-    old = drawing_objects(doc, cp)
-    added, removed = [], []
-    original = cp.Attributes.Duplicate()
-    recovery = DrawingRecovery()
-    added_patterns = []
-    if is_cancelled and is_cancelled(): raise DrawingCancelled()
-    try:
-        layers = {}
-        for role in sorted(set(i['role'] for i in drawing['objects'])):
-            path = output_layer(role)
-            new = doc.Layers.FindByFullPath(path, -1) < 0
-            index = layers[role] = local_output_layer(doc, path, recovery)
-            layer = doc.Layers[index]
-            layer.EnsurePrivateCopy()
-            configure_output_layer(layer, role, new)
-            if not doc.Layers.Modify(layer, index, True):
-                raise ValueError('Cannot configure output layer: '+path)
-        with model_output_view(doc, model_views[0]):
-            for item in drawing['objects']:
-                attrs = output_attributes(item['attributes'], item['role'],
-                                          drawing.get('section_width_source', 'source'))
-                attrs.LayerIndex = layers[item['role']]
-                attrs.Space = D.ActiveSpace.ModelSpace
-                attrs.ViewportId = System.Guid.Empty
-                style = attrs.GetCustomSectionStyle()
-                geometry = item['geometry']
-                # A document without Solid can compute with the system pattern (-1).
-                # Materialize it only when output is actually added to that document.
-                if (style is not None and style.HatchIndex == -1) or (item['role']=='hatch' and geometry.PatternIndex == -1):
-                    solid = doc.HatchPatterns.FindName('Solid')
-                    index = solid.Index if solid else doc.HatchPatterns.Add(D.HatchPattern.Defaults.Solid)
-                    if index < 0: raise ValueError('Cannot add Solid hatch pattern')
-                    if not solid: added_patterns.append(index)
-                    if style is not None and style.HatchIndex == -1:
-                        style.HatchIndex = index
-                        attrs.SetCustomSectionStyle(style)
-                    if item['role']=='hatch' and geometry.PatternIndex == -1:
-                        geometry = geometry.Duplicate()
-                        geometry.PatternIndex = index
-                try:
-                    guid = doc.Objects.Add(geometry, attrs)
-                finally:
-                    if geometry is not item['geometry']: geometry.Dispose()
+def add_drawing_objects(doc, items, view, width_source, added, patterns, recovery):
+    layers = {}
+    for role in sorted(set(i['role'] for i in items)):
+        path = output_layer(role)
+        new = doc.Layers.FindByFullPath(path, -1) < 0
+        index = layers[role] = local_output_layer(doc, path, recovery)
+        layer = doc.Layers[index]
+        layer.EnsurePrivateCopy()
+        configure_output_layer(layer, role, new)
+        if not doc.Layers.Modify(layer, index, True):
+            raise ValueError('Cannot configure output layer: '+path)
+    with model_output_view(doc, view):
+        for item in items:
+            attrs = output_attributes(item['attributes'], item['role'], width_source)
+            attrs.LayerIndex = layers[item['role']]
+            attrs.Space = D.ActiveSpace.ModelSpace
+            attrs.ViewportId = System.Guid.Empty
+            style = attrs.GetCustomSectionStyle()
+            geometry = item['geometry']
+            # A document without Solid can compute with the system pattern (-1).
+            # Materialize it only when output is actually added to that document.
+            if (style is not None and style.HatchIndex == -1) or (item['role']=='hatch' and geometry.PatternIndex == -1):
+                solid = doc.HatchPatterns.FindName('Solid')
+                index = solid.Index if solid else doc.HatchPatterns.Add(D.HatchPattern.Defaults.Solid)
+                if index < 0: raise ValueError('Cannot add Solid hatch pattern')
+                if not solid: patterns.append(index)
+                if style is not None and style.HatchIndex == -1:
+                    style.HatchIndex = index
+                    attrs.SetCustomSectionStyle(style)
+                if item['role']=='hatch' and geometry.PatternIndex == -1:
+                    geometry = geometry.Duplicate()
+                    geometry.PatternIndex = index
+            try:
+                guid = doc.Objects.Add(geometry, attrs)
                 if guid == System.Guid.Empty:
                     raise ValueError('Failed to add drawing object')
                 added.append(guid)
-                created = doc.Objects.FindId(guid)
-                if (created is None or created.Attributes.Space != D.ActiveSpace.ModelSpace
-                        or created.Attributes.ViewportId != System.Guid.Empty):
-                    raise ValueError('Drawing output was not added to unrestricted model space')
-        if target is not None and not cp.IsReference:
+            finally:
+                if geometry is not item['geometry']: geometry.Dispose()
+
+
+def bake(doc, cp, drawing, target=None, is_cancelled=None):
+    if is_cancelled and is_cancelled(): raise DrawingCancelled()
+    items = drawing['objects']
+    model_views = doc.Views.GetViewList(True, False) if items else ()
+    if items and not model_views:
+        raise ValueError('An existing model viewport is required for drawing output')
+    # Read owners again after extraction, which can process Rhino document events.
+    old = drawing_objects(doc, cp)
+    original = cp.Attributes.Duplicate() if target is not None and not cp.IsReference else None
+    added, removed, added_patterns = [], [], []
+    recovery = DrawingRecovery()
+    try:
+        if items:
+            add_drawing_objects(doc, items, model_views[0], drawing.get('section_width_source', 'source'),
+                                added, added_patterns, recovery)
+        if original is not None:
             attrs = original.Duplicate()
             write_saved_plane(attrs, 'draft_plane', target)
             if not doc.Objects.ModifyAttributes(cp.Id, attrs, True):
                 raise ValueError('Failed to save draft_plane')
         save_drawing_registry(doc, cp, json.dumps([str(i) for i in added]), recovery)
+        # Verify the complete registered set before removing any previous output.
+        for guid in added:
+            created = doc.Objects.FindId(guid)
+            if (created is None or created.Attributes.Space != D.ActiveSpace.ModelSpace
+                    or created.Attributes.ViewportId != System.Guid.Empty):
+                raise ValueError('Drawing output was not added to unrestricted model space')
         for obj in old:
-            serial = obj.RuntimeSerialNumber
-            # Track the target before entering native code: exceptions may follow a mutation.
-            removed.append(serial)
+            # Track before calling native code because it can fail after a mutation.
+            removed.append((obj.Id, obj.RuntimeSerialNumber))
             if not doc.Objects.Delete(obj, True, True):
-                removed.pop()
                 raise ValueError('Cannot remove previous drawing object '+str(obj.Id))
         return added
     except Exception as error:
-        for serial in reversed(removed):
-            recovery.attempt('undelete_output', serial, lambda serial=serial: doc.Objects.Undelete(serial))
+        for guid, serial in reversed(removed):
+            def restore(guid=guid, serial=serial):
+                return doc.Objects.FindId(guid) is not None or doc.Objects.Undelete(serial)
+            recovery.attempt('undelete_output', serial, restore)
         for guid in reversed(added):
             def remove(guid=guid):
                 created = doc.Objects.FindId(guid)
-                return (doc.Objects.Delete(created, True, True) if created is not None
-                        else doc.Objects.Delete(guid, True))
+                return created is None or doc.Objects.Delete(created, True, True)
             recovery.attempt('remove_output', guid, remove)
-        if target is not None and not cp.IsReference:
+        if original is not None:
             recovery.attempt('clipping_attributes', cp.Id,
                              lambda: doc.Objects.ModifyAttributes(cp.Id, original, True))
         for index in reversed(added_patterns):
@@ -2055,6 +1987,10 @@ def process_clipping(doc, cp, options, folder, progress, is_cancelled, model_cac
                            cancellation_token=options.get('cancellation_token'))
         drawing['section_width_source'] = options.get('section_width_source', 'source')
         if is_cancelled(): return 'cancelled'
+        if mode in ('Document', 'Update') and drawing['report']['skipped'].get('invalid'):
+            # A partial extraction cannot replace a document drawing.
+            if result is not None: result['report'] = drawing['report']
+            raise ValueError('Cannot confirm the drawing with invalid model inputs; previous drawing preserved')
         if pick and drawing['objects']:
             R.RhinoApp.Wait()
             if is_cancelled(): return 'cancelled'

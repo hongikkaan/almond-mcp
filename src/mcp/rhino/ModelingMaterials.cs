@@ -1,11 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Specialized;
 using System.Drawing;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using Rhino;
-using Rhino.Collections;
 using Rhino.DocObjects;
 using Rhino.Render;
 
@@ -17,6 +15,10 @@ namespace RhinoAlmondBridge
     public static class ModelingMaterials
     {
         private const string MaterialIdKey = "material_id";
+        private const string FloorKey = "Floor";
+        private const string RoleKey = "structural_role";
+        private const string DetailKey = "construction_detail";
+        private const string ReferenceKey = "construction_reference";
 
         private static Color ColorFor(JToken rgb) => Color.FromArgb((int)rgb[0], (int)rgb[1], (int)rgb[2]);
 
@@ -111,58 +113,97 @@ namespace RhinoAlmondBridge
                 throw new ArgumentException("construction_reference requires kind=construction_system and a nonempty id.");
         }
 
-        internal sealed record AssignmentFields(string Floor, string Role, string Detail, string Reference)
+        private sealed record AssignmentFields(string Floor, string Role, string Detail, string Reference)
         {
             internal static AssignmentFields Read(IDictionary<string, string> metadata)
             {
-                if (metadata == null || !metadata.TryGetValue("Floor", out var floor) || String.IsNullOrWhiteSpace(floor) ||
-                    !metadata.TryGetValue("structural_role", out var role) || String.IsNullOrWhiteSpace(role))
+                if (metadata == null || !metadata.TryGetValue(FloorKey, out var floor) || floor == null ||
+                    !metadata.TryGetValue(RoleKey, out var role) || role == null)
+                {
                     throw new ArgumentException("Floor and structural_role are required.");
-                foreach (var key in metadata.Keys)
-                    if (key != "Floor" && key != "structural_role" && key != "construction_detail" && key != "construction_reference")
-                        throw new ArgumentException("Unexpected assignment field: " + key);
-                metadata.TryGetValue("construction_detail", out var detail);
-                metadata.TryGetValue("construction_reference", out var reference);
-                if (!String.IsNullOrWhiteSpace(reference)) ValidateReference(reference);
+                }
+                foreach (var pair in metadata)
+                {
+                    if (pair.Value == null || pair.Key != FloorKey && pair.Key != RoleKey &&
+                        pair.Key != DetailKey && pair.Key != ReferenceKey)
+                    {
+                        throw new ArgumentException("Unexpected assignment field: " + pair.Key);
+                    }
+                }
+                metadata.TryGetValue(DetailKey, out var detail);
+                metadata.TryGetValue(ReferenceKey, out var reference);
+                if (!String.IsNullOrEmpty(reference))
+                {
+                    ValidateReference(reference);
+                }
                 return new AssignmentFields(floor, role, detail, reference);
             }
 
-            internal Dictionary<string, string> UserTextToWrite(NameValueCollection existing)
+            internal Dictionary<string, string> TextWrites(IDictionary<string, string> existing)
             {
-                var keys = existing?.AllKeys ?? Array.Empty<string>();
-                var writes = new Dictionary<string, string> { ["structural_role"] = Role };
-                void AddOptional(string key, string value)
+                var writes = new Dictionary<string, string>();
+                if (Role.Length != 0 || !existing.ContainsKey(RoleKey))
                 {
-                    if (!String.IsNullOrWhiteSpace(value)) writes.Add(key, value);
-                    // Rhino removes User Text on an empty-string write. A space creates a visible key.
-                    else if (!keys.Contains(key, StringComparer.OrdinalIgnoreCase)) writes.Add(key, " ");
+                    writes.Add(RoleKey, Role);
                 }
-                AddOptional("construction_detail", Detail);
-                AddOptional("construction_reference", Reference);
+                if (Detail != null)
+                {
+                    writes.Add(DetailKey, Detail);
+                }
+                if (Reference != null)
+                {
+                    writes.Add(ReferenceKey, Reference);
+                }
                 return writes;
             }
-
-            internal bool MatchesFloor(ArchivableDictionary dictionary) =>
-                dictionary != null && dictionary.TryGetString("Floor", out var floor) && floor == Floor;
         }
 
-        private static bool SameAssignment(RhinoDoc doc, ObjectAttributes before, ObjectAttributes after)
+        private sealed record PreparedAssignment(Guid Id, ObjectAttributes Attributes,
+            IDictionary<string, string> Text, string ExpectedFloor, bool Changed);
+
+        private static PreparedAssignment Prepare(RhinoObject obj, AssignmentFields fields, string materialId)
         {
-            var beforeText = before.GetUserStrings();
-            var afterText = after.GetUserStrings();
-            bool sameMaterial = before.MaterialIndex == after.MaterialIndex;
-            if (!sameMaterial && before.MaterialIndex >= 0 && before.MaterialIndex < doc.Materials.Count &&
-                after.MaterialIndex >= 0 && after.MaterialIndex < doc.Materials.Count)
+            var previous = obj.Attributes;
+            var attributes = previous.Duplicate();
+            try
             {
-                var previous = doc.Materials[before.MaterialIndex];
-                var next = doc.Materials[after.MaterialIndex];
-                sameMaterial = !previous.IsDeleted && !next.IsDeleted && previous.RenderMaterialInstanceId != Guid.Empty &&
-                    previous.RenderMaterialInstanceId == next.RenderMaterialInstanceId;
+                var text = AttributeUserText.Read(previous);
+                var writes = fields.TextWrites(text);
+                if (materialId != null)
+                {
+                    writes.Add(MaterialIdKey, materialId);
+                }
+                bool floorChanged = MaterialFloor.Write(attributes, fields.Floor);
+                bool textChanged = AttributeUserText.Write(attributes, writes);
+                foreach (var pair in writes)
+                {
+                    text[pair.Key] = pair.Value;
+                }
+                if (!AttributeUserText.Matches(AttributeUserText.Read(attributes), text))
+                {
+                    throw new InvalidOperationException("Cannot prepare assignment User Text for " + obj.Id);
+                }
+
+                string expectedFloor = fields.Floor;
+                if (!floorChanged && fields.Floor.Length == 0)
+                {
+                    // A blank request also preserves a legacy non-string Floor entry.
+                    var dictionary = ObjectObservation.ExistingDictionary(previous);
+                    expectedFloor = dictionary.TryGetString(FloorKey, out var stored) ? stored : null;
+                }
+                return new PreparedAssignment(obj.Id, attributes, text, expectedFloor, floorChanged || textChanged);
             }
-            return before.LayerIndex == after.LayerIndex && sameMaterial && before.MaterialSource == after.MaterialSource &&
-                (beforeText?.Count ?? 0) == (afterText?.Count ?? 0) &&
-                (afterText == null || afterText.AllKeys.All(key => beforeText?[key] == afterText[key]));
+            catch
+            {
+                attributes.Dispose();
+                throw;
+            }
         }
+
+        private static bool RetainedFloor(ObjectAttributes confirmed, string expectedFloor) =>
+            expectedFloor != null
+                ? MaterialFloor.Matches(confirmed, expectedFloor)
+                : ObjectObservation.ExistingDictionary(confirmed)?.ContainsKey(FloorKey) == true;
 
         private static string ParentPath(string path)
         {
@@ -253,64 +294,92 @@ namespace RhinoAlmondBridge
         }
 
         public static object Apply(RhinoDoc doc, string recipeJson, IEnumerable<Guid> ids,
-            IDictionary<string, string> metadata = null, bool applyRenderMaterial = true, bool attachMetadata = false)
+            IDictionary<string, string> metadata, bool attachMetadata = false)
         {
-            if (doc == null) throw new ArgumentNullException(nameof(doc));
+            if (doc == null)
+            {
+                throw new ArgumentNullException(nameof(doc));
+            }
             var requested = ids?.Distinct().ToArray() ?? throw new ArgumentNullException(nameof(ids));
-            if (requested.Length == 0) throw new ArgumentException("At least one object GUID is required.");
+            if (requested.Length == 0)
+            {
+                throw new ArgumentException("At least one object GUID is required.");
+            }
             var fields = AssignmentFields.Read(metadata);
             var recipe = JObject.Parse(recipeJson);
             var objects = requested.Select(doc.Objects.FindId).ToArray();
             if (objects.Any(o => o == null || o.IsDeleted || o.IsReference || o.IsInstanceDefinitionGeometry))
+            {
                 throw new ArgumentException("Material targets must be existing editable document objects.");
+            }
             if (objects.Any(o => o.IsLocked || doc.Layers[o.Attributes.LayerIndex].IsLocked))
+            {
                 throw new ArgumentException("Material targets and their source layers must not be locked.");
-            string layerAction = "not_applied";
-            var layer = applyRenderMaterial ? AssignmentLayer(doc, recipe, out layerAction) : null;
+            }
+
             var applied = new List<string>();
             var changed = new List<string>();
             var layerChanged = new List<string>();
-            foreach (var obj in objects)
+            var prepared = new List<PreparedAssignment>(objects.Length);
+            string materialId = (string)recipe["material_id"];
+            try
             {
-                var previous = obj.Attributes;
-                string legacyFloor = previous.GetUserString("floor");
-                bool floorMatches = fields.MatchesFloor(ObjectObservation.ExistingDictionary(previous));
-                var writes = fields.UserTextToWrite(previous.GetUserStrings());
-                using var attributes = previous.Duplicate();
-                attributes.UserDictionary.Set("Floor", fields.Floor);
-                foreach (var pair in writes) attributes.SetUserString(pair.Key, pair.Value);
-                if (layer != null)
+                // Validate all detached metadata before changing a material layer or document object.
+                foreach (var obj in objects)
                 {
+                    prepared.Add(Prepare(obj, fields, attachMetadata ? materialId : null));
+                }
+
+                var layer = AssignmentLayer(doc, recipe, out string layerAction);
+                foreach (var item in prepared)
+                {
+                    var attributes = item.Attributes;
+                    bool moved = attributes.LayerIndex != layer.Index;
+                    bool materialChanged = attributes.MaterialIndex != -1 ||
+                        attributes.MaterialSource != ObjectMaterialSource.MaterialFromLayer;
                     attributes.LayerIndex = layer.Index;
                     attributes.MaterialIndex = -1;
                     attributes.MaterialSource = ObjectMaterialSource.MaterialFromLayer;
-                    if (attachMetadata) attributes.SetUserString(MaterialIdKey, (string)recipe["material_id"]);
+                    if (item.Changed || moved || materialChanged)
+                    {
+                        if (!doc.Objects.ModifyAttributes(item.Id, attributes, true))
+                        {
+                            throw new InvalidOperationException("Rhino refused material attributes for object " + item.Id);
+                        }
+                        changed.Add(item.Id.ToString());
+                        if (moved)
+                        {
+                            layerChanged.Add(item.Id.ToString());
+                        }
+                    }
+
+                    var confirmed = doc.Objects.FindId(item.Id)?.Attributes;
+                    if (confirmed == null || !RetainedFloor(confirmed, item.ExpectedFloor) ||
+                        !AttributeUserText.Matches(AttributeUserText.Read(confirmed), item.Text))
+                    {
+                        throw new InvalidOperationException("Rhino did not retain assignment metadata for object " + item.Id);
+                    }
+                    if (confirmed.LayerIndex != layer.Index ||
+                        confirmed.MaterialSource != ObjectMaterialSource.MaterialFromLayer)
+                    {
+                        throw new InvalidOperationException("Rhino did not retain ByLayer material for object " + item.Id);
+                    }
+                    applied.Add(item.Id.ToString());
                 }
-                bool moved = previous.LayerIndex != attributes.LayerIndex;
-                if (!floorMatches || !SameAssignment(doc, previous, attributes))
-                {
-                    if (!doc.Objects.ModifyAttributes(obj.Id, attributes, true))
-                        throw new InvalidOperationException("Rhino refused material attributes for object " + obj.Id);
-                    changed.Add(obj.Id.ToString());
-                    if (moved) layerChanged.Add(obj.Id.ToString());
-                }
-                var confirmed = doc.Objects.FindId(obj.Id)?.Attributes;
-                if (confirmed == null || confirmed.GetUserString("floor") != legacyFloor ||
-                    !fields.MatchesFloor(ObjectObservation.ExistingDictionary(confirmed)) ||
-                    writes.Any(pair => confirmed.GetUserString(pair.Key) != pair.Value))
-                    throw new InvalidOperationException("Rhino did not retain assignment metadata for object " + obj.Id);
-                if (layer != null && (confirmed.LayerIndex != layer.Index ||
-                    confirmed.MaterialSource != ObjectMaterialSource.MaterialFromLayer ||
-                    (attachMetadata && confirmed.GetUserString(MaterialIdKey) != (string)recipe["material_id"])))
-                    throw new InvalidOperationException("Rhino did not retain ByLayer material for object " + obj.Id);
-                applied.Add(obj.Id.ToString());
+
+                return new {
+                    material_id = materialId, applied_guids = applied, changed_guids = changed,
+                    layer_path = layer.FullPath, layer_action = layerAction, layer_changed_guids = layerChanged,
+                    metadata_attached = applied.Count > 0, render_material_applied = true
+                };
             }
-            return new {
-                material_id = (string)recipe["material_id"], applied_guids = applied, changed_guids = changed,
-                layer_path = layer?.FullPath, layer_action = layerAction, layer_changed_guids = layerChanged,
-                metadata_attached = applied.Count > 0,
-                render_material_applied = applyRenderMaterial
-            };
+            finally
+            {
+                foreach (var item in prepared)
+                {
+                    item.Attributes.Dispose();
+                }
+            }
         }
     }
 }

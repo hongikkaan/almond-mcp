@@ -2,6 +2,7 @@
 
 ## 작업 원칙
 
+- Rhino API 동작이나 구현 방법을 확인할 필요가 있으면 [McNeel 공식 개발자 사이트](https://developer.rhino3d.com/)에서 [RhinoCommon API](https://developer.rhino3d.com/api/rhinocommon/)와 관련 Rhino API 문서·예제를 검색하고, 적용 버전·제약을 확인해 구현과 검증에 활용한다. 한 API 경로에서 재현한 한계를 Rhino 전체의 제약으로 단정하지 않는다.
 - 한국어로 답하고, 기존 호출부를 확인한 뒤 필요한 최소 변경만 한다. SuperPower는 요청 없이는 사용하지 않는다.
 - 사용자는 개발자가 아니다. 실제 사용할 때까지의 절차를 생략하지 말고, 바꾼 파일과 결과를 구체적으로 설명한다.
 - 개발 워크트리, GitHub main, 일상 폴더, 디스크의 RHP·의존 파일, Rhino 등록, 실행 중 로드된 assembly를 구분한다. 소스 수정은 설정 변경이라고 축소하지 않는다.
@@ -86,7 +87,7 @@ Bridge와 AlmondRhino 출력은 위의 각 `plugin-runtime` 폴더다. Engine을
 
 모델 폴더는 `.almond/scene.sqlite3`를 공유한다. Plan 산출물은 프로젝트 `.almond/produced/YYMMDD_name`, 연결별 임시자료는 `.almond/tmp/python/<token>/<operation>`에 둔다. 종료된 연결의 소유 임시자료와 `.sessions` 기록은 프로세스·잠금·native 완료로 회수하며 Plan·Step 완료 여부와 연결하지 않는다. 공유 잠금·역할 lease·A–J 슬롯·프로세스 identity·UI thread·native 완료 확인을 유지한다. 모델을 이동·이름 변경하기 전에 연결을 정상 종료한다.
 
-프로젝트 정보가 필요하면 `context_04-get_project_info` tool에서 필요한 sections만 조회한다. document 항목이 live 문서를 함께 확인하므로 같은 확인을 위해 `inspect_03-get_document_context` tool를 반복 호출하지 않는다. 런타임의 `ALMOND_PROJECT_ROOT`를 기준으로 worker는 상대경로를 쓰고, 파일 작성 전 `plan_10-set_working` tool으로 산출물 폴더를 선택한다. 작업은 미완료 상태로 중단·전환·재개할 수 있다. beyond 외부 연결에서는 connect_02-session tool/connect_03-start_session tool으로 선택한 연결을 재사용한다. 고정 조회는 일반 수정 실행기를 사용하지 않는다. timeout·`result_error`는 rollback이 아니며 완료가 불명확한 수정을 자동 재시도하지 않는다. 상세 계약은 [관측 SPEC](src/mcp/rhino/OBSERVATION-SPEC.md)를 따른다.
+프로젝트 정보가 필요하면 `context_04-get_project_info` tool의 `option`에서 필요한 항목만 조회한다. document 항목이 live 문서를 함께 확인하므로 같은 확인을 위해 `inspect_03-get_document_context` tool를 반복 호출하지 않는다. 런타임의 `ALMOND_PROJECT_ROOT`를 기준으로 worker는 상대경로를 쓰고, 파일 작성 전 `plan_10-set_working` tool으로 산출물 폴더를 선택한다. 작업은 미완료 상태로 중단·전환·재개할 수 있다. beyond 외부 연결에서는 connect_02-session tool/connect_03-start_session tool으로 선택한 연결을 재사용한다. 고정 조회는 일반 수정 실행기를 사용하지 않는다. timeout·`result_error`는 rollback이 아니며 완료가 불명확한 수정을 자동 재시도하지 않는다. 상세 계약은 [관측 SPEC](src/mcp/rhino/OBSERVATION-SPEC.md)를 따른다.
 
 임시 개발 자료는 ignored `data/`에 두고 모델 데이터와 섞지 않는다. SPEC·AGENTS에는 현재 구조·계약·작업 규칙만 유지한다. 과거 설계안·진행 보고·커밋별 변경 내역·검증 실측은 누적하지 않는다. 사용자 모델·DB 삭제는 명시 요청이 있을 때만 한다.
 

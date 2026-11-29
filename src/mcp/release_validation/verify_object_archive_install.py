@@ -48,20 +48,21 @@ async def main():
         tools = await client.list_tools()
         assert "analysis_02-validate_structure" in {t.name for t in tools}
         assert not any("ikea" in t.name.lower() for t in tools)
-        result = await client.call_tool("asset_10-search_repository", {
-            "query":"gen-office-chair-1", "include_ids":True, "field_groups":["all"]})
-        payload = result.structured_content
+        result = await client.call_tool("asset_00-search_list", {"query": "gen-office-chair-1"})
+        payload = json.loads(result.structured_content["result"])
         assert payload["total"] == 1, payload
-        record = json.loads((await client.read_resource(payload["assets"][0]["uri"]))[0].text)
+        asset, = payload["assets"]
+        assert asset["asset_dimension"] == "3d" and asset["source_only"]
+        record = json.loads((await client.read_resource(f"almond://repository/{asset['asset_id']}"))[0].text)
         assert record["source_only"] and not record["drawing_ready"]
         assert len(record["local_files"]) == 18
         assert record["provenance"]["recorded_generation"]["mesh_task_id"]
         assert all(Path(p).is_file() for p in record["local_files"].values())
-        organic = (await client.call_tool("asset_10-search_repository", {
-            "query":"organic-2026-09", "include_ids":True, "field_groups":["all"]})).structured_content
+        result = await client.call_tool("asset_00-search_list", {"query": "organic-2026-09"})
+        organic = json.loads(result.structured_content["result"])
         assert organic["total"] == 3
         for asset in organic["assets"]:
-            detail = json.loads((await client.read_resource(asset["uri"]))[0].text)
+            detail = json.loads((await client.read_resource(f"almond://repository/{asset['asset_id']}"))[0].text)
             assert detail["generation_image"] in detail["local_files"]
             assert detail["metadata"]["triangle_count"] >= 70000
             assert all(Path(p).is_file() for p in detail["local_files"].values())

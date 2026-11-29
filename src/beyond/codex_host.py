@@ -21,6 +21,7 @@ from mcp.server.lowlevel.server import Server
 from mcp.server.stdio import stdio_server
 from almond_mcp.modeling_guidance import read_policy, startup_instructions
 from almond_mcp.output_contracts import public_tool_contract
+from almond_mcp.features.modeling.face_edit import unconfirmed as unconfirmed_face_edit
 from almond_mcp.features.modeling.plan_section import unconfirmed_result as unconfirmed_plan_section
 
 from runtime import (ENGINE, PYTHON, ROOT, VERSION, WORKER_STATE_TOOL, check_contract, catalog_identity,
@@ -624,6 +625,10 @@ class Broker:
                 conn.state, conn.reason = "unconfirmed", "Caller stopped waiting; inspect the operation's outcome."
             raise
         except Exception as exc:
+            if name == "model_03-edit_planar_faces" and invocation is not None and invocation.worker_dispatched:
+                response = json_result(unconfirmed_face_edit(arguments.get("edits"), str(exc)), name, wrapped=True)
+                response.is_error = True
+                return response
             if name == "drawing_06-generate_plan_section" and invocation is not None and invocation.worker_dispatched:
                 response = json_result(unconfirmed_plan_section(arguments.get("clipping_ids"), str(exc)), name,
                                        wrapped=True)

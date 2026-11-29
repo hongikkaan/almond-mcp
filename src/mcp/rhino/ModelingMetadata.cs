@@ -10,7 +10,7 @@ namespace RhinoAlmondBridge
 
         private static JObject Load()
         {
-            using (var stream = typeof(ModelingMetadata).Assembly.GetManifestResourceStream("RhinoAlmondBridge.modeling_policy.json"))
+            using (var stream = typeof(ModelingMetadata).Assembly.GetManifestResourceStream("RhinoAlmondBridge.metadata_policy.json"))
             {
                 if (stream == null) throw new InvalidDataException("The shared modeling metadata policy is missing.");
                 using (var reader = new StreamReader(stream)) return JObject.Parse(reader.ReadToEnd());

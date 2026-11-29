@@ -32,6 +32,7 @@ const human = (value) => String(value || '').replaceAll('_', ' ');
 const external = (url) => { try { const u = new URL(url); return ['http:', 'https:'].includes(u.protocol) ? u.href : ''; } catch { return ''; } };
 const link = (url, title, cls = '') => url ? `<a class="download ${cls}" href="${esc(url)}?download=1" ${panelMode ? 'target="_blank" rel="noopener"' : 'download'}>${esc(title)} ↙</a>` : '';
 let data, selected, currentView = '3d', filter = 'all';
+const drawingTabs = [['plan','Plan'],['front','Front'],['right','Right'],['sheet','A3 sheet']];
 let saved;
 try { saved = new Set(JSON.parse(localStorage.getItem('almond.saved') || '[]')); } catch { saved = new Set(); }
 const featured = ['gen-stool-bent-birch-3leg-1', 'gen-office-chair-1', 'gen-sofa-3-seat-1', 'gen-tree-conifer-1', 'gen-park-bench-1', 'gen-dining-table-rect-1', 'gen-person-standing-1', 'gen-washbasin-pedestal-1'];
@@ -94,8 +95,13 @@ function evidence(a) {
   const dl = (label, value) => value ? `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>` : '';
   return `<details open><summary>Source & attribution</summary><p>${esc(a.publisher)}<br>${esc(a.license)}</p>${origin ? `<p><a href="${esc(origin)}" target="_blank" rel="noopener noreferrer">${a.kind === 'model' ? 'Generation provider' : 'Original source'} ↗</a></p>` : '<p>No external source link recorded.</p>'}${p ? `<dl>${dl('Generated', g.generated_at)}${dl('Mesh model',g.mesh_model)}${dl('Mesh task ID', g.mesh_task_id)}${dl('Image provider',p.image_generation?.provider)}${dl('Image task / job ID',p.image_generation?.id)}</dl><p>${esc(p.rights_evidence)}</p>` : '<p>Representation-only element. Check the original source terms for project use. Downloaded community files are local to this installation and are excluded from the distributable plugin.</p>'}</details>
     ${p ? `<details><summary>Generation prompt & evidence gaps</summary><p>${esc(g.prompt || 'Prompt not recorded.')}</p><ul>${p.evidence_gaps.map(gap => `<li>${esc(gap)}</li>`).join('')}</ul><p>Reference directories are research leads; they are not evidence of inputs used for this model.</p></details>` : ''}
-    ${a.drawing ? `<details><summary>Drawing method & limitations</summary><p>Plan, front and right silhouettes at 1:50 and 1:100. SVGs and A3 sheets carry paper scale; DXF geometry uses real-world millimetres. On-screen previews are fitted to the viewer.</p><ul>${a.drawing.source.limitations.map(s => `<li>${esc(s)}</li>`).join('')}</ul><p>Geometry fingerprint: ${esc(a.drawing.source.geometry_sha256)}</p>${link(a.drawing.record,'Drawing record')}</details>` : '<details><summary>Drawing availability</summary><p>No derived drawing package is attached to this object. Register or refresh the source 3DM to generate its projection package.</p></details>'}
+    ${a.drawing ? `<details><summary>Drawing method & limitations</summary><p>SVGs carry paper scale. DXF geometry uses full-size millimetres. On-screen previews fit the viewer.</p><ul>${a.drawing.source.limitations.map(s => `<li>${esc(s)}</li>`).join('')}</ul><p>Geometry fingerprint: ${esc(a.drawing.source.geometry_sha256)}</p>${link(a.drawing.record,'Drawing record')}</details>` : '<details><summary>Drawing availability</summary><p>No derived drawing package is attached to this object. Register or refresh the source 3DM to generate its projection package.</p></details>'}
     <details><summary>Object record</summary><dl>${dl('Object ID',a.id)}${dl('MCP resource',a.uri)}${dl('Drawing roles',a.roles.map(human).join(', '))}${dl('Model SHA-256',a.metadata.sha256)}</dl><p>The record connects this object’s files, dimensions and source history.</p>${link(a.record_url,'Complete record JSON')}${link(a.contract,'Spatial contract')}</details>`;
+}
+function drawingOptions(drawing, view) {
+  if (!drawing) return [];
+  if (view === 'sheet') return drawing.sheets.filter(rep => rep.svg);
+  return drawing.views.filter(rep => rep.view === view && (rep.svg || rep.dxf));
 }
 function openObject(id) {
   const a = data.assets.find(a => a.id === id);
@@ -110,17 +116,26 @@ function openObject(id) {
   $('dimensions').innerHTML = ['width','depth','height'].map(k => `<div><b>${a.dimensions_mm[k] == null ? '—' : Number(a.dimensions_mm[k]).toLocaleString('en', {maximumFractionDigits:1})}</b><span>${k.toUpperCase()} / MM</span></div>`).join('');
   $('dimension-basis').textContent = human(a.dimension_basis) + '. ' + (a.kind === 'model' ? 'Model dimensions; not a product specification.' : 'Verify scale before placement.');
   $('object-evidence').innerHTML = meshEvidence(a) + evidence(a);
-  $('scale').value = '50';
-  $('view-tabs').innerHTML = [[currentView, currentView === '3d' ? '3D model' : a.format === 'svg' ? '2D element' : 'File'], ...(a.drawing ? [['plan','Plan'],['front','Front'],['right','Right'],['sheet','A3 sheet']] : [])].map(([id,title]) => `<button data-view="${id}" aria-pressed="false">${title}</button>`).join('');
+  const tabs = [[currentView, currentView === '3d' ? '3D model' : a.format === 'svg' ? '2D element' : 'File'],
+    ...drawingTabs.filter(([view]) => drawingOptions(a.drawing, view).length)];
+  $('scale').replaceChildren();
+  $('view-tabs').innerHTML = tabs.map(([id,title]) => `<button data-view="${id}" aria-pressed="false">${title}</button>`).join('');
   updateSaveButton(); renderViewer();
   if (!$('object-dialog').open) $('object-dialog').showModal();
   $('object-dialog').scrollTop = 0;
 }
 function renderViewer() {
-  const a = selected, scale = Number($('scale').value), viewer = $('viewer');
+  const a = selected, scaleInput = $('scale'), viewer = $('viewer');
   const isDrawing = !['3d','preview'].includes(currentView);
-  const rep = a.drawing?.views.find(v => v.view === currentView && v.scale === scale);
-  const sheet = a.drawing?.sheets.find(s => s.scale === scale);
+  const options = drawingOptions(a.drawing, currentView);
+  const scales = [...new Set(options.map(rep => rep.scale))].sort((a, b) => a - b);
+  const previousScale = Number(scaleInput.value);
+  const scale = scales.includes(previousScale) ? previousScale : scales[0];
+  if (isDrawing) {
+    scaleInput.replaceChildren(...scales.map(s => new Option(`1:${s}`, s)));
+    scaleInput.value = scale;
+  }
+  const rep = options.find(rep => rep.scale === scale);
   $('object-preview-status').hidden = currentView !== '3d';
   viewer.replaceChildren();
   viewer.classList.toggle('drawing-view', isDrawing || a.format === 'svg');
@@ -140,12 +155,12 @@ function renderViewer() {
     viewer.append(model);
     window.almondPreviewModel(model);
   } else {
-    const url = isDrawing ? (currentView === 'sheet' ? sheet?.svg : rep?.svg) : a.preview;
+    const url = isDrawing ? rep?.svg : a.preview;
     if(url) { const img=document.createElement('img');img.src=url;img.alt=`${a.name} — ${currentView === 'preview' ? 'drawing element' : currentView}, ${isDrawing ? '1:'+scale : ''}`;viewer.append(img); }
     else { viewer.innerHTML=`<div class="placeholder">${esc(a.format.toUpperCase())}<small>${a.available ? 'OPEN THE LOCAL FILE IN YOUR CAD APPLICATION' : 'FILE NOT INSTALLED'}</small></div>`; }
     $('viewer-caption').textContent = isDrawing ? `${currentView.toUpperCase()} / 1:${scale} · FITTED PREVIEW${rep?.method === 'raster_projection' ? ' · APPROXIMATED' : ''}` : a.preview ? 'DRAWING ELEMENT · FITTED PREVIEW' : 'No browser preview for this file.';
   }
-  const drawingLinks = isDrawing ? (currentView === 'sheet' ? link(sheet?.svg,`A3 sheet 1:${scale}`,'primary') : link(rep?.svg,`${human(currentView)} SVG`,'primary')+link(rep?.dxf,`${human(currentView)} DXF`)) : '';
+  const drawingLinks = isDrawing ? (currentView === 'sheet' ? link(rep?.svg,`A3 sheet 1:${scale}`,'primary') : link(rep?.svg,`${human(currentView)} SVG`,'primary')+link(rep?.dxf,`${human(currentView)} DXF`)) : '';
   $('downloads').innerHTML = placementButton(a) + drawingLinks + link(a.model || a.source_file, (a.source_only ? 'Download source ' : 'Download ') + a.format.toUpperCase(), isDrawing ? '' : 'primary') + link(a.record_url,'Record JSON') + (!a.available && !a.source_available ? '<p class="small-note">Source file is not installed. See the original source below.</p>' : '');
 }
 

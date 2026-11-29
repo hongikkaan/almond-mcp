@@ -291,18 +291,35 @@ function variant(schema, type) {
 }
 
 function tightenMetadata(schema) {
-  // Metadata tests allow 16 conditions, or one per include/exclude side.
+  // Value comparisons keep their existing array and single-side bounds.
   const list = variant(schema, 'array');
   const comparison = variant(schema, 'object');
   list.maxItems = 16;
   comparison.minProperties = 1;
-  for (const test of [list.items, comparison.properties.include.items, comparison.properties.exclude.items]) {
+  const sides = ['include', 'exclude'];
+  const tests = [list.items];
+  for (const side of sides) {
+    const shape = comparison.properties[side];
+    for (const option of shape.anyOf ?? [shape]) {
+      const fields = option.items.properties;
+      fields.key.minLength = 1;
+      if (fields.any_of) {
+        tests.push(option.items);
+      } else {
+        Object.assign(option, {minItems: 1, maxItems: 64});
+      }
+    }
+  }
+  for (const test of tests) {
     test.properties.key.minLength = 1;
     Object.assign(test.properties.any_of, {minItems: 1, maxItems: 64});
   }
+  if (comparison.properties.include_mode) {
+    comparison.allOf = sides.map(sideMode);
+  }
 }
 
-function groupMode(side) {
+function sideMode(side) {
   const mode = side + '_mode';
   return {
     if: {properties: {[side]: {minItems: 2}}, required: [side]},
@@ -332,7 +349,7 @@ function applyConstraints(contracts) {
     }
   }
   filters.name_contains.maxLength = 256;
-  filters.group.allOf = ['include', 'exclude'].map(groupMode);
+  filters.group.allOf = ['include', 'exclude'].map(sideMode);
   for (const filter of [filters.user_text, filters.user_dictionary, props('intersect_02-resolve').user_dictionary]) {
     tightenMetadata(filter);
   }
@@ -345,11 +362,10 @@ function applyConstraints(contracts) {
     'script_03-get_execution': {limit: [1, 1000], offset: [0]},
     'inspect_02-get_objects': {limit: [1, 200], offset: [0, 100000], depth: [1, 8],
                               face_limit: [1, 128], face_offset: [0, 100000]},
-    'model_02-edit_planar_face': {expected_geometry_crc: [0, 0xFFFFFFFF], face_index: [0, 0x7FFFFFFF]},
     'capture_02-inspection': {columns: [1, 16], width: [128, 2048], height: [128, 2048]},
     'capture_03-current_view': {depth: [1, 8], width: [128, 2048], height: [128, 2048], scale_percent: [1, 100]},
     'capture_04-defined_view': {depth: [1, 8], width: [128, 2048], height: [128, 2048], scale_percent: [1, 100]},
-    'asset_07-prepare': {limit: [1, 200], offset: [0]},
+    'asset_00-search_list': {limit: [1, 100], offset: [0], max_width_mm: [0], max_depth_mm: [0], max_height_mm: [0]},
   };
   for (const [name, fields] of Object.entries(bounds)) {
     for (const [key, [minimum, maximum]] of Object.entries(fields)) {
@@ -359,6 +375,19 @@ function applyConstraints(contracts) {
   const step = props('plan_08-list').request.anyOf.find(s => s.properties.target.const === 'step');
   Object.assign(step.properties.limit, {minimum: 1, maximum: 500});
   props('capture_05-manipulate_view').factor.exclusiveMinimum = 0;
+
+  Object.assign(props('asset_02-place').scale, {exclusiveMinimum: 0, maximum: 100});
+  const registration = props('asset_04-register');
+  for (const id of [registration.asset_id, props('asset_03-refresh').asset_id]) {
+    Object.assign(id, {minLength: 1, maxLength: 100, not: {pattern: '[^A-Za-z0-9._-]|^\\.{1,2}$'}});
+  }
+  Object.assign(registration.name, {pattern: '\\S', maxLength: 300});
+  Object.assign(registration.category, {pattern: '\\S', maxLength: 100});
+  registration.description.maxLength = 4000;
+  registration.source_url.maxLength = 2000;
+  const tags = variant(registration.tags, 'array');
+  tags.maxItems = 32;
+  Object.assign(tags.items, {pattern: '\\S', maxLength: 80});
 
   for (const [key, maxItems] of Object.entries({group_ids: 64, object_ids: 4096})) {
     Object.assign(variant(inspect[key], 'array'), {minItems: 1, maxItems, uniqueItems: true});
@@ -375,7 +404,10 @@ function applyConstraints(contracts) {
   tile.display_mode.maxLength = 512;
   tile.label.maxLength = 120;
   Object.assign(inspection.object_ids, {minItems: 1, maxItems: 4096, uniqueItems: true});
-  Object.assign(props('model_03-edit_planar_faces').edits, {minItems: 1, maxItems: 32});
+  const edits = props('model_03-edit_planar_faces').edits;
+  Object.assign(edits, {minItems: 1, maxItems: 32});
+  Object.assign(edits.items.properties.expected_geometry_crc, {minimum: 0, maximum: 0xFFFFFFFF});
+  Object.assign(edits.items.properties.face_index, {minimum: 0, maximum: 0x7FFFFFFF});
   props('drawing_06-generate_plan_section').clipping_ids.minItems = 1;
 }
 
