@@ -261,6 +261,11 @@ function resultStatus(){
   const review=reviewDisplay(r);
   const figures=[s.deflection!=null?deflectionText(s.deflection):null,s.utilization!=null?(s.utilization*100).toFixed(0)+'%':null].filter(Boolean).join(' · ');
   const outcome=el('analysis-outcome').textContent+(figures?' · '+figures:'');
+  const st=stabilityState(r,nat);
+  if(st?.state==='fail') {
+    const drawError=nat.draw_error?' The viewport overlay could not be drawn: '+nat.draw_error:'';
+    return message(st.value+'. '+st.basis+drawError, 'error');
+  }
   if(nat.draw_error)return message(outcome+'. The viewport overlay could not be drawn: '+nat.draw_error,'warn');
   if(review.state==='pass')return message(outcome,'ok');
   if(review.state==='indicative')return message(outcome+'. '+review.note,'warn');
@@ -273,6 +278,9 @@ function renderResult(){
   el('analysis-results').hidden=false;
   el('analysis-outcome').textContent=s.complete?review.label:
     nat&&r.status==='fail'?'Unstable · see the verdict':r.status==='unavailable'?'Analysis unavailable':'Results incomplete';
+  if(st?.state==='fail') {
+    el('analysis-outcome').textContent='Validation: '+el('analysis-outcome').textContent;
+  }
   el('analysis-outcome').dataset.state=s.complete||(nat&&r.status==='fail')?review.state:'incomplete';
   el('analysis-method').textContent=engineLabel(r,report.settings);
   el('deflection-value').textContent=s.deflection==null?'Unavailable':deflectionText(s.deflection);
@@ -285,6 +293,7 @@ function renderResult(){
   el('utilization-meter').value=s.utilization==null?0:Math.min(s.utilization,2);
   el('utilization-meter').hidden=s.utilization==null;
   el('stability-block').hidden=!st;
+  el('stability-block').dataset.state=st?.state||'';
   if(st){el('stability-value').textContent=st.value;el('stability-basis').textContent=st.basis;}
   const facts=nat?nativeFacts(r,nat):[];
   el('native-facts').hidden=!facts.length;el('native-facts').replaceChildren(...facts.map(li));
@@ -338,7 +347,8 @@ function draw() {
   });
   el('analysis-diagram').innerHTML=svg.join('');
   el('diagram-caption').textContent=!model?'Illustrative frame · no analysis results':solved?
-    'Recorded model and load/support positions'+(report.native?.drawn?' · the deformed shape is drawn in the Rhino viewport':' · no displacement field is plotted'):
+    'Recorded model and load/support positions'+(report.native?.drawn?
+      ' · '+(report.native.view==='buckling'?'the buckling mode':'the deformed shape')+' is drawn in the Rhino viewport':' · no displacement field is plotted'):
     'Selection preview · support and load locations are provisional until solved';
   const extra=input.engine==='native'&&(input.floor_imposed_kn_m2||input.floor_dead_kn_m2)?' · Floor '+(input.floor_imposed_kn_m2+input.floor_dead_kn_m2)+' kN/m²':'';
   el('diagram-load-note').textContent='Total imposed load '+input.load_kn+' kN ↓'+extra+(input.asset_loads?' · Placed models':'')+

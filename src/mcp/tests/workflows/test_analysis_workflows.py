@@ -1,5 +1,8 @@
 from contextlib import closing
+from io import StringIO
 import json
+import math
+import socket
 import sqlite3
 from types import SimpleNamespace
 from uuid import UUID
@@ -7,6 +10,7 @@ from uuid import UUID
 import pytest
 from fastmcp import FastMCP
 
+from almond_mcp.features.structure import structure_study
 from almond_mcp.features.structure.tools import register
 from almond_mcp.retrieval_store import AlmondStore
 
@@ -16,6 +20,33 @@ VISUALIZE = "analysis_03-visualize_structure"
 EXPORT = "analysis_04-export_structural_report"
 BEAM_ID = str(UUID(int=1))
 SECOND_MEMBER_ID = str(UUID(int=2))
+
+
+def test_panel_buckling_keeps_report_result():
+    base, top = [0, 0, 0], [0, 0, 3]
+    model = {"status": "ok", "anchor_points": [base],
+             "members": [{"source_guids": [BEAM_ID], "points": [base, top],
+                          "section": {"shape": "solid_rectangle", "width": 0.05, "height": 0.05}}]}
+
+    def solve(view):
+        request = dict(protocol=1, model=model, settings=dict(view=view, material="Concrete", load_kn=10,
+                                                            self_weight=False, stability="off"))
+        reply = StringIO()
+        assert structure_study.main(StringIO(json.dumps(request)), reply) == 0
+        return json.loads(reply.getvalue())
+
+    deflection = solve("deflection")
+    buckling = solve("buckling")
+    assert deflection["validation"]["review_status"] == "partial_pass"
+    checks = {check["id"]: check for check in deflection["validation"]["checks"]}
+    assert checks["stability"]["status"] == "unreviewed"
+    assert buckling["draw"]["review_status"] == "fail"
+    assert buckling["draw"]["buckling_alpha"] == buckling["buckling"]["alpha_cr"] < 1
+    # FinishNative stores validation as the report's result, not the overlay verdict.
+    assert buckling["status"] == deflection["status"]
+    for reply in (buckling, deflection):
+        reply["validation"]["results"].pop("solve_ms")  # Independent runs have different timings.
+    assert buckling["validation"] == deflection["validation"]
 
 
 def analysis_server(database, bridge):
@@ -165,23 +196,146 @@ def test_bad_input_does_not_analyse_the_other_members(tmp_path, call_tool, tool,
     assert AlmondStore(database).list_validation_runs() == []
 
 
-def test_auto_preserves_shell_only_fallback_but_native_reports_issue(tmp_path, call_tool):
-    issue = {"guid": BEAM_ID, "reason": "unsupported", "message": "This object needs shell analysis."}
+@pytest.mark.parametrize("guid", [BEAM_ID, "{" + BEAM_ID + "}", "{0x0,0x0,0x0,{0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x1}}"])
+def test_auto_preserves_shell_only_fallback_but_native_reports_issue(tmp_path, call_tool, guid):
+    issue = {"guid": guid, "reason": "unsupported_shell",
+             "message": "The native frame solver does not analyse shell geometry. Provide member axes or prismatic members."}
 
     def bridge(raw, **_options):
         request = json.loads(raw)
         if request["type"] == "structure_model":
             return json.dumps({"status": "error", "error_code": "invalid_structure_inputs", "message": issue["message"],
                                "invalid_objects": [issue], "can_fallback_to_karamba": True})
+        if request["type"] == "structure_view":
+            return json.dumps({"status": "pass", "analysis_method": "api"})
         assert request["type"] == "validate"
         return json.dumps({"status": "pass", "passed": True, "results": {"analysis_method": "api"}})
 
     server = analysis_server(tmp_path / "project.sqlite3", bridge)
-    explicit, native = call_tool(server, VALIDATE, guids=[BEAM_ID], engine="native")
-    assert explicit.is_error and native["invalid_objects"] == [issue]
-    _, fallback = call_tool(server, VALIDATE, guids=[BEAM_ID], engine="auto")
+    explicit, native = call_tool(server, VALIDATE, guids=[guid], engine="native")
+    assert explicit.is_error and native["invalid_objects"] == [dict(issue, reason="unsupported")]
+    _, fallback = call_tool(server, VALIDATE, guids=[guid], engine="auto")
     assert fallback["results"]["analysis_method"] == "api"
     assert any("Fell back" in warning for warning in fallback["warnings"])
+    _, drawing = call_tool(server, VISUALIZE, guids=[guid], engine="auto")
+    assert drawing["analysis_method"] == "api" and any("Fell back" in w for w in drawing["warnings"])
+
+
+@pytest.mark.parametrize("tool", [VALIDATE, VISUALIZE])
+@pytest.mark.parametrize("case", ["null", "missing", "mixed", "wrong_id", "bad_id", "zero_id", "bad_message", "point_cloud"])
+def test_rejects_unconfirmed_shell_fallback(tmp_path, call_tool, tool, case):
+    database = tmp_path / "project.sqlite3"
+    calls = []
+    bad_id = "-" + BEAM_ID  # UUID() alone would accept this invalid GUID format.
+    empty_id = str(UUID(int=0))
+    requested = [BEAM_ID, SECOND_MEMBER_ID]
+    issue = {"guid": BEAM_ID, "reason": "unsupported_shell", "message": "Shell needs Karamba."}
+    point_cloud = {"guid": SECOND_MEMBER_ID, "reason": "unsupported", "message": "Unsupported geometry type: PointCloud."}
+    missing = {"guid": SECOND_MEMBER_ID, "reason": "missing", "message": "Object not found."}
+    issues = {
+        "null": [None],
+        "missing": [missing],
+        "mixed": [issue, missing],
+        "wrong_id": [dict(issue, guid=str(UUID(int=3)))],
+        "bad_id": [dict(issue, guid=bad_id)],
+        "zero_id": [dict(issue, guid=empty_id)],
+        "bad_message": [dict(issue, message=" ")],
+        "point_cloud": [point_cloud],
+    }[case]
+    if case == "bad_id":
+        requested.append(bad_id)
+    if case == "zero_id":
+        requested.append(empty_id)
+
+    def bridge(raw, **_options):
+        kind = json.loads(raw)["type"]
+        calls.append(kind)
+        if kind != "structure_model":
+            return json.dumps({"status": "pass", "results": {"analysis_method": "api"}})
+        return json.dumps({"status": "error", "error_code": "invalid_structure_inputs",
+                           "message": "Invalid structural inputs.", "invalid_objects": issues,
+                           "can_fallback_to_karamba": True})
+
+    transport, result = call_tool(analysis_server(database, bridge), tool, guids=requested, engine="auto")
+    assert transport.is_error and result["execution_status"] == "failed"
+    assert calls == ["structure_model"]
+    assert "run_id" not in result and AlmondStore(database).list_validation_runs() == []
+
+
+@pytest.mark.parametrize("tool", [VALIDATE, VISUALIZE])
+@pytest.mark.parametrize("export", [
+    "timeout", "error", "invalid_json", "old", "empty", "wrong_members", "unusable_member", "incomplete_shell_rejection",
+])
+def test_native_export_failure_stops_auto(tmp_path, call_tool, tool, export):
+    database = tmp_path / "project.sqlite3"
+    calls = []
+
+    def bridge(raw, **_options):
+        kind = json.loads(raw)["type"]
+        calls.append(kind)
+        if kind != "structure_model":
+            return json.dumps({"status": "pass", "results": {"analysis_method": "api"}})
+        if export == "timeout":
+            raise socket.timeout()
+        if export == "invalid_json":
+            return "{"
+        return json.dumps({
+            "error": {"status": "error", "message": "Export failed."},
+            "old": {"status": "ok", "members": []},
+            "empty": {"status": "ok", "strict_native": True, "members": []},
+            "wrong_members": {"status": "ok", "strict_native": True, "members": "invalid"},
+            "unusable_member": {"status": "ok", "strict_native": True,
+                                "members": [{"source_guids": [BEAM_ID], "points": [[0, 0, 0], [0, 0, 0]]}]},
+            "incomplete_shell_rejection": {"status": "error", "error_code": "invalid_structure_inputs",
+                                           "message": "Unknown rejection.", "can_fallback_to_karamba": True},
+        }[export])
+
+    transport, result = call_tool(analysis_server(database, bridge), tool, guids=[BEAM_ID], engine="auto")
+    assert transport.is_error and result["execution_status"] == "failed"
+    assert "run_id" not in result and AlmondStore(database).list_validation_runs() == []
+    assert calls == ["structure_model"]
+
+
+@pytest.mark.parametrize("failure", ["timeout", "error", "invalid_json", "invalid_status", "unexpected_clear"])
+def test_native_draw_failure_stops_auto(tmp_path, call_tool, failure):
+    model = {"status": "ok", "strict_native": True, "anchor_points": [[0, 0, 0]],
+             "members": [{"source_guids": [BEAM_ID], "points": [[0, 0, 0], [2, 0, 0]]}]}
+    calls = []
+
+    def bridge(raw, **_options):
+        kind = json.loads(raw)["type"]
+        calls.append(kind)
+        if kind == "structure_model":
+            return json.dumps(model)
+        if kind != "structure_draw":
+            return json.dumps({"status": "pass", "analysis_method": "api"})
+        if failure == "timeout":
+            raise socket.timeout()
+        if failure == "invalid_json":
+            return "{"
+        return json.dumps({
+            "error": {"status": "error", "message": "Draw failed."},
+            "invalid_status": {"status": []},
+            "unexpected_clear": {"status": "cleared"},
+        }[failure])
+
+    database = tmp_path / "project.sqlite3"
+    transport, result = call_tool(analysis_server(database, bridge), VISUALIZE, guids=[BEAM_ID], engine="auto")
+    assert transport.is_error and "run_id" not in result
+    assert calls == ["structure_model", "structure_draw"]
+    assert AlmondStore(database).list_validation_runs() == []
+
+
+@pytest.mark.parametrize(("tool", "kind"), [(VALIDATE, "validate"), (VISUALIZE, "structure_view")])
+def test_explicit_karamba_needs_no_export(tmp_path, call_tool, tool, kind):
+    def bridge(raw, **_options):
+        assert json.loads(raw)["type"] == kind
+        return json.dumps({"status": "pass", "analysis_method": "api", "results": {"analysis_method": "api"}})
+
+    _, result = call_tool(analysis_server(tmp_path / "project.sqlite3", bridge), tool,
+                          guids=[BEAM_ID], engine="karamba")
+    assert result["status"] == "pass"
+    assert (result if tool == VISUALIZE else result["results"])["analysis_method"] == "api"
 
 
 def test_explicit_support_must_reach_an_analysis_node(tmp_path, call_tool):
@@ -240,6 +394,38 @@ def test_response_overlay_and_report_share_counts_precision_and_verdict(tmp_path
     markdown = report.read_text(encoding="utf-8")
     assert f"{physical_mm:.6g}" in markdown
     assert "| 2 | 1 | 1 | 2 | PARTIAL PASS |" in markdown
+
+
+def test_deflection_overlay_uses_review_samples(tmp_path, call_tool):
+    # A propped cantilever under self-weight peaks off-center, where the grids differ.
+    start, end = [0, 0, 0], [4, 0, 0]
+    model = {"status": "ok", "strict_native": True, "anchor_points": [start, end],
+             "members": [{"source_guids": [BEAM_ID], "points": [start, end], "release": "pinned_end",
+                          "curve_start_m": start, "curve_end_m": end,
+                          "section": {"shape": "solid_rectangle", "width": 0.1, "height": 0.2}}]}
+    draw_commands = []
+
+    def bridge(raw, **_options):
+        request = json.loads(raw)
+        if request["type"] == "structure_model":
+            return json.dumps(model)
+        assert request["type"] == "structure_draw"
+        draw_commands.append(request)
+        return json.dumps({"status": "indicative", "overlay_id": "deflection-overlay"})
+
+    database = tmp_path / "project.sqlite3"
+    server = analysis_server(database, bridge)
+    args = dict(guids=[BEAM_ID], load_kn=0, material="Concrete", stability="off")
+    _, validation = call_tool(server, VALIDATE, **args)
+    _, drawing = call_tool(server, VISUALIZE, **args)
+    _, replay = call_tool(server, VISUALIZE, run_id=validation["run_id"])
+    current_mesh, saved_mesh = [command["result"]["elements"][0]["samples_m"] for command in draw_commands]
+    assert len(current_mesh) == len(saved_mesh) == 11
+    assert current_mesh == saved_mesh
+    displayed_max = 1000 * max(math.hypot(*p) for p in current_mesh)
+    assert displayed_max == pytest.approx(validation["results"]["max_deflection_mm"], abs=1e-10)
+    assert drawing["max_displacement_mm"] == replay["max_displacement_mm"] == validation["results"]["max_deflection_mm"]
+    assert len(AlmondStore(database).list_validation_runs()) == 1
 
 
 def test_failed_history_write_has_no_run_id(tmp_path, call_tool):
@@ -365,10 +551,58 @@ def test_replay_keeps_recorded_buckling_factor_across_uls_cases(tmp_path, call_t
 
     def bridge(raw, **_options):
         request = json.loads(raw)
-        assert request["type"] == "structure_draw" and request["buckling_alpha"] == factors["ULS 6.10a"]
+        assert request["type"] == "structure_draw"
+        assert request["buckling_alpha"] == pytest.approx(factors["ULS 6.10a"], abs=0.0005)
         return json.dumps({"status": "pass", "analysis_method": "native", "overlay_id": "buckling-overlay"})
 
     _, drawing = call_tool(analysis_server(database, bridge), VISUALIZE, run_id=run["run_id"], view="buckling")
     assert drawing["buckling"] == {"alpha_cr": factors["ULS 6.10a"], "combination": "ULS 6.10a"}
     assert drawing["review_status"] == run["review_status"]
     assert "max_displacement_mm" not in drawing
+
+
+@pytest.mark.parametrize(("load_kn", "span_m", "buckles", "expected"), [
+    (10, 3, True, "fail"),
+    (3.142, 3, True, "fail"),
+    (3.14, 3, False, "partial_pass"),
+    (3.14, 0.01, False, "fail"),
+])
+def test_buckling_view_prioritizes_confirmed_failure(tmp_path, call_tool, load_kn, span_m, buckles, expected):
+    base, top = [0, 0, 0], [0, 0, 3]
+    model = {"status": "ok", "strict_native": True, "anchor_points": [base],
+             "members": [{"source_guids": [BEAM_ID], "points": [base, top],
+                          "section": {"shape": "solid_rectangle", "width": 0.05, "height": 0.05}}]}
+    draw_commands = []
+
+    def bridge(raw, **_options):
+        request = json.loads(raw)
+        if request["type"] == "structure_model":
+            return json.dumps(model)
+        assert request["type"] == "structure_draw"
+        draw_commands.append(request)
+        return json.dumps({"status": "indicative", "overlay_id": "buckling-overlay"})
+
+    database = tmp_path / "project.sqlite3"
+    server = analysis_server(database, bridge)
+    args = dict(guids=[BEAM_ID], load_kn=load_kn, span_m=span_m, material="Concrete", self_weight=False, stability="off")
+    _, validation = call_tool(server, VALIDATE, **args)
+    stored = AlmondStore(database).list_validation_runs()
+    _, drawing = call_tool(server, VISUALIZE, view="buckling", **args)
+    _, updated = call_tool(server, VISUALIZE, reanalyze=False, scale=10)
+    draw = draw_commands[0]
+    alpha = draw["buckling_alpha"]
+    assert draw["review_status"] == drawing["review_status"] == updated["review_status"] == expected
+    assert drawing["execution_status"] == "completed" and "max_displacement_mm" not in drawing
+    assert (alpha <= 1) == buckles and drawing["buckling"]["alpha_cr"] == alpha
+    if load_kn != 10:
+        assert round(alpha, 3) == 1  # Display rounding must not decide the verdict.
+    checks = {check["id"]: check for check in drawing["checks"]}
+    if buckles:
+        assert drawing["status"] == "fail" and drawing["passed"] is False
+        assert checks["buckling"]["status"] == "fail"
+        assert checks["buckling"]["value"] == alpha and checks["buckling"]["limit"] == 1
+    if span_m < 1:
+        assert checks["deflection"]["status"] == "fail"
+    assert updated["checks"] == drawing["checks"]
+    assert not buckles or validation["review_status"] == "partial_pass"
+    assert AlmondStore(database).list_validation_runs() == stored

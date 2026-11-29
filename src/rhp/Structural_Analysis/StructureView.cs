@@ -252,7 +252,10 @@ namespace RhinoAlmondBridge
                 warnings = r.Warnings,
             });
             if (data.BucklingAlpha.HasValue) response.Remove("max_displacement_mm");
-            if (data.ReviewStatus != null) response["review_status"] = data.ReviewStatus;
+            if (data.EffectiveReview != null)
+            {
+                response["review_status"] = data.EffectiveReview;
+            }
             if (data.ExecutionStatus != null) response["execution_status"] = data.ExecutionStatus;
             if (data.Counts != null) response["counts"] = JObject.FromObject(data.Counts);
             return response.ToString(Formatting.None);
@@ -274,6 +277,7 @@ namespace RhinoAlmondBridge
     {
         internal const string Pass = "pass", Fail = "fail", PartialPass = "partial_pass", Unreviewed = "unreviewed";
         private const string Indicative = "indicative";
+        internal const double BucklingLimit = 1.0;
 
         // Identity belongs to this process-wide result, never to a caller's cache.
         public readonly string OverlayId = Guid.NewGuid().ToString("N");
@@ -291,6 +295,9 @@ namespace RhinoAlmondBridge
         public bool ShowLegend = true;
         internal string ReviewStatus, ExecutionStatus;
         internal StructureCounts Counts;
+        internal bool Buckles => BucklingAlpha <= BucklingLimit;
+        // A confirmed buckling failure takes precedence over any earlier verdict.
+        internal string EffectiveReview => Buckles ? Fail : ReviewStatus;
 
         internal static bool IsReviewStatus(string status)
         {
@@ -299,16 +306,13 @@ namespace RhinoAlmondBridge
 
         internal string OverlayStatus(double maxUtil)
         {
-            if (ReviewStatus != null)
+            var review = EffectiveReview;
+            if (review != null)
             {
-                return ReviewStatus is Pass or Fail ? ReviewStatus : Indicative;
+                return review is Pass or Fail ? review : Indicative;
             }
-            if (BucklingAlpha is double alpha)
+            if (BucklingAlpha.HasValue)
             {
-                if (alpha <= 1)
-                {
-                    return Fail;
-                }
                 return VerdictLabel == null ? Pass : Indicative;
             }
             if (Result.MaxDisplacementMM > LimitMM)
@@ -324,7 +328,7 @@ namespace RhinoAlmondBridge
 
         internal (string Text, Color Accent) Badge(double maxUtil)
         {
-            return (ReviewStatus ?? OverlayStatus(maxUtil)) switch
+            return (EffectiveReview ?? OverlayStatus(maxUtil)) switch
             {
                 Pass => ("PASS", Color.FromArgb(40, 220, 90)),
                 Fail => ("FAIL", Color.FromArgb(233, 68, 43)),
@@ -505,20 +509,23 @@ namespace RhinoAlmondBridge
             int w = (int)(380 * dpi), h = (int)((Data.Counts == null ? 250 : 288) * dpi);
             int x0 = vp.Width - w - (int)(30 * dpi), y0 = (int)(30 * dpi), tx = x0 + (int)(24 * dpi);
             int fs = Math.Max(10, (int)(16 * dpi)), fb = Math.Max(14, (int)(30 * dpi));
-            var stabilityColor = a <= 1 ? Color.FromArgb(233, 68, 43)
+            var stabilityColor = Data.Buckles ? Color.FromArgb(233, 68, 43)
                 : a < 10 ? Color.FromArgb(255, 200, 0) : Color.FromArgb(40, 220, 90);
             var badge = Data.Badge(double.NaN);
-            var accent = Data.ReviewStatus != null ? badge.Accent : stabilityColor;
-            string verdict = a <= 1 ? "UNSTABLE" : a < 10 ? "SWAY-SENSITIVE" : "STABLE";
+            var accent = Data.EffectiveReview != null ? badge.Accent : stabilityColor;
+            string verdict = Data.Buckles ? "UNSTABLE" : a < 10 ? "SWAY-SENSITIVE" : "STABLE";
             e.Display.Draw2dRectangle(new Rectangle(x0, y0, w, h), Color.FromArgb(0, 0, 0, 0), 0, Color.FromArgb(215, 10, 10, 12));
             e.Display.Draw2dRectangle(new Rectangle(x0, y0, (int)(5 * dpi), h), Color.FromArgb(0, 0, 0, 0), 0, accent);
             DrawTitle(e, accent, tx, y0 + 18 * dpi, w - (int)(40 * dpi), fs);
             e.Display.Draw2dText("BUCKLING MODE 1", Color.White, new Point2d(tx, y0 + 50 * dpi), false, fs, "Consolas");
-            if (Data.ReviewStatus != null)
+            if (Data.EffectiveReview != null)
             {
                 DrawBadge(e, badge, x0 + w - (int)(24 * dpi), y0 + 54 * dpi, dpi);
             }
-            e.Display.Draw2dText(string.Format("αcr = {0:0.0#}", a), Color.White, new Point2d(tx, y0 + 76 * dpi), false, fb, "Arial Black");
+            // Do not print equality if the display precision would hide a threshold crossing.
+            string factor = Math.Round(a, 2) == StructureData.BucklingLimit && a != StructureData.BucklingLimit
+                ? (Data.Buckles ? "αcr < 1" : "αcr > 1") : $"αcr = {a:0.0#}";
+            e.Display.Draw2dText(factor, Color.White, new Point2d(tx, y0 + 76 * dpi), false, fb, "Arial Black");
             e.Display.Draw2dText(verdict, stabilityColor, new Point2d(tx, y0 + 124 * dpi), false, fs, "Consolas");
             e.Display.Draw2dText("≥ 10 first order  ·  1-10 second order", Color.FromArgb(200, 200, 205),
                 new Point2d(tx, y0 + 152 * dpi), false, fs, "Consolas");

@@ -75,22 +75,46 @@ def _asset_spec(placements: list[dict]) -> dict:
     return {"placements": placements, "table": table, "catalogue": asset_catalogue(placements, records.get)}
 
 
+def _buckling_review(validation, buckling):
+    # This is evidence from the drawn mode, not a replacement for the stored validation.
+    review = dict(validation, execution_status="completed")
+    alpha, limit = buckling["alpha_cr"], native_structure.ALPHA_CR_LIMIT
+    if alpha > limit:
+        return review
+
+    reason = f"Elastic critical load factor is at or below {limit:g} under {buckling['combination']}."
+    checks = [*(validation.get("checks") or []),
+              {"id": "buckling", "status": "fail", "value": alpha, "limit": limit, "unit": "ratio",
+               "reason": reason}]
+    verdict = f"FAILED: {reason}"
+    if validation.get("review_status") == "fail" and validation.get("verdict"):
+        verdict = f"{validation['verdict']} {reason}"
+    return dict(review, status="fail", review_status="fail", passed=False, checks=checks, verdict=verdict)
+
+
 def draw_message(request: dict, result: dict, span: float, validation: dict) -> tuple[dict, dict]:
     """The bridge ``structure_draw`` message for a native view result, and the reports taken out of it.
 
     ``request`` carries the display options (load_kn, material, self_weight, fixed_rotations, title,
     color_by, scale, ...); keys that only steer the analysis are not forwarded."""
     result = dict(result)
+    recorded_alpha = result.pop("recorded_buckling_alpha", None)
     reports = {k: result.pop(k, None) for k in
                ("asset_loads", "floor_loads", "combinations", "connections", "stability", "buckling",
                 "design_code", "deflection_limit_ratio", "indicative")}
     draw = {k: v for k, v in request.items() if k not in ("guids", "reanalyze", "clear")}
     draw.update({"type": "structure_draw", "engine": "native", "span_m": span, "result": result})
     buckling, combos = reports["buckling"], reports["combinations"]
+    view_review = validation
+    if buckling:
+        view_review = _buckling_review(validation, buckling)
+        if recorded_alpha is not None:
+            reports["buckling"] = dict(buckling, alpha_cr=recorded_alpha)
+    reports["view_review"] = view_review
     metrics = validation.get("results") or {}
     for key in ("execution_status", "review_status"):
-        if validation.get(key):
-            draw[key] = validation[key]
+        if view_review.get(key):
+            draw[key] = view_review[key]
     if validation.get("counts"):
         result["counts"] = validation["counts"]
     if "deflection_limit_mm" in metrics:

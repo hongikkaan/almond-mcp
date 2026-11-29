@@ -65,7 +65,12 @@ def _regenerate(inputs, saved, view):
             raise Unavailable("The saved run has no recorded critical load factor for a buckling view.")
         view_result, span = native_structure.view_result(model, load, material, span_m=span, view=view, **common)
         buckling = view_result["buckling"]
-        _check_value(alpha.get(buckling["combination"]), buckling["alpha_cr"], 0.0005, "critical load factor")
+        recorded = alpha.get(buckling["combination"])
+        _check_value(recorded, buckling["alpha_cr"], 0.0005, "critical load factor")
+        # Keep archived display precision unless rounding would contradict the regenerated mode.
+        limit = native_structure.ALPHA_CR_LIMIT
+        if recorded is not None and (recorded <= limit) == (buckling["alpha_cr"] <= limit):
+            view_result["recorded_buckling_alpha"] = recorded
         return view_result, span
 
     # Restore the report's sampling and use exactly the archived inputs. A mismatch

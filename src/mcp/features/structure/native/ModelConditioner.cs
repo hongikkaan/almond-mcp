@@ -92,9 +92,9 @@ namespace RhinoAlmondBridge
     {
         internal const string Missing = "missing";
         internal const string Unsupported = "unsupported";
+        internal const string UnsupportedShell = "unsupported_shell";
         internal const string Unconvertible = "unconvertible";
         internal const string InvalidGuid = "invalid_guid";
-        internal bool CanFallbackToKaramba { get; init; }
     }
 
     /// <summary>Output of ModelConditioner.Condition: analysis-ready geometry.</summary>
@@ -437,11 +437,8 @@ namespace RhinoAlmondBridge
 
         private static void RejectShell(ConditionedModel model, string guidStr)
         {
-            model.InputIssues.Add(new StructureInputIssue(guidStr, StructureInputIssue.Unsupported,
-                "The native frame solver does not analyse shell geometry. Provide member axes or prismatic members.")
-            {
-                CanFallbackToKaramba = true,
-            });
+            model.InputIssues.Add(new StructureInputIssue(guidStr, StructureInputIssue.UnsupportedShell,
+                "The native frame solver does not analyse shell geometry. Provide member axes or prismatic members."));
         }
 
         /// <summary>A prismatic solid is a member when it is at least this many times longer than it is wide.</summary>

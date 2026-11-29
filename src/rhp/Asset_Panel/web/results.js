@@ -226,7 +226,8 @@ function renderSummary() {
   el('sum-util').className = utilState(m.utilization_ratio);
   el('sum-util-note').textContent = m.utilization_combination || '';
   el('sum-alpha').textContent = st ? st.value.replace('αcr = ', '') : '—';
-  el('sum-alpha-note').textContent = m.stability?.method || (st ? '' : 'not checked');
+  el('sum-alpha').dataset.state = st?.state || '';
+  el('sum-alpha-note').textContent = st?.state === 'fail' ? st.basis : m.stability?.method || (st ? '' : 'not checked');
   el('sum-count').textContent = String(c.all);
   el('sum-count-note').textContent = c.fail + ' over 100% · ' + c.warn + ' at 80–100%';
   el('snapshot').textContent = 'Analysed ' + new Date(report.created_at).toLocaleString() + '. Results do not follow later edits in Rhino: run the analysis again after changing the model.';

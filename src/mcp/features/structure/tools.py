@@ -6,6 +6,7 @@ from almond_mcp.tool_declarations import public_tool
 import json
 import math
 import os
+import re
 import socket
 from pathlib import Path
 
@@ -16,6 +17,37 @@ from .store import validation_counts
 KARAMBA_ONLY_TYPES = ("shell", "gridshell", "membrane")
 DRAWN_STATES = {"pass", "fail", "indicative"}
 OMITTED_SCALE = object()
+_SHELL_REJECTION = "unsupported_shell"  # StructureModelExport's internal reason.
+_DASHED_GUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+_GUID = re.compile(rf"(?:{_DASHED_GUID}|[0-9a-f]{{32}}|\{{{_DASHED_GUID}\}}|\({_DASHED_GUID}\))", re.I)
+_HEX_GUID = re.compile(r"\{0x[0-9a-f]{1,8},0x[0-9a-f]{1,4},0x[0-9a-f]{1,4},"
+                       r"\{0x[0-9a-f]{1,2}(?:,0x[0-9a-f]{1,2}){7}\}\}", re.I)
+
+
+def _is_object_guid(value):
+    # ModelConditioner uses Guid.TryParse and rejects Guid.Empty in strict mode.
+    text = value.strip()
+    return (any(c in "123456789abcdefABCDEF" for c in text)
+            and bool(_GUID.fullmatch(text) or _HEX_GUID.fullmatch("".join(text.split()))))
+
+
+def _is_shell_rejection(issues, guids):
+    # The bridge echoes the original request spelling for each rejected object.
+    requested = set(guids)
+    if not all(_is_object_guid(guid) for guid in requested):
+        return False
+
+    rejected = set()
+    for issue in issues:
+        if not isinstance(issue, dict) or issue.get("reason") != _SHELL_REJECTION:
+            return False
+        guid, message = issue.get("guid"), issue.get("message")
+        if not isinstance(guid, str) or guid not in requested or guid in rejected:
+            return False
+        if not isinstance(message, str) or not message.strip():
+            return False
+        rejected.add(guid)
+    return True
 
 
 def register(mcp, context):
@@ -91,7 +123,7 @@ def register(mcp, context):
                                               floor_spec=floor, design=(design_basis, uls_combination, code),
                                               connections=connections, stability=stability, detail=detail,
                                               fabrication=fabrication, history=native_inputs)
-            if isinstance(result, str):          # hard error (explicit native request, or no bridge)
+            if isinstance(result, str):          # Native input/analysis error; do not switch engines.
                 return result
         if result is None:
             try:
@@ -197,33 +229,49 @@ def register(mcp, context):
         return {"imposed": imposed, "dead": dead}, None
 
 
-    def _model_unavailable(engine, message):
-        if engine == "native":
-            return json.dumps(error_payload(message)), None
-        return None, message + " Fell back to the Karamba route."
+    def _export_error(message):
+        return json.dumps({**error_payload(message), "execution_status": "failed"}), None
 
-    def _read_structure_model(guids, engine, *, timeout_message=None):
+    def _read_structure_model(guids, engine):
         """Export the line model or return the native route's error or fallback note."""
         try:
             model = json.loads(context._send_and_receive(
                 json.dumps({"type": "structure_model", "guids": guids, "strict_native": True}).encode('utf-8'), timeout=60.0))
         except ConnectionRefusedError:
-            return json.dumps(error_payload("Connection refused. Is the RhinoAlmondBridge plugin loaded in Rhino?")), None
+            return _export_error("Connection refused. Is the RhinoAlmondBridge plugin loaded in Rhino?")
+        except socket.timeout:
+            return _export_error("Exporting the structural model timed out.")
         except Exception as e:
-            if timeout_message is not None and isinstance(e, socket.timeout):
-                return _model_unavailable(engine, timeout_message)
-            return _model_unavailable(engine, f"The bridge could not export a structural model ({e}).")
-        if isinstance(model, dict) and model.get("error_code") == "invalid_structure_inputs":
-            if model.pop("can_fallback_to_karamba", False) is True and engine == "auto":
-                return _model_unavailable(engine, model["message"])
+            return _export_error(f"The bridge could not export a structural model ({e}).")
+        if not isinstance(model, dict):
+            return _export_error("The bridge returned an invalid structural model.")
+        if model.get("status") == "error" and model.get("error_code") == "invalid_structure_inputs":
+            message, issues = model.get("message"), model.get("invalid_objects")
+            if not isinstance(message, str) or not message.strip() or not isinstance(issues, list) or not issues:
+                return _export_error("The bridge returned an invalid structural input rejection.")
+            # Only a strict input rejection that confirms shell support permits a new analysis.
+            if model.pop("can_fallback_to_karamba", False) is True:
+                if not _is_shell_rejection(issues, guids):
+                    return _export_error("The bridge returned an invalid shell-only rejection.")
+                if engine == "auto":
+                    return None, message + " Fell back to the Karamba route."
+            # Preserve the public reason, including for mixed shell/non-shell rejections.
+            for issue in issues:
+                if isinstance(issue, dict) and issue.get("reason") == _SHELL_REJECTION:
+                    issue["reason"] = "unsupported"
             return json.dumps({**model, "execution_status": "failed"}), None
-        if not isinstance(model, dict) or model.get("status") != "ok" or "members" not in model:
-            return _model_unavailable(engine, "This bridge version cannot export structural models (update almondbridge).")
-        if model.get("strict_native") is not True:
-            error = error_payload("The bridge cannot verify all requested structural inputs (update almondbridge).")
-            return json.dumps({**error, "execution_status": "failed"}), None
+        if model.get("status") != "ok" or model.get("strict_native") is not True:
+            message = model.get("message") if model.get("status") == "error" else None
+            if not isinstance(message, str) or not message:
+                message = "The bridge cannot verify all requested structural inputs (update almondbridge)."
+            return _export_error(message)
         if model.get("shells"):
-            return _model_unavailable(engine, f"The model contains {model['shells']} shell element(s), which the native frame solver does not analyse.")
+            return _export_error("The bridge export contains shells without a confirmed shell-only rejection.")
+        members = model.get("members")
+        if not isinstance(members, list) or any(not isinstance(item, dict) for item in members):
+            return _export_error("The bridge returned invalid structural members.")
+        if not members:
+            return _export_error("No line members found for the given GUIDs.")
         return model, None
 
 
@@ -233,14 +281,10 @@ def register(mcp, context):
         """Native frame check on the bridge's exported line model.
 
         Returns (result_dict, None) when it ran, (None, note) to fall back to the Karamba
-        route with a note, or (json_error_string, None) when it must stop (explicit native
-        request that cannot run, or no bridge)."""
-        reply, note = _read_structure_model(
-            guids, engine, timeout_message="Exporting the structural model timed out.")
+        route after a confirmed shell-only rejection, or (json_error_string, None) when it must stop."""
+        reply, note = _read_structure_model(guids, engine)
         if not isinstance(reply, dict):
             return reply, note
-        if not reply["members"]:
-            return _model_unavailable(engine, "No line members found for the given GUIDs.")
         if history is not None:
             history.update(model=reply, floor_load_spec=floor_spec, asset_load_spec=None)
             if asset_spec is not None:
@@ -417,8 +461,7 @@ def register(mcp, context):
         model, note = _read_structure_model(guids, engine)
         if not isinstance(model, dict):
             return model, note
-        if not model["members"]:
-            return json.dumps(error_payload("No curve members found for the given GUIDs.")), None
+
         load, material = request["load_kn"], request["material"]
         inputs = dict(fixed_supports=request["fixed_rotations"], self_weight=request["self_weight"],
                       diameter_mm=request.get("beam_diameter_mm"), wall_mm=request.get("beam_wall_mm"),
@@ -447,18 +490,16 @@ def register(mcp, context):
             return json.dumps({**validation, "message": str(e), "mechanism_nodes": len(e.nodes)}), None
         except ValueError as e:
             return json.dumps(error_payload(str(e))), None
-        out = _present_native(request, result, span, validation)
-        if json.loads(out).get("status") == "error" and engine != "native":
-            return None, "This bridge version cannot draw native results (update almondbridge)."
-        return out, None
+        return _present_native(request, result, span, validation), None
 
 
     def _present_native(request, result, span, validation, *, run_id=None):
         draw, reports = structure_study.draw_message(request, result, span, validation)
+        view_review = reports["view_review"]
         report = {key: reports[key] for key in ("asset_loads", "floor_loads", "combinations", "connections",
                                                "stability", "buckling", "design_code") if reports[key] is not None}
-        report.update({key: validation[key] for key in ("status", "passed", "execution_status", "review_status",
-                                                        "checks", "counts") if key in validation})
+        report.update({key: view_review[key] for key in ("status", "passed", "execution_status", "review_status",
+                                                         "checks", "counts") if key in view_review})
         report["warnings"] = validation.get("warnings", result.get("warnings", []))
         for key in ("max_displacement_mm", "deflection_limit_mm"):
             if key in draw["result"]:
@@ -488,13 +529,17 @@ def register(mcp, context):
             parsed = None
         if not isinstance(parsed, dict):
             return json.dumps(error_payload("The bridge returned an invalid overlay response."))
-        if parsed.get("status") in DRAWN_STATES:
+        status = parsed.get("status")
+        if not isinstance(status, str) or not (status in DRAWN_STATES or status == "error"
+                                                or (status == "cleared" and draw.get("clear"))):
+            return json.dumps(error_payload("The bridge returned an invalid overlay response."))
+        if status in DRAWN_STATES:
             overlay_id = parsed.pop("overlay_id", None)
             if draw.get("expected_overlay_id") and draw["expected_overlay_id"] != overlay_id:
                 overlay = {}
                 return json.dumps(error_payload("The active overlay was replaced; show a result first.",
                                                 error_code="overlay_changed"))
-            parsed.setdefault("passed", None if parsed["status"] == "indicative" else parsed["status"] == "pass")
+            parsed.setdefault("passed", None if status == "indicative" else status == "pass")
             if report:
                 warnings = list(dict.fromkeys([*parsed.get("warnings", []), *report.get("warnings", [])]))
                 parsed.update(report, warnings=warnings)
@@ -504,7 +549,7 @@ def register(mcp, context):
                 for element in parsed.get("elements", []):
                     element.pop("max_displacement_mm", None)
             overlay = {"overlay_id": overlay_id, "report": report} if overlay_id else {}
-        elif parsed.get("status") == "cleared" or parsed.get("error_code") == "overlay_changed":
+        elif status == "cleared" or parsed.get("error_code") == "overlay_changed":
             overlay = {}
         return json.dumps(parsed)
 
@@ -523,8 +568,8 @@ def register(mcp, context):
             "",
             "`analysis_02-validate_structure tool` extracts the referenced Rhino geometry through the bridge.",
             "With `engine='auto'`, line/frame models use **native** — Almond's frame FEA.",
-            "Its confidence depends on the material and supported checks. Shell models or",
-            "unavailable native model export use the Karamba route. Explicit `engine='native'`",
+            "Its confidence depends on the material and supported checks. Explicit shell requests",
+            "or confirmed shell-only input rejections use the Karamba route. Explicit `engine='native'`",
             "requires native analysis; `engine='karamba'` selects the Karamba route directly.",
             "The Karamba route tries:",
             "",

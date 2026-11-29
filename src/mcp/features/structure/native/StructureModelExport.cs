@@ -105,7 +105,7 @@ namespace RhinoAlmondBridge
                             guid = i.ObjectId, reason = i.Reason, message = i.Message,
                         }),
                     });
-                    if (cond.InputIssues.All(i => i.CanFallbackToKaramba))
+                    if (cond.InputIssues.All(i => i.Reason == StructureInputIssue.UnsupportedShell))
                     {
                         error["can_fallback_to_karamba"] = true;
                     }

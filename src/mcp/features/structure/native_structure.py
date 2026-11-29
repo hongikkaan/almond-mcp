@@ -92,6 +92,7 @@ CONNECTIONS = ("rigid", "simple")
 RELEASES = ("rigid", "pinned", "pinned_start", "pinned_end")
 ANCHOR_SNAP_M = 0.05
 VALIDATION_STATIONS = 11
+BUCKLING_STATIONS = 13
 
 
 class InvalidInputs(ValueError):
@@ -447,6 +448,7 @@ def _label(factors: dict) -> str:
 PHI_0 = 1 / 200            # EN 1993-1-1 5.3.2(3) basic sway imperfection
 STABILITY_SUBDIVISION = 4   # elements per member for geometric stiffness (alpha_cr error ~0.05 %; 1 element: +22 %)
 ALPHA_CR_FIRST_ORDER = 10.0  # 5.2.1(3): first-order analysis suffices at or above this (elastic)
+ALPHA_CR_LIMIT = 1.0
 
 
 class InstabilityError(ValueError):
@@ -561,7 +563,7 @@ def _solve_design(frame, design_basis, uls, plastic=False, stations=11, stabilit
     for name, factors in ulss:
         alpha, _ = fs.critical_load_factor(asm, factors)
         report["alpha_cr"][name] = None if math.isinf(alpha) else round(alpha, 3)
-        if alpha <= 1.0:
+        if alpha <= ALPHA_CR_LIMIT:
             report["method"] = "unstable"
             raise InstabilityError(f"Instability: elastic critical load factor alpha_cr = {alpha:.2f} <= 1 under "
                                    f"{name}: the frame buckles before reaching the design loads.", report)
@@ -599,7 +601,7 @@ def _solve_design(frame, design_basis, uls, plastic=False, stations=11, stabilit
 
 
 class DesignAnalysis:
-    """One request's frame and solved states; validation/view retain their own station grids.
+    """One request's frame and solved states; deflection display reuses the validation grid.
 
     A buckling view deliberately uses a separate stability-off analysis. This object is
     never shared across requests, model edits, or changes to applied inputs.
@@ -662,7 +664,7 @@ class DesignAnalysis:
 
 def view_result(model: dict, load_kn: float = 10.0, material: str = "Steel", fixed_supports: bool = True,
                 self_weight: bool = True, diameter_mm=None, wall_mm=None, span_m: float | None = None,
-                stations: int = 13, asset_loads: dict | None = None,
+                stations: int | None = None, asset_loads: dict[str, object] | None = None,
                 floor_loads: dict | None = None, design_basis: str = "en1990",
                 uls: str | None = None, connections: str = "rigid", stability: str = "auto",
                 view: str = "deflection", design_code=None, fabrication: str = "cold_formed",
@@ -675,6 +677,8 @@ def view_result(model: dict, load_kn: float = 10.0, material: str = "Steel", fix
     want_mode = (view or "deflection").lower() == "buckling"
     if (view or "deflection").lower() not in ("deflection", "buckling"):
         raise ValueError("view must be 'deflection' or 'buckling'.")
+    if stations is None:
+        stations = BUCKLING_STATIONS if want_mode else VALIDATION_STATIONS
     analysis = None if want_mode else _analysis
     analysis = analysis or DesignAnalysis(model, load_kn, material, fixed_supports, self_weight,
         diameter_mm, wall_mm, asset_loads, floor_loads, design_basis, uls, connections,
@@ -691,7 +695,7 @@ def view_result(model: dict, load_kn: float = 10.0, material: str = "Steel", fix
         if math.isinf(alpha):
             raise ValueError("Nothing is in compression under " + name + ": there is no buckling mode to show.")
         res = fs.mode_result(asm, mode, stations=stations)
-        buckling = {"combination": name, "alpha_cr": round(alpha, 3)}
+        buckling = {"combination": name, "alpha_cr": float(alpha)}
     elements = []
     # a buckling mode has no magnitude: no utilization, coloured by shape (and its own, refined elements)
     utils = [None] * len(res.elements) if buckling else [round(u, 4) for u, _, _ in envelope]

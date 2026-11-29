@@ -4,12 +4,13 @@ import json
 
 from jsonschema import Draft202012Validator
 
-from bound_server_fixture import ANALYSIS_BEAM, EGRESS_EXIT
+from bound_server_fixture import ANALYSIS_BEAM, ANALYSIS_COLUMN, EGRESS_EXIT
 from render_tool_declarations import ROOT, open_stdio, stdio_parameters
 
 
 EGRESS = "analysis_05-check_egress"
 VALIDATE = "analysis_02-validate_structure"
+VISUALIZE = "analysis_03-visualize_structure"
 
 
 async def inspect_analysis(route, directory):
@@ -29,7 +30,7 @@ async def inspect_analysis(route, directory):
             connection = {"connection_id": bound.structured_content["connection_id"]}
 
         schemas = {tool.name: tool.output_schema["properties"]["result"]["contentSchema"]
-                   for tool in (await client.list_tools()).tools if tool.name in {EGRESS, VALIDATE}}
+                   for tool in (await client.list_tools()).tools if tool.name in {EGRESS, VALIDATE, VISUALIZE}}
         assert set(schemas[EGRESS]["properties"]["review_status"]["enum"]) == {
             "pass", "fail", "partial_pass", "unreviewed",
         }
@@ -69,7 +70,15 @@ async def inspect_analysis(route, directory):
                                 load_kn=1, material="Concrete", self_weight=False, stability="off")
         assert structural["execution_status"] == "completed" and structural["review_status"] == "partial_pass"
         assert {check["status"] for check in structural["checks"]} >= {"pass", "unreviewed"}
-        return partial, passed, failed, outside, invalid, {key: structural[key] for key in (
+        mode = await call(VISUALIZE, guids=[ANALYSIS_COLUMN], view="buckling", load_kn=10,
+                          material="Concrete", self_weight=False, stability="off")
+        assert (mode["execution_status"], mode["review_status"], mode["passed"]) == ("completed", "fail", False)
+        check = next(check for check in mode["checks"] if check["id"] == "buckling")
+        assert check["status"] == "fail" and check["value"] == mode["buckling"]["alpha_cr"] < check["limit"]
+        assert "max_displacement_mm" not in mode and "run_id" not in mode
+        not_drawn = await call(VISUALIZE, error=True, guids=[missing_id], view="buckling")
+        assert not_drawn["execution_status"] == "failed" and "run_id" not in not_drawn
+        return partial, passed, failed, outside, invalid, mode, not_drawn, {key: structural[key] for key in (
             "execution_status", "review_status", "checks", "counts", "results",
         )}
 

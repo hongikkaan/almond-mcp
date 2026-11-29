@@ -24,6 +24,7 @@ LAYOUT = {"id": "01020304-0000-0000-0000-000000000003", "name": "Sheet 01"}
 CAPTURE_SIZE = 128
 ANALYSIS_BEAM = "01020304-0000-0000-0000-000000000004"
 EGRESS_EXIT = "01020304-0000-0000-0000-000000000006"
+ANALYSIS_COLUMN = "01020304-0000-0000-0000-000000000007"
 HOLON_GROUP_ID = "01020304-0000-0000-0000-000000000004"
 ASSET_INSTANCE = "01020304-0000-0000-0000-000000000002"
 
@@ -55,17 +56,23 @@ def native_transport(model, token, session):
         operation = json.loads(request["payload"])
         match operation["type"]:
             case "structure_model":
+                column = operation["guids"] == [ANALYSIS_COLUMN]
                 invalid = [{"guid": guid, "reason": "missing", "message": "Fixture object not found."}
-                           for guid in operation["guids"] if guid != ANALYSIS_BEAM]
+                           for guid in operation["guids"] if guid != ANALYSIS_BEAM and not column]
                 if invalid and operation.get("strict_native"):
                     value = {"status": "error", "error_code": "invalid_structure_inputs",
                              "message": "Invalid structure inputs.", "invalid_objects": invalid}
                 else:
+                    guid, length, axis, width, height = ((ANALYSIS_COLUMN, 3, [0, 0, 3], 0.05, 0.05) if column
+                                                        else (ANALYSIS_BEAM, 2, [2, 0, 0], 0.3, 0.5))
                     value = {"status": "ok", "strict_native": True, "shells": 0, "tolerance_m": 0.001,
-                             "max_member_span_m": 2, "max_span_m": 2, "anchor_points": [[0, 0, 0]],
+                             "max_member_span_m": length, "max_span_m": length, "anchor_points": [[0, 0, 0]],
                              "input_object_count": 1, "member_count": 1,
-                             "members": [{"source_guids": [ANALYSIS_BEAM], "points": [[0, 0, 0], [2, 0, 0]],
-                                          "section": {"shape": "solid_rectangle", "width": 0.3, "height": 0.5}}]}
+                             "members": [{"source_guids": [guid], "points": [[0, 0, 0], axis],
+                                          "section": {"shape": "solid_rectangle", "width": width, "height": height}}]}
+            case "structure_draw":
+                assert operation["review_status"] == "fail" and operation["buckling_alpha"] < 1
+                value = {"status": "fail", "analysis_method": "native", "overlay_id": "fixture-buckling"}
             case "get_rhino_context":
                 value = {"status": "success", "capabilities": {
                     "view_capture": 1, "display_mode_menu": 1, "context_sections": 2, "face_edit_batch": 2,
