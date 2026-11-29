@@ -9,6 +9,7 @@ The launcher uses internal module names, not an upstream-supported port option.
 The existing sender wrapper adds connection/request identity in this process only.
 """
 from __future__ import annotations
+from almond_mcp.instruction_text import tool_instruction, read_instruction
 
 import argparse
 import asyncio
@@ -44,13 +45,13 @@ def main(argv: list[str] | None = None, *, validate_binding=None, configure=None
             raise RuntimeError(f"Package version mismatch: expected {args.expected_version}, got {installed}.")
     binding, locations = read_binding(args.session, args.token)
     if binding.get('storage_protocol') != STORAGE_PROTOCOL:
-        raise RuntimeError('This Rhino uses the previous storage protocol. Load the new host and reconnect before sharing a DB.')
+        raise RuntimeError(read_instruction(__file__, 'response-90'))
     verify_process(binding)
     if binding['port'] != args.port:
         raise RuntimeError('Port and selected project disagree.')
     db = Path(locations['state_db'])
     if args.state_db is not None and args.state_db.resolve() != db:
-        raise RuntimeError('Do not connect this model to another project database.')
+        raise RuntimeError(read_instruction(__file__, 'response-92'))
     with SharedStorageLease(locations['storage']), ExclusiveFile(Path(locations['session_dir']) / 'mcp.lock'):
         current, _ = read_binding(args.session, args.token)
         if current != binding:
@@ -65,66 +66,31 @@ def main(argv: list[str] | None = None, *, validate_binding=None, configure=None
 
 
 async def configure_project_context(mcp, args, binding, locations):
-    """Publish the bound output path before the model writes any Rhino script."""
-    from fastmcp.server.transforms.tool_transform import ToolTransform
-    from fastmcp.tools.tool_transform import ToolTransformConfig
-
-    script_tool = await mcp.get_tool('execute_rhino_script')
-    if script_tool is None:
-        raise RuntimeError('Almond execute_rhino_script is unavailable.')
+    """Register bound model and output path metadata for the current connection."""
     artifact_dir = locations['call_root']
-    csharp_dir = '@"' + artifact_dir.replace('"', '""') + '"'
-    guidance = (
-        'CURRENT ALMOND PROJECT AND FILE OUTPUTS\n'
-        f"Saved model: {locations['model_path']}\n"
-        f"Working directory: {locations['project_dir']}\n"
-        f"Scene database: {locations['state_db']}\n"
-        'The DB is shared by saved models in this directory. Use explicit scene IDs.\n'
-        f'Project artifact directory: {artifact_dir}\n'
-        'Before the first Rhino action, call project_info to check this binding. '
-        'Save task-local inventories, screenshots, diagnostic reports and temporary code '
-        'under the returned artifact_dir, using an explicit absolute path in both the '
-        'Rhino script and subsequent shell/image reads. '
-        f'C# example: System.IO.Path.Combine({csharp_dir}, "review.txt"). '
-        'Create a unique task subdirectory there before writing. Public report, export '
-        'and conditioning output arguments use a fresh call subdirectory when empty. '
-        'C# executes inside Rhino, whose existing process TEMP is separate from the '
-        'Codex/Python MCP TEMP. Path.GetTempPath(), relative paths, and hardcoded '
-        'AppData/Windows Temp paths do not select this project artifact directory. '
-        'An existing global scratch folder is not a reason to reuse it; if the project '
-        'directory is not writable, report the error instead of falling back elsewhere. '
-        'Explicit user input/export locations take precedence. Do not relocate existing '
-        'files or save the Rhino model merely to set an output path.'
-    )
-    mcp.instructions = ((mcp.instructions or '') + '\n\n' + guidance).strip()
-    # Metadata only: preserve the original tool's signature and execution body.
-    mcp.add_transform(ToolTransform({'execute_rhino_script': ToolTransformConfig(
-        description=((script_tool.description or '') + '\n\n' + guidance).strip())}))
 
     @mcp.tool()
+    @tool_instruction(__file__, 'project_info')
     def project_info() -> dict:
-        """Read the bound model, DB and artifact_dir before the first Rhino action.
-
-        Use artifact_dir as the explicit absolute base for task-local reports,
-        screenshots and temporary code, including C# executed inside Rhino and
-        shell/image reads. mcp_temp/effective_temp belong to Python; Rhino's original
-        TEMP (rhino_temp_at_attach) may differ and is not the project output path.
-        This is binding metadata, not a live active-document check. For a terminal
-        connection, use /exit, switch the saved document, then almond to reconnect.
-        """
         current, _ = read_binding(args.session, args.token)
         if current != binding:
-            raise RuntimeError('Connection changed. Exit Codex and reconnect with almond.')
+            raise RuntimeError(read_instruction(__file__, 'response-96'))
         verify_process(current)
         actual_temp = tempfile.gettempdir()
+        import almond_mcp
+        instruction_dir = Path(almond_mcp.__file__).parent
+        instructions = '\n\n'.join(
+            (instruction_dir / name).read_text(encoding='utf-8').strip()
+            for name in ('FUNDAMENTAL-INSTRUCTIONS.md', 'MODEL-CONTEXT-INSTRUCTIONS.md')
+        )
         return dict(**locations, slot=binding['label'], port=binding['port'], pid=binding['pid'],
                     artifact_dir=artifact_dir, effective_temp=actual_temp, mcp_temp=actual_temp,
+                    instructions=instructions,
                     rhino_temp_at_attach=binding.get('rhino_temp'),
                     working_directory=os.getcwd(), python_executable=sys.executable,
                     attachment=binding.get('attachment', 'external'), live_document_checked=False,
                     storage_protocol=STORAGE_PROTOCOL, storage_scope='model_directory',
-                    output_rule='Use artifact_dir explicitly in Rhino C# and shell file paths; '
-                                'do not infer it from Rhino TEMP or an old global scratch folder.')
+                    output_rule=read_instruction(__file__, 'response-97'))
 
 
 def serve(args, binding, locations, db, *, configure=None):
