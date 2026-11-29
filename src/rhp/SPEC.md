@@ -15,7 +15,7 @@
 | `tools/` | 빌드·패키징·설치·실행 파일 검증 도구 |
 | `AlmondRhino/` | AlmondRhino 출력 폴더. 구현은 [외부 연결기 모듈](../beyond/SPEC.md) 소유 |
 
-Bridge의 유일한 plugin entry가 패널 등록과 Terminal 종료를 담당한다. Engine과 AlmondRhino는 별도 assembly다. Engine은 호스트 프로젝트를 참조하지 않는다. Bridge는 MCP 소유 `features/<기능>/native`의 C# 도구 구현과 재료 정책을 링크하므로 해당 변경도 빌드 입력이다.
+Bridge의 유일한 plugin entry가 패널 등록과 Terminal 종료를 담당한다. Engine과 AlmondRhino는 별도 assembly다. Engine은 호스트 프로젝트를 참조하지 않는다. Bridge는 MCP 소유 `features/<기능>/native`의 C# 도구 구현, `src/mcp/rhino`의 공용 C# 소스와 재료 정책을 빌드 입력으로 사용한다. [GeometryJson.Point](../mcp/rhino/GeometryJson.cs)는 점의 세 좌표를 그대로 배열에 넣는다. 문서 관측에서 유한하지 않은 좌표를 `null`로 표시하는 처리는 `DocumentObservation`에 둔다.
 
 ## 실행·관찰
 
@@ -27,7 +27,8 @@ Bridge 로드는 패널과 기존 native handler/helper만 준비한다. 구형 
 
 `NativeBinding`이 두 호스트의 공통 binding 구성·소유자 확인 발행·무효화·문서 identity·native drain 이후 worker gate를 잡은 locator/lease 해제를 소유한다. Terminal의 PTY와 AlmondRhino의 discovery·worker·slot 수명은 각 호스트가 소유한다. 다른 token의 ready/locator 기록은 덮어쓰거나 삭제하지 않는다.
 
-Terminal과 AlmondRhino는 공용 `RuntimeEnvironment`로 고정 RHP 출력 위치에서 `../mcp/runtime`에 해당하는 실제 경로를 계산해 사용한다. 개발 워크트리로 일상 Rhino 등록을 변경하지 않는다.
+Terminal과 AlmondRhino는 모델 경로를 표시하고 비교할 때 Engine의 `SessionFiles.Canonical`과 `SessionFiles.Same`을 사용한다. 각 호스트는 연결할 문서의 저장 상태와 문서 식별번호를 확인한다.
+두 호스트는 공용 `RuntimeEnvironment`로 고정 RHP 출력 위치에서 `../mcp/runtime`에 해당하는 실제 경로를 계산해 사용한다. 개발 워크트리로 일상 Rhino 등록을 변경하지 않는다.
 
 Terminal의 shell·AlmondHost 수명은 패널과 독립적이다. Rhino 시작이나 패널 복원은 실행을 시작하지 않는다. `RhinoTerminal`의 `On`/`Off`는 표시 상태와 무관하게 실행을 제어하고 `PanelToggle`은 표시만 바꾼다. 패널 없는 실행도 출력 소비와 문서 확인을 유지하며, 최근 128 Ki 문자 출력을 보관해 새 패널에 재생한다.
 패널 오른쪽 위 almond/resume 버튼은 기존 터미널 입력 경로로 명령과 Enter를 보낸다.
@@ -66,4 +67,4 @@ Bridge 일상 빌드와 Yak 빌드는 같은 컴파일·archive·라이선스 �
 
 현재 오프라인 fixture는 Bridge·연결 RHP의 실제 시작, 배포 명령 목록, 일상 worker와 배포 RHP의 라이브러리 캐시 일치를 검증하지 않는다. managed helper 검사는 Rhino 프로세스를 실행하거나 연결하지 않는다.
 
-Rhino의 지연 로드는 `LoadMode`와 `CommandList` 등록에 의존한다. 설치 스크립트는 바꿀 값을 계획하고 기존 키를 내보낸 다음 경로·로드 모드·명령을 적용한다. 쓰기나 최종 검증에 실패하면 이 실행이 수정한 값만 원복하며 이미 바뀐 다른 값은 보존한다. `-VerifyOnly`는 경로, 이름, DWORD 로드 모드, 명령 캐시를 대조한다. 오프라인 테스트는 대역 레지스트리로 반복 적용, 쓰기 실패 복구와 사용자 값 보존을 검증한다.
+Rhino의 지연 로드는 `LoadMode`와 `CommandList` 등록에 의존한다. 설치 스크립트는 바꿀 값을 계획하고 기존 키를 내보낸 다음 경로·로드 모드·명령을 적용한다. 명령 캐시에서는 등록 목록에 지정한 폐기 값만 제거한다. 쓰기나 최종 검증에 실패하면 이 실행이 수정한 값만 원복하며 이미 바뀐 다른 값은 보존한다. `-VerifyOnly`는 경로, 이름, DWORD 로드 모드, 현행 명령값과 폐기 값의 잔존 여부를 검사한다. 오프라인 테스트는 대역 레지스트리로 반복 적용, 쓰기 실패 복구와 사용자 값 보존을 검증한다.

@@ -3,13 +3,13 @@
 beyond는 외부 Codex와 로컬 stdio MCP 클라이언트의 직접 연결을 제공하며 AlmondRhino 플러그인을 소유한다.
 [루트 작업 지침](../../AGENTS.md)과 [공통 경계](../../SPEC.md)를 함께 따른다.
 
-직접 연결의 진입점은 `src/beyond/codex_host.py`이며 `external_host.py`의 stdio 연결기와 worker를 사용한다. 기존 직접 연결 설정의 `src/cos/codex_host.py`는 이 진입점으로 전달한다.
-`client_config.py`는 일상 설치의 설정을 생성하고 명시적으로 요청할 때만 Codex 설정에 `rhino` 항목을 추가한다. 기존 직접 연결 설정과 다른 MCP 항목의 사용자 설정을 보존한다.
+직접 연결의 진입점은 `src/beyond/codex_host.py`이며 `external_host.py`의 stdio 연결기와 worker를 사용한다.
+`client_config.py`는 기본 실행에서 설정을 출력한다. `--install-codex`는 지정한 Codex 설정 파일에 `rhino`를 등록한다. 같은 일상 설치에서 생성한 이전 주소와 중복 등록은 현행 `rhino` 하나로 합치고, 사용자 설정과 충돌하면 쓰기 전에 중단한다. 기존 파일을 바꿀 때만 원본을 백업하며, 이미 현행 등록이면 재실행해도 파일과 백업이 그대로다. 실행·종료 기록의 이전은 [배포 절차](EXTERNAL_CLIENTS.md#기존-설치-전환)에서 별도로 처리한다.
 공개 호출명은 `context_04-get_project_info`, `connect_02-session`, `connect_03-start_session`처럼 `<category>_<NN>-<name>` 형식이며 이전 이름의 alias를 공개하지 않는다. 클라이언트가 붙이는 서버 namespace는 도구 schema와 별개다.
 등록·initialize·tools/list는 catalog만 제공하며 broker·worker· Rhino·모델 DB 연결이나 소유권 잠금을 준비하지 않는다. stdio 통신을 위한 클라이언트별 최소 Python 프로세스는 필요하다. 모델링 준비는 명시적 connect_02-session tool/connect_03-start_session tool 호출에서 한다.
 사용 방법과 동시 연결 제한은 [외부 클라이언트 안내](EXTERNAL_CLIENTS.md)에 둔다.
 
-Rhino 연결 명령은 `almondconnect`·`almonddisconnect`다. 기존 `AlmondCOS`와 `AlmondCOSDisconnect` 명령/별칭은 등록하지 않는다. 플러그인 GUID는 유지하고, 이전 AlmondCOS의 이름과 파일 경로는 AlmondRhino로 이전한다.
+Rhino 연결 명령은 `almondconnect`·`almonddisconnect`다. AlmondRhino의 플러그인 GUID는 `39eb74f6-8283-4e43-bf26-f0106d891b75`다.
 connect_02-session tool는 discovery host를 재사용하고 connect_04-disconnect tool는 기존 native drain·worker 종료 확인을 거쳐 연결만 해제한다. Rhino 문서는 유지한다.
 `connect_05-close_session` tool은 연결된 문서의 변경 여부를 조회하고 공식 RhinoCode `_Save`로 기존 파일명에 저장한다. 저장 완료·동일 문서의 저장 상태를 확인한 뒤 `_-Exit`로 정상 종료한다. 요청 ID별 OS 잠금·보관 결과·대상별 진행 기록으로 재호출과 호스트 재시작의 중복 저장·종료를 막는다. 종료 직전 guard와 실제 프로세스 종료·worker 종료·lease 해제를 구분해 입증한다. 상세 절차는 [연결 계약](../mcp/runtime/CONNECTION-SPEC.md)에 둔다.
 
@@ -22,7 +22,7 @@ connect_02-session tool는 discovery host를 재사용하고 connect_04-disconne
 | `external_host.py`의 서버 설명 | 건축설계·모델링·도면·연결 관리 역할을 담은 공통 소개 |
 | `session_start.py` | 명시적 요청으로 새 Rhino를 열고 해당 프로세스의 외부 연결 광고 확인 |
 | `execution_invocation.py` | 선택된 연결의 호출 예약·취소·첫 응답 대기·완료 복구. 연결 탐색·attach·detach는 Broker가 소유 |
-| `session_close.py`, `session_close_guard.py.txt` | 저장 확인·문서 변경 방지·정상 종료·보관 결과 조회. 일반 실행 receipt와 종료 프로세스 근거를 구분 |
+| `session_close.py`, `session_close_guard.py.txt` | 저장·종료 순서와 보관 결과 조회를 관리한다. 연결 잠금 안에서 `ExecutionInvocations`로 저장을 실행하거나 이전 저장 결과를 회수하고, 종료는 별도 프로세스 근거로 확인한다. |
 | `detached_process.py` | 새 프로세스를 suspended 상태로 생성하고 모든 Windows Job 밖임을 확인한 뒤 실행 |
 | `runtime.py`, `build_catalog.py` | 시작 시 MCP에서 읽은 공통 schema의 lockfile 버전·source fingerprint·worker schema 검사 |
 | `data/tool_catalog.json` | `build_catalog.py`로 만드는 Git 추적 제외 개발용 export. 런타임은 현재 소스에서 schema를 생성함 |
