@@ -14,6 +14,10 @@
 
 `mcp__rhino__`는 예시 연결 이름이며 실제 공개 도구명은 각 제목에 표시합니다. `CallToolResult<T>`의 `T`는 MCP의 구조화된 출력입니다. `result: string`이면 JSON 문자열 wrapper이며, 공개 `contentSchema`가 있는 경우 별도의 `DecodedResult`로 내부 결과를 함께 표시합니다. 이미지·텍스트 content 블록과 오류 여부 등 MCP envelope는 이 타입 밖에 있습니다.
 
+## 적용 범위
+
+이 목록은 외부 연결기 beyond·CoS의 공개 계약을 다룹니다. RhinoTerminal과 관리 실행기의 문서 전용 `rhino_session`은 [연결 경로 사양](src/mcp/runtime/CONNECTION-SPEC.md)을, 독립 Python MCP는 [MCP 사양](src/mcp/SPEC.md)을 따릅니다. [Almond Project Dashboard](src/mcp/runtime/dashboard/README.md)는 로컬 HTTP로 기존 SQLite를 읽는 화면이며, 이번 `tools/list`에서 Dashboard 도구는 등록되지 않았습니다.
+
 ## 공통 안내와 실행 결과
 
 - `BASIC-INSTRUCTIONS.md`와 `design_judgment.md` 본문은 공용 `modeling_guidance.py`를 통해 `initialize.instructions`에 전달됩니다. 개별 도구 description이나 `serverInfo.description`에 본문을 붙이는 방식이 아닙니다. `context_01-get_policy` tool은 정책을 명시적으로 조회하는 경로이며 기본 정책은 BASIC입니다. 클라이언트가 초기 instructions를 모델에게 표시·준수하게 하는 것까지 서버가 강제하지는 않습니다.
