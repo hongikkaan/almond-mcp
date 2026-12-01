@@ -245,7 +245,7 @@ Plan별 .almond/produced/YYMMDD_name 폴더는 재사용하며 plan_09-rename_ar
 
 ## 모델링 안내 전달
 
-`tools/list`에서 해당 연결에 공개된 도구의 설명과 입력·출력 스키마를 조회한다. `context_01-get_policy` tool의 기본값 `basic`은 공통 도구명과 `available_policies`를 반환한다. `metadata`는 객체 메타데이터 키·저장·조회 규칙, `rhinocode`는 코드·명령 실행 지침, `rhino_scripting`은 내장 스크립팅 본문과 참고자료를 제공한다.
+`tools/list`에서 해당 연결에 공개된 도구의 설명과 입력·출력 스키마를 조회한다. `context_01-get_policy` tool의 기본값 `basic`은 공통 도구명과 `available_policies`를 반환한다. `metadata`는 메타데이터 키·저장 위치·값 형식, `rhinocode`는 코드·명령 실행 지침, `rhino_scripting`은 내장 스크립팅 본문과 참고자료를 제공한다.
 
 RhinoTerminal과 별도 창의 문서 전용 세션, beyond 외부 host는 `initialize.instructions`로 서버 소개, 기술 참고 자료 조회 방법과 `guide_version`을 전달한다. 런타임은 설계 지침 파일이나 별도 설치 스킬을 읽지 않는다.
 

@@ -10,11 +10,11 @@ from almond_mcp.tool_declarations import declaration_sources, inspect_declaratio
 PACKAGE = Path(__file__).resolve().parent
 BASIC_REFERENCE = Path(__file__).resolve()
 SCRIPTING_SKILL = PACKAGE / "features/modeling/rhino3d-scripts"
-METADATA_POLICY = PACKAGE / "metadata_policy.json"
+METADATA_LIBRARY = PACKAGE / "metadata_library.json"
 RHINOCODE_POLICY = PACKAGE / "RHINOCODE-INSTRUCTIONS.md"
 POLICIES = {
     "basic": ("공개 도구 목록과 참고 자료 종류", None),
-    "metadata": ("Rhino 객체 메타데이터 키·저장·조회 규칙", METADATA_POLICY),
+    "metadata": ("Rhino 메타데이터 키·저장 위치·값 형식", None),
     "rhino_scripting": ("Rhino 스크립트 작성과 API 참고 자료", None),
     "rhinocode": ("RhinoCode 코드·Rhino 커맨드 실행과 결과 확인", RHINOCODE_POLICY),
 }
@@ -28,6 +28,10 @@ def _read_content(path: Path, *, captured_bytes: bytes | None = None) -> bytes:
 
 def content_digest(path: Path, *, captured_bytes: bytes | None = None) -> str:
     return hashlib.sha256(_read_content(path, captured_bytes=captured_bytes)).hexdigest()
+
+
+def _source_ref(path: Path, digest: str) -> dict:
+    return {"path": "src/mcp/" + path.relative_to(PACKAGE).as_posix(), "sha256": digest}
 
 
 def _tool_sources() -> tuple[Path, ...]:
@@ -55,7 +59,7 @@ def _snapshot() -> dict:
     digests = {path: hashlib.sha256(content).hexdigest() for path, content in raw.items()}
 
     def reference(path: Path) -> dict:
-        return {"path": "src/mcp/" + path.relative_to(PACKAGE).as_posix(), "sha256": digests[path]}
+        return _source_ref(path, digests[path])
 
     tools = inspect_declarations(tool_sources, captured_bytes=raw)
     skill_files = [SCRIPTING_SKILL / "INTEGRATION.md", SCRIPTING_SKILL / "SKILL.md",
@@ -68,7 +72,6 @@ def _snapshot() -> dict:
     }
     payloads["basic"] = {"available_policies": {name: description for name, (description, _) in POLICIES.items()},
                          "tools": sorted(declaration.name for declaration in tools)}
-    payloads["metadata"] = {"policy": json.loads(raw[METADATA_POLICY]), "source_refs": [reference(METADATA_POLICY)]}
     payloads["rhino_scripting"] = {"scripting_skill": scripting_skill}
     if inventory != source_files() or any(_read_content(path) != content for path, content in raw.items()):
         raise RuntimeError("Guide source changed while reading; start a new session.")
@@ -85,7 +88,7 @@ def startup_instructions() -> str:
     snapshot = _snapshot()
     return ("Almond inspects and edits Rhino architecture and drawings. "
             "Use tools/list to see the tools available on this connection. "
-            'Use context_01-get_policy tool for technical references (policy="metadata" for object keys, storage and lookup). '
+            'Use context_01-get_policy tool for technical references (policy="metadata" for metadata keys, storage and value types). '
             f'guide_version={snapshot["guide_version"]}')
 
 
@@ -93,5 +96,12 @@ def read_policy(policy: str = "basic") -> dict:
     if not isinstance(policy, str) or policy not in POLICIES:
         raise ValueError(f"policy must be one of {', '.join(POLICIES)}.")
     snapshot = _snapshot()
-    return {"guide_version": snapshot["guide_version"], "selected_policy": policy,
-            **deepcopy(snapshot["payloads"][policy])}
+    response = {"guide_version": snapshot["guide_version"], "selected_policy": policy}
+
+    # Read the reference on request so its contents stay outside the startup snapshot.
+    if policy == "metadata":
+        raw = _read_content(METADATA_LIBRARY)
+        source = _source_ref(METADATA_LIBRARY, hashlib.sha256(raw).hexdigest())
+        return {**response, "policy": json.loads(raw), "source_refs": [source]}
+
+    return {**response, **deepcopy(snapshot["payloads"][policy])}

@@ -23,10 +23,11 @@ def test_installed_wheel_policy(tmp_path):
     subprocess.run(["uv", "pip", "install", "--offline", "--no-deps", "--target", str(installed), str(wheel)],
                    cwd=tmp_path, env=env, check=True, timeout=60)
     package = installed / "almond_mcp"
+    metadata = package / "metadata_library.json"
     scripts = package / "features/modeling/rhino3d-scripts"
     script_files = [scripts / "INTEGRATION.md", scripts / "SKILL.md", *sorted((scripts / "references").glob("*.md"))]
     policy_files = {
-        "metadata": [package / "metadata_policy.json"],
+        "metadata": [metadata],
         "rhino_scripting": script_files,
         "rhinocode": [package / "RHINOCODE-INSTRUCTIONS.md"],
     }
@@ -49,6 +50,10 @@ raise SystemExit(entry.load()())
     params = StdioServerParameters(command=sys.executable, args=["-I", "-B", "-X", "utf8", "-c", launcher,
                                                                 str(installed), "serve"], cwd=tmp_path, env=env)
 
+    # Startup and the basic guide work without the advisory document.
+    metadata_bytes = metadata.read_bytes()
+    metadata.unlink()
+
     async def inspect():
         async with open_stdio(params) as (client, initialized):
             assert initialized.instructions is None
@@ -63,6 +68,7 @@ raise SystemExit(entry.load()())
             assert set(guide["tools"]) == tools.keys()
             assert "context_04-get_project_info" not in tools
 
+            metadata.write_bytes(metadata_bytes)
             for policy, files in policy_files.items():
                 result = await client.call_tool(name, {"policy": policy})
                 assert not result.is_error, result.content
@@ -78,7 +84,6 @@ raise SystemExit(entry.load()())
                 }
                 if policy == "metadata":
                     assert value["policy"] == json.loads(next(iter(expected.values())))
-                    assert value["policy"]["public_object_keys"]
                 elif policy == "rhino_scripting":
                     assert set(value) == {"selected_policy", "guide_version", "scripting_skill"}
                     assert {source["path"]: source["text"] for source in sources} == expected

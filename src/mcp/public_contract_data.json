@@ -1,5 +1,5 @@
 {
-  "source_sha256": "7e1bba960fecb788846ed2068cfd1d12c8598915db000304601e4a29be670511",
+  "source_sha256": "face51c3a9aa4bfb453b3bebbd50ce50f44665e5b0462bcbddf371d6f1b11768",
   "tools": {
     "connect_01-list_up": {
       "description": "열린 Rhino 문서와 연결 상태를 조회한다. available이면 host_id와 model_path로 connect_02-session tool에 연결을 요청한다. ready이면 connection_id로 바로 작업한다.",
@@ -125,7 +125,7 @@
       "wrapped": false
     },
     "context_01-get_policy": {
-      "description": "Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 자료 목록, `metadata`는 객체 메타데이터 키·저장·조회 규칙, `rhino_scripting`은 스크립팅 문서, `rhinocode`는 실행 지침이다.",
+      "description": "Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 자료 목록, `metadata`는 메타데이터 키·저장 위치·값 형식, `rhino_scripting`은 스크립팅 문서, `rhinocode`는 실행 지침이다.",
       "input_schema": {
         "type": "object",
         "properties": {"policy": {"type":"string","enum":["basic","metadata","rhino_scripting","rhinocode"]}},

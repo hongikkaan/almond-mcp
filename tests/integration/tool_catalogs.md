@@ -2,8 +2,8 @@
 
 beyond와 RhinoTerminal의 `tools/list`에서 읽은 설명과 입출력 스키마다. 공통 값은 한 번만 표시한다. 각 해시는 도구를 이름순으로 정렬하고 객체 키를 정렬한 뒤, 공백과 유니코드 이스케이프 없이 UTF-8 JSON으로 직렬화한 전체 배열에서 계산한다.
 
-- beyond 도구 74개, 선언 SHA-256 `0052f0ed5a9e7ab31eef4d8b7eba6f832a238ea10beab9031d366eafec8bf8a4`
-- RhinoTerminal 도구 69개, 선언 SHA-256 `df6791eb4aba2d1a3e8de587aafb9d81b48d59848ea855c069bf0a78faa20434`
+- beyond 도구 74개, 선언 SHA-256 `4ea0284acae62b8a4b6869485ea2a4cf41e06ecc9b53b629ecab5648e6db26fc`
+- RhinoTerminal 도구 69개, 선언 SHA-256 `d5525ec2dabd8a7ad2a2ae4d4af1462bcfea994b2f58161a7f9c3a7ed9fd7d4a`
 
 ### 1. analysis_01-list_design_codes
 
@@ -4829,7 +4829,7 @@ Rhino 문서를 저장한 뒤 해당 Rhino 창을 닫는다. 같은 connection_i
 **beyond · RhinoTerminal**
 
 ```txt
-Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 자료 목록, `metadata`는 객체 메타데이터 키·저장·조회 규칙, `rhino_scripting`은 스크립팅 문서, `rhinocode`는 실행 지침이다.
+Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 자료 목록, `metadata`는 메타데이터 키·저장 위치·값 형식, `rhino_scripting`은 스크립팅 문서, `rhinocode`는 실행 지침이다.
 ```
 
 <details><summary>beyond · RhinoTerminal 입력 스키마</summary>

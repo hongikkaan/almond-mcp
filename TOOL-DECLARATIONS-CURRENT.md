@@ -101,7 +101,7 @@ declare const tools: {
 
 ### context_01-get_policy
 
-Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 자료 목록, `metadata`는 객체 메타데이터 키·저장·조회 규칙, `rhino_scripting`은 스크립팅 문서, `rhinocode`는 실행 지침이다.
+Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 자료 목록, `metadata`는 메타데이터 키·저장 위치·값 형식, `rhino_scripting`은 스크립팅 문서, `rhinocode`는 실행 지침이다.
 
 ```ts
 type PolicyName = "basic" | "metadata" | "rhino_scripting" | "rhinocode";

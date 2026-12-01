@@ -53,7 +53,7 @@ path = "src/mcp/__init__.py"
 only-include = ["src/mcp"]
 include = [
     "src/mcp/*.py", "src/mcp/*-explain.md", "src/mcp/RHINOCODE-INSTRUCTIONS.md",
-    "src/mcp/metadata_policy.json", "src/mcp/public_contract_data.json", "src/mcp/profiles/**",
+    "src/mcp/metadata_library.json", "src/mcp/public_contract_data.json", "src/mcp/profiles/**",
     "src/mcp/features/**", "src/mcp/rhino/**",
 ]
 sources = {"src/mcp" = "almond_mcp"}
