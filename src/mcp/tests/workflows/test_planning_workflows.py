@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 from fastmcp import FastMCP
 
+from almond_mcp.features.components import tools as component_tools
 from almond_mcp.features.planning.tools import register
 from almond_mcp.retrieval_store import AlmondStore
 
@@ -88,6 +89,63 @@ def test_phase_edit_is_atomic(tmp_path, call_tool):
     assert row["file_name"] == saved["phase"]["file_name"]
     assert row["created_at"] and row["updated_at"]
     assert len(AlmondStore(database).list_project_files()["files"]) == 3
+
+
+def test_saved_plan_holon_lookup(tmp_path, monkeypatch, call_tool):
+    database = tmp_path / "project.sqlite3"
+    object_id = "00000000-0000-0000-0000-000000000001"
+    group_id = "00000000-0000-0000-0000-000000000002"
+    monkeypatch.setenv("ALMOND_MODEL_PATH", str(tmp_path / "Entrance.3dm"))
+    store = AlmondStore(database)
+    scene_id = store.create_scene("Entrance")["scene_id"]
+    server = planning_server(database)
+
+    def bridge(raw):
+        request = json.loads(raw)
+        if request["type"] == "get_rhino_context":
+            return json.dumps({"status": "success", "capabilities": {
+                "design_components": 1, "component_registry": 2, "component_scene_membership": 1,
+            }})
+
+        if request["action"] == "change_membership":
+            assert request["operation"] == "add" and request["scene_id"] == scene_id
+            return json.dumps({**request, "status": "success", "model_path": request["expected_model_path"],
+                               "scene_ids": [scene_id], "changed": True, "mutation_applied": True})
+
+        assert request["action"] == "upsert"
+        return json.dumps({"status": "success", "component": {
+            **request, "model_path": request["expected_model_path"], "complete": True,
+            "rhino_group_id": group_id, "scene_ids": [],
+            "objects": [{"rhino_guid": object_id, "component_id": request["component_id"],
+                         "object_type": "Brep", "bounds_mm": [0, 0, 0, 10, 10, 10]}],
+        }})
+
+    component_tools.register(server, SimpleNamespace(_send_and_receive=bridge, retrieval_store=store))
+    _, holon = call_tool(server, "scene_13-upsert_holon", name="Canopy", object_ids=[object_id])
+    assert holon["status"] == "success", holon
+    holon_id = holon["holon"]["holon_id"]
+    _, linked = call_tool(server, "scene_14-change_holon_membership", scene_id=scene_id,
+                          holon_id=holon_id, operation="add")
+    assert linked["status"] == "success" and linked["changed"], linked
+    _, created = call_tool(server, CREATE, request={
+        "target": "plan", "scope": "inspection", "title": "Entrance review", "goal": "Review canopy",
+        "scene_ids": [scene_id], "holon_ids": [holon_id],
+    })
+
+    def reject_native(_raw):
+        raise AssertionError("Saved Plan and Holon lookup should use the stored data.")
+
+    reopened = planning_server(database)
+    component_tools.register(reopened, SimpleNamespace(
+        _send_and_receive=reject_native, retrieval_store=AlmondStore(database),
+    ))
+    _, plan = call_tool(reopened, GET, request={
+        "target": "plan", "plan_id": created["plan"]["plan_id"], "include_details": True,
+    })
+    assert plan["plan"]["scene_ids"] == [scene_id]
+    assert plan["plan"]["holon_ids"] == [holon_id]
+    _, details = call_tool(reopened, "scene_05-get_holon", holon_id=plan["plan"]["holon_ids"][0])
+    assert details["holon"]["name"] == "Canopy"
 
 
 def test_lost_step_cleanup_reply(tmp_path, monkeypatch, call_tool):

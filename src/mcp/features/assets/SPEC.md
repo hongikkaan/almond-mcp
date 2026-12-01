@@ -1,6 +1,6 @@
 # 자산 검색·배치·도면·출처
 
-Rhino 패널 조작은 [패널 사용법](guides/rhino-archive-quickstart.md), MCP 도구 입력은 [자산 도구 선언](tools.py)을 따른다. 아래는 라이브러리·등록·배치·파생 도면·출처의 계약이다.
+Rhino 패널 조작은 [패널 사용법](guides/rhino-archive-quickstart.md), MCP 도구 입출력은 [자산 도구 선언](../../../../TOOL-DECLARATIONS-CURRENT.md#asset)을 따른다. 아래는 라이브러리·등록·배치·파생 도면·출처의 계약이다.
 
 ## 라이브러리 탐색
 
@@ -22,7 +22,7 @@ Rhino에서는 `Almond` 또는 `AlmondLibraryBrowser`를 연다. Python만으로
 실행 환경의 `RHINO_MCP_*_DIR`이 저장소 경로보다 우선한다. 파일이나 manifest를 변경한 뒤 Rhino 패널은 Reload로 현재 목록을 다시 읽고 Python standalone archive는 재시작한다. 현재 등록 목록 조회에는 설치된 Almond Python 환경이 필요하며 MCP 연결은 필요 없다. 검색은 이름·ID·분류·태그·drawing role을 사용하며 즐겨찾기는 브라우저 localStorage에 남는다. HTTP 서버는 loopback에 바인딩하고 Host 검사와 파일 allowlist를 사용한다. 업로드나 임의 파일 탐색 기능은 없다.
 
 - `asset_00-search_list` tool은 빈 검색어로 전체 목록을 조회한다. 정확한 ID는 해당 자산으로 범위를 좁히며, 일반 검색은 ID·이름·분류·태그·도면 역할 등의 메타데이터에서 모든 검색어를 찾는다. 이름·ID의 검색어 일치를 우선하며 동점은 ID 순이다. `category`, `asset_dimension`(`2d`, `3d`, `all`), 최대 폭·깊이·높이(mm) 필터를 함께 쓸 수 있다. 최대 치수를 설정한 축은 확인 가능한 등록 치수만 비교한다.
-- 원본 3D가 아직 변환되지 않았거나 2D 도면이 파생된 모델의 `asset_dimension`은 `3d`다. 결과에는 등록 치수, 모델·도면 상태, 후속 도구가 해당하는 경우 표시된다. `next_offset`이 있으면 같은 조건과 해당 offset으로 다음 페이지를 조회한다. 상세 정보와 경로는 `asset_01-get` tool에서 조회한다.
+- 원본 3D가 아직 변환되지 않았거나 2D 도면이 파생된 모델의 `asset_dimension`은 `3d`다. 검색 결과의 각 행은 `name`, `category`, `volume_m3`를 담는다. `next_offset`이 있으면 같은 조건과 해당 offset으로 다음 페이지를 조회한다. `next_step_guide`에 따라 전체 이름을 `asset_01-get` tool에 전달하면 상세 정보를 확인할 수 있다.
 - `almond://repository/{asset_id}`: 출처·표현·로컬 경로를 포함한 MCP record.
 - `/api/catalogue`, `/api/assets/{asset_id}.json`: HTTP 목록과 개별 record. 공개 provenance·metadata에서 절대 로컬 경로를 제외하며, 명시적 MCP file handle과 native 내부 snapshot allowlist에서만 제공한다. 내보낸 목록은 모델 파일 묶음이 아니다.
 
@@ -36,9 +36,13 @@ Imported와 Generated 모델은 같은 ID 공간에서 조회·등록·배치한
 
 `asset_02-place` tool과 `diagram_03-place` tool은 각 라이브러리에서 파일을 선택한 뒤 같은 Bridge 블록 배치 요청을 사용한다. 모델 자산은 원본 출처·일치 상태·해시를 함께 전달한다. 3D 자산 배치에는 `floor`가 필수이며 `""`도 허용한다. 배치 전에 Bridge의 linked 배치와 인스턴스 층 저장 지원을 확인하고, 배치 인스턴스 속성의 UserDictionary에 `Floor`를 기록한다. 2D 자산과 Diagram 배치는 층 입력 없이 호출한다. 배치 응답의 `requires_reconciliation=true`는 Rhino 문서 상태 확인이 필요함을 뜻한다. 여러 단계로 가져온 작업은 이미 관찰한 객체 GUID와 후속 실패를 함께 반환한다.
 
+`asset_02-place` tool은 성공 시 `status: "executed"`와 배치한 Rhino 객체의 `rhino_guid`를 반환한다. 공유 블록 정의를 갱신한 경우 영향을 받은 기존 인스턴스 수를 확인할 수 있다. PAT 해치 패턴을 요청하면 문서 변경 전에 `asset_requires_hatch_import`를 반환한다. 같은 ID를 `drawing_04-import_hatches` tool에 전달해 가져온다.
+
 3DM이 아닌 외부 모델은 Rhino에서 가져와 3DM으로 저장한 후 `asset_04-register` tool로 등록한다. 이미 완료된 자산 준비 작업은 `preparation_job`으로 연결할 수 있다. 등록 시 작업의 최종 3DM 해시·이름·ID를 검토 기록과 대조한다.
 
-`asset_04-register` tool은 완성한 3DM, 이름, 자산 ID를 받는다. 분류·태그·설명은 선택 항목이다. 등록과 갱신은 작업 사본에서 레이어 재질을 객체에 직접 지정하고 기존 객체 재질을 유지한다. 모델 객체와 블록 구성원을 `ASSETS::3D`로 모은 뒤 등록본을 다시 열어 표시 상태와 블록 소속을 대조한다. 등록에 사용한 작업용 3DM과 열린 Rhino 문서는 그대로 둔다.
+`asset_04-register` tool은 완성한 3DM, 이름, 자산 ID, 비어 있지 않은 분류를 받는다. 태그와 설명은 선택 항목이다. 입력 도움말에서 기존 분류를 확인할 수 있다. 대소문자만 다른 분류는 기존 표기를 사용하며, 새 분류는 발행 후 도움말에 나타난다. 같은 ID를 바꾸려면 `replace_existing=true`를 지정한다.
+
+입력 파일을 준비할 때 Python `rhino3dm`으로 포함할 부재를 표시한 3DM을 저장하고 다시 열어 검토할 수 있다. 등록과 갱신은 입력한 3DM의 표시 상태를 보존한다. 작업 사본에서 레이어 재질을 객체에 직접 지정하고 기존 객체 재질을 유지한다. 모델 객체와 블록 구성원을 `ASSETS::3D`로 모은 뒤 등록본을 다시 열어 표시 상태와 블록 소속을 대조한다. 등록에 사용한 작업용 3DM과 열린 Rhino 문서는 그대로 둔다.
 
 등록과 갱신에는 `drawing_asset_extract` 버전 4 이상을 제공하는 Bridge가 필요하다. 이전 버전이 로드돼 있으면 모델 추출이나 발행 전에 중단한다. 검사 대상은 기본 모델 표시, 3DM에 저장된 일반 뷰와 Named View, 객체의 `ViewportId`다. 객체·부모 레이어의 가시성과 공유 블록 정의·개별 배치의 표시 차이를 유지한다. 파일에 남아 있지 않은 뷰 ID는 검사 대상에서 제외한다. 하나의 레이어로 옮기면 뷰별 표시가 충돌하거나 객체 잠금을 풀어야 하는 경우 이유를 반환하고 발행을 중단한다. 치수와 평면 실루엣은 숨긴 형상을 포함한 전체 모델에서 추출한다.
 
@@ -52,9 +56,11 @@ File3dm에서 형상·중첩 변환을 읽어 mm 단위 triangle/bounds를 측�
 
 발행 후에는 이전 원본을 열고 있던 편집기가 나중에 쓴 내용도 남도록 `held-source.3dm`을 유지한다. 원래 모델로 복구할 때에도 밀려난 파일을 `held-rollback.3dm`에 보존한다. `asset_publication_unconfirmed`가 반환되면 재시도 전에 메시지의 리비전 경로를 확인한다. 프로세스가 교체 중 종료됐다면 연결 경로, 현재 `manifest.json`, 미발행 리비전의 `manifest.pending.json`과 보관된 3DM들을 대조한다. 외부 편집본을 확인하기 전에는 파일을 삭제하거나 덮어쓰지 않는다.
 
-3DM 배치는 Linked block과 Active layer style을 사용한다. 일반 문서 block은 에셋으로 전환하지 않는다. 배치 metadata는 배치 당시 source snapshot이며, 현재 source와 일치하는지는 실제 파일·manifest hash로 확인한다. 등록 3DM을 편집하고 저장한 뒤 `asset_03-refresh` tool을 호출하면 같은 경로에 정리한 3DM을 저장하고 Top 평면 DXF·SVG와 해시를 새 revision으로 발행한다. 기존 2D와 source revision은 보존하며 열린 Rhino 문서 저장·linked instance 갱신은 별도다. source와 manifest가 다르면 새 배치는 `error_code=asset_needs_refresh`와 `next_tool=asset_03-refresh`를 반환한다.
+3DM 배치는 Linked block과 Active layer style을 사용한다. 일반 문서 block은 에셋으로 전환하지 않는다. 배치 metadata는 배치 당시 source snapshot이며, 현재 source와 일치하는지는 실제 파일·manifest hash로 확인한다. 등록 3DM을 편집하고 저장한 뒤 `asset_03-refresh` tool을 호출하면 같은 경로에 정리한 3DM을 저장하고 Top 평면 DXF·SVG와 해시를 새 revision으로 발행한다. 기존 2D와 source revision은 보존하며 열린 Rhino 문서 저장·linked instance 갱신은 별도다. source와 manifest가 다르면 새 배치는 `asset_needs_refresh` 오류와 `asset_03-refresh` tool을 실행할 안내를 반환한다.
 
-조회는 현재 manifest 기준 공통 목록과 SQLite cache 통계를 구분한다. 단일 조회·페이지는 반환 대상만 검증하고, 내용 hash 검증 결과는 파일별 size/mtime/ctime이 같은 동안 최대 5초 재사용한다. 하나의 파일 읽기 실패는 해당 항목의 unverified로 표시한다. `drawing_ready`는 현재 3DM과 package 검사를 통과한 경우만 true이며 missing/stale/invalid/source_requires_conversion을 구분한다. paths 그룹은 준비·원본 편집에 필요한 source_path/model_path를 반환한다. 등록·refresh는 현재 MCP index를 갱신하며 다른 실행 중 MCP는 재연결해 읽는다. 발행 후 index 갱신 실패는 이미 적용된 발행을 재실행할 이유가 아니다.
+등록과 갱신은 폭·깊이·높이(mm)를 곱해 10억으로 나눈 외접 상자의 체적을 `volume_m3`에 기록한다. 조회는 저장값을 그대로 반환하며 값이 없는 자산은 `null`이다. 두 도구는 성공 시 `status: "executed"`, `model_path`, `package_dir`를 반환한다. 현재 MCP index를 갱신하며 다른 실행 중 MCP는 재연결해 읽는다. 발행 후 index 갱신 실패가 반환되면 재연결한다.
+
+`asset_01-get` tool은 정확한 ID 또는 목록에 표시된 전체 이름을 받는다. 동명이면 후보 ID를 반환한다. 기록된 치수·도면 역할·설명·태그는 기본 상세 응답에 포함한다. `2d_ready`는 SVG와 DXF, `3d_ready`는 3DM 파일 보유 여부다. 배치하기 전에 갱신이나 변환이 필요한 경우 `next_step_guide`를 따른다. 파일 hash 검증 결과는 size/mtime/ctime이 같은 동안 최대 5초 재사용한다.
 
 ## 기존 GLB·Scene 배치 장부
 
@@ -74,7 +80,7 @@ Sheet DB CRUD/sync와 native 등록 경로는 종료됐다. 기존 Sheet 자료�
 
 ## 자산 투영 도면
 
-`asset_00-search_list` tool에 목록에서 찾은 `asset_id`를 전달하면 저장된 도면 패키지의 경로, manifest와 SVG 리소스 주소를 반환한다. `asset_id`로 조회할 때는 일반 검색 조건을 생략한다. 등록·갱신은 내부 `drafting.create_package`와 `drafting.audit_package`로 도면을 만들고 출력 해시와 원본을 검증한다. SVG 리소스는 읽을 때 파일 무결성을 다시 확인한다.
+`asset_00-search_list` tool에 상세 조회에서 확인한 `asset_id`를 전달하면 저장된 도면 패키지의 경로, manifest와 SVG 리소스 주소를 반환한다. `asset_id`로 조회할 때는 일반 검색 조건을 생략한다. 등록·갱신은 내부 `drafting.create_package`와 `drafting.audit_package`로 도면을 만들고 출력 해시와 원본을 검증한다. SVG 리소스는 읽을 때 파일 무결성을 다시 확인한다.
 
 ### 내부 GLB 투영
 

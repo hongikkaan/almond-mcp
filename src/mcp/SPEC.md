@@ -63,7 +63,7 @@ Almond schema에 맞춘 UI 목록을 유지하지 않는다. 기존 store의 초
 | 폴더 | 분류·성격 | 소유한 구현과 기능 |
 |---|---|---|
 | [`context`](features/context) | 관찰·진단 | 모델·화면·프로브와 저장소 상태를 조회한다. 연결 runtime은 context_04-get_project_info tool을 등록하고, context 기능은 호출 이후 관찰과 응답 구성을 처리한다. |
-| [`planning`](features/planning) | 작업계획 | `plan_02-create` tool, `plan_05-get` tool, `plan_08-list` tool, `plan_12-update` tool, `plan_07-list_revisions` tool, `inspect_05-resolve_targets` tool, `inspect_04-get_selection_references` tool |
+| [`planning`](features/planning) | 작업계획 | `plan_02-create` tool, `plan_05-get` tool, `plan_08-list` tool, `plan_12-update` tool, `plan_07-list_revisions` tool |
 | [`scenes`](features/scenes) | Scene | 설계 의도와 Scene 장부, 일반 객체의 Scene 참조를 관리한다. |
 | [`components`](features/components) | Component | 등록 group의 소유권·계층·조회·동기화, focus·교차 관찰 및 native snapshot 정합과 SQL을 소유한다. |
 | [`guidance`](features/guidance) | 설계 참고자료 | 시공 지침·유형 서사·상세자료 후보 탐색과 ConstructionLibrary·HistoryLibrary를 소유한다. |
@@ -75,17 +75,17 @@ Almond schema에 맞춘 UI 목록을 유지하지 않는다. 기존 store의 초
 | [`structure`](features/structure) | 구조검토 | 설계 기준·구조검사·시각화·보고서, 관련 계산·하중·study 모듈과 검사 이력 SQL을 소유한다. |
 | [`egress`](features/egress) | 피난검사 | 피난 조건 검사를 소유하고 공용 시공 라이브러리 데이터를 사용한다. |
 | [`exchange`](features/exchange) | 외부교환 | 생성 자산의 GLB·almond.json 계약, 재료·metadata 복원·배치·실측 비교와 내부 helper를 소유한다. 공개 MCP 도구는 등록하지 않는다. |
-| [`capture`](features/capture) | 캡처 | conditioning pass 캡처와 이미지 처리를 소유한다. |
+| [`capture`](features/capture) | 뷰 조작 | Rhino 모델 뷰의 회전·줌을 소유한다. |
 
 ### 공개 도구 위치
 
-package는 62개, 문서 전용 runtime은 7개를 더한 공통 69개 도구를 공개한다. beyond는 연결 관리 5개를 더해 74개를 노출한다. 공개 호출명은 `<category>_<NN>-<name>`이며 `public_names.py`가 공개 호출과 내부 Python 함수를 연결한다. 구현 등록 위치는 `features/*/tools.py`, `runtime/mcp_server.py`, 외부 연결 관리는 `src/beyond/codex_host.py`다. 공개 설명과 스키마의 작성 원본은 [공개 도구 선언](../../TOOL-DECLARATIONS-CURRENT.md)이다.
+package는 60개, 문서 전용 runtime은 7개를 더한 공통 67개 도구를 공개한다. beyond는 연결 관리 5개를 더해 72개를 노출한다. 공개 호출명은 `<category>_<NN>-<name>`이며 `public_names.py`가 공개 호출과 내부 Python 함수를 연결한다. 구현 등록 위치는 `features/*/tools.py`, `runtime/mcp_server.py`, 외부 연결 관리는 `src/beyond/codex_host.py`다. 공개 설명과 스키마의 작성 원본은 [공개 도구 선언](../../TOOL-DECLARATIONS-CURRENT.md)이다.
 
 | 기능 | 공개 도구 |
 |---|---|
 | 관찰·진단 | `inspect_03-get_document_context` tool, `inspect_01-analyze_nested_blocks` tool, `capture_04-defined_view` tool, `capture_03-current_view` tool, `inspect_02-get_objects` tool, `intersect_01-find` tool, `capture_02-inspection` tool |
-| 작업계획 | `plan_02-create` tool, `plan_05-get` tool, `plan_08-list` tool, `plan_12-update` tool, `plan_07-list_revisions` tool, `inspect_05-resolve_targets` tool, `inspect_04-get_selection_references` tool |
-| Scene | `scene_02-create` tool, `scene_12-update` tool, `scene_04-get` tool, `scene_07-list` tool, `scene_06-get_objects` tool, `scene_01-add_objects` tool, `scene_10-remove_objects` tool |
+| 작업계획 | `plan_02-create` tool, `plan_05-get` tool, `plan_08-list` tool, `plan_12-update` tool, `plan_07-list_revisions` tool |
+| Scene | `scene_02-create` tool, `scene_12-update` tool, `scene_04-get` tool, `scene_07-list` tool, `scene_06-get_objects` tool, `scene_01-add_objects` tool, `scene_10-remove_objects` tool, `scene_14-change_holon_membership` tool |
 | Component | `scene_13-upsert_holon` tool, `scene_05-get_holon` tool, `scene_08-list_holons` tool, `scene_11-sync_holon` tool, `scene_09-remove_holon` tool, `intersect_02-resolve` tool, `scene_03-focus_holons` tool |
 | 설계 참고자료 | `context_01-get_policy` tool, `research_01-get_construction_guidance` tool, `research_02-get_typology_narrative` tool, `research_03-search_details` tool |
 | 모델링·재료 | `script_02-run_rhino` tool, `script_04-save_document` tool, `model_03-edit_planar_faces` tool, `model_04-list_materials` tool, `model_01-assign_material` tool, `drawing_06-generate_plan_section` tool |
@@ -95,7 +95,7 @@ package는 62개, 문서 전용 runtime은 7개를 더한 공통 69개 도구를
 | 도면·Sheet | `drawing_05-list_recipes` tool, `drawing_02-get_recipe` tool, `drawing_01-apply_style` tool, `drawing_04-import_hatches` tool |
 | 구조검토 | `analysis_02-validate_structure` tool, `analysis_01-list_design_codes` tool, `analysis_03-visualize_structure` tool, `analysis_04-export_structural_report` tool |
 | 피난검사 | `analysis_05-check_egress` tool |
-| 캡처 | `capture_01-conditioning_pass` tool |
+| 뷰 조작 | `capture_05-manipulate_view` tool |
 
 ### 공용 서비스와 DB 연결
 
@@ -116,7 +116,6 @@ Python 호출부는 기능별 실제 구현을 직접 import한다. `almond_mcp`
 | `almond_mcp.features.modeling` | `modeling_policy`, `modeling_setup` |
 | `almond_mcp.features.grasshopper` | `ghx_parser` |
 | `almond_mcp.features.assets` | `drawing_assets`, `drafting`, `asset_repository` |
-| `almond_mcp.features.capture` | `conditioning` |
 | `almond_mcp.features.exchange` | `exchange` |
 | `almond_mcp.features.structure` | `native_structure`, `frame_solver`, `ec3`, `floor_loads`, `asset_loads`, `design_codes`, `structure_study` |
 
@@ -166,7 +165,7 @@ Component는 `component_registry=2`의 문서 private registry를 사용하며 �
 
 Phase는 Plan의 상위 묶음이고 Plan 안에 Step을 둔다. Plan의 Scene 참조는 맥락, Component 참조는 작업 대상이다. Component는 Plan에만 지정한다. 대상이 Plan의 맥락 Scene에 연결돼 있어야 한다는 제약은 없다.
 
-참조 인자를 생략하면 기존 값을 유지하고 `[]`는 비운다. Step별 Component 할당은 없으며 Step 문맥의 대상 조회도 Plan의 대상을 사용한다. 빈 대상을 Scene 전체로 확장하지 않는다. `inspect_05-resolve_targets` tool는 등록 대상을 해석하며 실제 형상 실행과 별개다.
+참조 인자를 생략하면 기존 값을 유지하고 `[]`는 비운다. Step별 Component 할당은 없으며 Step 문맥의 대상 조회도 Plan의 대상을 사용한다. 빈 대상을 Scene 전체로 확장하지 않는다. `plan_05-get` tool에서 `include_details=true`로 `scene_ids`와 `holon_ids`를 확인한다. 개별 Holon 상세는 `scene_05-get_holon` tool로 조회한다.
 
 `depends_on`은 Phase에는 `phase_` ID, Plan에는 `plan_` ID만 담는 참고 관계 JSON 배열이다. 서로 다른 종류의 참조는 거부한다. 저장소는 자기 참조·순환·미생성 ID를 허용하고 실행 순서나 선행 완료를 강제하지 않는다. 설계 과업의 Plan·Step 작업 방식은 RhinoBeyond 스킬에 둔다. 공개 Plan 생성과 수정에서 Scene을 연결할 때는 `scene_ids` 배열을 사용한다.
 
@@ -193,11 +192,9 @@ Step 정의는 유형·표시 이름과 분리한 UUID를 가지며 회차 간 �
 
 Plan·Step 조회의 loop_no 생략은 최신 회차, revision 생략은 선택 회차 최신 상태다. 지정 revision 또는 과거 회차의 응답은 read_only=true이며 복원 동작은 없다. plan_07-list_revisions tool는 Loop와 직접 Step 변경을 필터할 수 있다.
 
-#### 파일·작업자료·역조회
+#### 파일·작업자료
 
 Phase는 `generation_phase_files`에서 순서 있는 여러 등록 파일명을 유지하고 공개 file_name은 배열로 반환한다. Scene은 등록 파일명을 하나 고를 수 있으며 미지정 file_name은 빈 문자열이다. Phase와 Scene에서 비어 있지 않은 연결은 `context_04-get_project_info` tool의 `project.files`에 있는 파일명만 선택한다. 선택한 Plan의 `artifact_dir`은 프로젝트 `.almond/produced/YYMMDD_name` 아래에 둔다. `artifact_refs`와 Step 입출력 참조는 프로젝트 상대경로다. `plan_10-set_working` tool은 폴더를 재사용하고 선택 시점의 Plan revision을 반환한다. 첫 경로 설정으로 revision이 증가했다면 증가한 값을 반환하므로 후속 수정의 expected_revision에 사용할 수 있다. 실행한 회차의 출력은 그 아래 01, 02 등 번호 폴더에 두고 현재 회차 내 덮어쓰기는 허용한다. 이전 결과는 원래 경로의 input_refs로 재사용하고 새 결과는 현재 회차에 쓴다. plan_10-set_working tool은 loop_no와 Plan 루트/회차 경로를 반환하며 오래된 회차 선택의 출력은 차단한다. plan_03-execute_looping tool도 기존 산출물 잠금·native 완료 장벽을 지켜 미확정 쓰기 중 회차를 전환하지 않는다. `plan_09-rename_artifact_folder` tool는 실행 전이고 과거 회차가 참조하지 않는 폴더만 변경하며 기존 revision은 보존한다.
-
-`inspect_04-get_selection_references` tool는 선택 객체에서 등록 Component의 조상과 해당 Component를 대상으로 하는 Plan 및 그 Step을 찾는다. 계획 관련 조회에는 `include_ids` 인자가 없고 ID를 항상 출력한다.
 
 ## 재료·도면·자산
 

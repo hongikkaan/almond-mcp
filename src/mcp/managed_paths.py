@@ -14,15 +14,19 @@ VERBATIM_FIELDS = {
     "execute_rhino_script": {"result"},
     "get_objects": {"user_text", "user_dictionary"},
     "get_rhino_context": {"name", "layer_tree"},
+    "list_design_scenes": {"name", "description"},
+    "get_design_scene": {"name", "description", "meaning"},
+    "get_ontological_holon": {"meaning"},
     "resolve_object_intersection": {"user_strings", "user_dictionary"},
     "get_logic_by_id": {"metadata"},
     "run_gh_definition": {"outputs"},
     "get_diagram_asset": {"source"},
-    "search_drawing_assets": {"manifest"},
-    "get_drawing_asset": {"source", "spatial", "provenance", "metadata", "passport"},
+    "search_drawing_assets": {"manifest", "name", "category"},
+    "get_drawing_asset": {"name", "category", "product", "variant", "description", "tag"},
     "get_drawing_recipe": {"recipe"},
     "list_drawing_recipes": {"recipes"},
     "list_materials": {"textures", "physical", "structural_material", "source", "provenance"},
+    "get_construction_guidance": {"system_id"},
 }
 
 

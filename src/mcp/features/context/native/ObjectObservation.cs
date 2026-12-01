@@ -66,8 +66,9 @@ namespace RhinoAlmondBridge
                     if (request["stop_at_first_positive"] != null && request["stop_at_first_positive"].Type != JTokenType.Boolean)
                         throw new ArgumentException("stop_at_first_positive must be boolean.");
                     bool stop = (bool?)request["stop_at_first_positive"] ?? false;
-                    var result = stop ? IntersectionAnalysis.QueryForPreview(doc, ids, maxPairs, includeBlocks, cursor, null, true)
-                        : ComponentOperations.CheckIntersectVolumes(doc, ids, maxPairs, includeBlocks, cursor);
+                    var result = stop ? IntersectionAnalysis.QueryForPreview(doc, ids, maxPairs, includeBlocks, cursor, null,
+                        stopAtFirstPositive: true, identifyDuplicates: true)
+                        : ComponentOperations.CheckIntersectVolumes(doc, ids, maxPairs, includeBlocks, cursor, identifyDuplicates: true);
                     if ((string)result["status"] == "success")
                     {
                         result["schema"] = "almond-object-intersections/v1";
@@ -281,7 +282,8 @@ namespace RhinoAlmondBridge
                 ["next_offset"] = offset + rows.Count < rowCount ? new JValue(offset + rows.Count) : JValue.CreateNull(),
                 ["complete"] = offset == 0 && rows.Count == rowCount,
                 ["visibility_basis"] = "Rhino document visibility, including object/layer hiding; not pixel, frustum, clipping or occlusion proof.",
-                ["limitations"] = new JArray("Top-level model objects only. scope=groups uses the distinct model-space members of the requested groups; other group relations do not expand the set. Block contents require result_mode=hierarchy.",
+                ["limitations"] = new JArray("Top-level model objects only. Use scope=document with group_ids to include hidden and locked group members. " +
+                    "Other group relations do not expand the set. Block contents require result_mode=hierarchy.",
                     "Filters describe metadata, not architectural element identity. Scalar dictionary strings are not split into inferred lists.")
             };
             if (mode == "summary") { answer["result_mode"] = mode; answer["summary_count"] = rowCount; }

@@ -6,7 +6,7 @@ initial indexing, hold one OS file lease through the connection close/checkpoint
 from __future__ import annotations
 
 import asyncio
-from contextlib import closing, nullcontext
+from contextlib import AsyncExitStack, closing, nullcontext
 from contextvars import ContextVar
 import json
 import os
@@ -17,9 +17,11 @@ import uuid
 from types import MappingProxyType
 from almond_mcp.features.planning.output import STEP_HANDOFF_FIELDS
 from almond_mcp.managed_paths import ASSET_LIBRARY_PATHS, VERBATIM_FIELDS, project_path, relative_output
-from almond_mcp.tool_response import error_payload, transform_response
+from almond_mcp.tool_response import error_payload, transform_response, wrapped_json_error
 from almond_mcp.public_names import internal_tool_name
-from storage_cleanup import plain_descendant, process_identity_alive, remove_owned_tree, rhinocode_settled
+from storage_cleanup import (
+    DUPLICATE_MARKER, duplicate_removal_settled, plain_descendant, process_identity_alive, remove_owned_tree, rhinocode_settled,
+)
 
 import anyio
 from fastmcp.server.middleware import Middleware
@@ -34,21 +36,24 @@ from native_request import RequestBatch
 # These reviewed tools use the native bridge and files, without opening SQLite.
 # All other upstream tools conservatively share the DB gate.
 NATIVE_ONLY_TOOLS = frozenset({
-    "execute_rhino_script", "capture_conditioning_pass", "save_rhino_document",
+    "execute_rhino_script", "save_rhino_document",
     "get_rhino_context", "get_defined_viewcapture", "get_current_viewcapture", "analyze_block_reculviely",
     "get_objects", "get_object_intersections", "capture_rhino_inspection", "edit_planar_faces",
     "resolve_object_intersection",
 })
 # These tools need the selected Plan even when their implementation uses only
 # native/files. Keep its DB gate until dispatch/completion and artifact fencing.
-WORKSPACE_NATIVE_TOOLS = frozenset({"execute_rhino_script", "capture_conditioning_pass",
+WORKSPACE_NATIVE_TOOLS = frozenset({"execute_rhino_script",
     "get_defined_viewcapture", "get_current_viewcapture", "capture_rhino_inspection",
     "resolve_object_intersection"})
 BINDING_TOOLS = frozenset({"worker_state", "get_rhino_execution"})
 FILE_TOOLS = frozenset({"execute_rhino_script", "save_rhino_document", "execute_project_python", "export_structural_report",
-    "capture_conditioning_pass", "rename_artifact_folder", "execute_looping",
+    "rename_artifact_folder", "execute_looping",
     "capture_rhino_inspection"})
-OUTPUT_TOOLS = frozenset({"execute_project_python", "export_structural_report", "capture_conditioning_pass"})
+OUTPUT_TOOLS = frozenset({"execute_project_python", "export_structural_report"})
+DUPLICATE_OPERATION = "remove_duplicate"
+_DUPLICATE_PENDING = "duplicate_removal_pending"
+_DUPLICATE_GUIDE = "Wait for it to finish or end the earlier connection normally before continuing."
 
 
 def writes_artifacts(name, arguments):
@@ -141,12 +146,45 @@ def validate_artifact_writers(storage: str | Path) -> None:
                            "no new file operation was started.")
 
 
+def _model_key(path):
+    return os.path.normcase(os.path.normpath(path))
+
+
+def _object_keys(values):
+    identities = set()
+    for value in values if isinstance(values, list) else ():
+        try:
+            identity = uuid.UUID(value)
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if identity.int:
+            identities.add(str(identity))
+    return identities
+
+
+class _DuplicateRemovalPending(RuntimeError):
+    pass
+
+
+def validate_duplicate_removals(storage, model_path, identities, *, own_token=None):
+    """Call with the store lease before a Scene add or another duplicate removal."""
+    if not identities:
+        return
+    model_key = _model_key(model_path)
+    for path in (Path(storage) / ".sessions").glob(f"*/{DUPLICATE_MARKER}"):
+        marker = read_json(path)
+        if duplicate_removal_settled(path.parent, marker):
+            path.unlink(missing_ok=True)
+            continue
+        if marker["token"] == own_token or (model_key == marker["model_path"] and marker["object_id"] in identities):
+            raise _DuplicateRemovalPending("An earlier duplicate removal for this object has no confirmed native completion.")
+
+
 def output_arguments(name: str, arguments: dict, operation_dir: Path, *, relative_only=False, create=True) -> dict:
     """Fill reviewed public output arguments; explicit output paths retain priority."""
     arguments = dict(arguments)
     fields = {
         "export_structural_report": ("path", operation_dir / "reports" / "structural-validation.md"),
-        "capture_conditioning_pass": ("out_dir", operation_dir / "conditioning"),
     }
     if name not in fields:
         return arguments
@@ -167,10 +205,10 @@ def public_result(result, name):
         return result
 
     verbatim = VERBATIM_FIELDS.get(name, ())
-    if name in {"get_planning", "execute_looping", "get_selection_references"}:
+    if name in {"get_planning", "execute_looping"}:
         verbatim = STEP_HANDOFF_FIELDS
     asset_paths = ASSET_LIBRARY_PATHS if name in {
-        "search_drawing_assets", "get_drawing_asset", "register_drawing_asset", "refresh_asset"
+        "search_drawing_assets", "register_drawing_asset", "refresh_asset"
     } else ()
 
     def convert(value):
@@ -313,16 +351,52 @@ class ProjectRuntime(Middleware):
             request["project_root"] = self.locations["project_dir"]
             request["artifact_dir"] = work["artifact_dir"]
             payload_bytes = json.dumps(request).encode("utf-8")
+        removal = request.get("type") == "intersection_resolve" and request.get("operation") == DUPLICATE_OPERATION
+        marker_path = None
+        if removal:
+            target = request.get("trim")
+            identities = _object_keys([target.get("object_id")] if isinstance(target, dict) else [])
+            if not identities:
+                raise ValueError("Duplicate removal requires a valid target object ID.")
+            model_path = _model_key(self.locations["model_path"])
+            try:
+                validate_duplicate_removals(self.locations["storage"], model_path, identities, own_token=self.args.token)
+            except _DuplicateRemovalPending as exc:
+                return json.dumps({**error_payload(f"{exc} {_DUPLICATE_GUIDE}", error_code=_DUPLICATE_PENDING),
+                                   "mutation_state": "not_started"})
+            object_id = next(iter(identities))
+
         def owned_sender(payload, *args, **kwargs):
+            nonlocal marker_path
             # BoundBridge validates the operation's existing scratch directory.
             # Create it only after RequestBatch admits this frame, so an ended
             # operation retained by a background task cannot recreate its files.
             operation_dir = plain_descendant(Path(self.locations["call_root"]) / batch.operation_id,
                                              Path(self.locations["temp"]))
             operation_dir.mkdir(parents=True, exist_ok=True)
+            if removal:
+                marker_path = self._record_duplicate_removal(model_path, object_id, json.loads(payload))
             return sender(payload, *args, **kwargs)
 
-        return batch.call(owned_sender, payload_bytes, *positional, **keywords)
+        response = batch.call(owned_sender, payload_bytes, *positional, **keywords)
+        if marker_path is not None:
+            # RequestBatch has verified the exact native reply before returning.
+            try:
+                marker_path.unlink(missing_ok=True)
+            except OSError:
+                pass  # A later store admission can confirm the same native receipt.
+        return response
+
+    def _record_duplicate_removal(self, model_path, object_id, envelope):
+        # The workspace-native review keeps StoreGate through admission and dispatch.
+        marker = Path(self.locations["session_dir"]) / DUPLICATE_MARKER
+        write_json(marker, {
+            "schema": "almond-duplicate-removal", "storage_protocol": STORAGE_PROTOCOL,
+            "token": self.args.token, "model_path": model_path, "object_id": object_id,
+            "operation_id": envelope["operation_id"], "request_id": envelope["request_id"],
+            "rhino": {key: self.binding[key] for key in ("pid", "process_start_ticks")},
+        })
+        return marker
 
     async def _completion(self, operation_id: str, batch):
         state = batch.finish()
@@ -430,33 +504,53 @@ class ProjectRuntime(Middleware):
                 return await call_next(context)
         if name in BINDING_TOOLS:
             return await call_next(context)
-        async with serial_gate(self.serial, self.queue_timeout):
-            self.validate()
-            artifact_write = writes_artifacts(name, context.message.arguments or {})
-            gate = (nullcontext() if name in NATIVE_ONLY_TOOLS and name not in WORKSPACE_NATIVE_TOOLS
-                    else StoreGate(self.locations["storage"]))
-            # Waiting has no side effects and remains cancellable.
-            async with gate:
+        async with AsyncExitStack() as admission:
+            try:
+                await admission.enter_async_context(serial_gate(self.serial, self.queue_timeout))
+                self.validate()
+                gate = (nullcontext() if name in NATIVE_ONLY_TOOLS and name not in WORKSPACE_NATIVE_TOOLS
+                        else StoreGate(self.locations["storage"]))
+                # Waiting has no side effects and remains cancellable.
+                await admission.enter_async_context(gate)
                 self.validate()
                 await anyio.lowlevel.checkpoint()
-                artifact_gate = StoreGate(self.locations["storage"])
-                artifact_gate.path = Path(self.locations["storage"]) / ".sessions" / "artifacts.lock"
-                save_error = ""
-                try:
-                    if artifact_write:
-                        try:
-                            await artifact_gate.__aenter__()
-                            validate_artifact_writers(self.locations["storage"])
-                        except (OSError, RuntimeError, TimeoutError) as exc:
-                            if not capture_file_write(name, context.message.arguments or {}):
-                                raise
-                            # File persistence is optional to a successful image observation.
-                            # Leave unsafe artifact ownership untouched and return the PNG.
-                            save_error = str(exc)
-                            artifact_write = False
-                    return await self._owned_call(context, call_next, name, artifact_write, save_error)
-                finally:
-                    artifact_gate.close()
+                if name == "add_scene_objects":
+                    arguments = context.message.arguments or {}
+                    validate_duplicate_removals(self.locations["storage"], self.locations["model_path"],
+                                                _object_keys(arguments.get("object_ids")))
+            except _DuplicateRemovalPending as exc:
+                # The existing Scene error shape carries recovery guidance in message.
+                body = error_payload(f"{exc} {_DUPLICATE_GUIDE}", error_code=_DUPLICATE_PENDING)
+                return wrapped_json_error(json.dumps(body))
+            except (OSError, RuntimeError) as exc:
+                if not context.message.name.startswith("asset_"):
+                    raise
+                body = error_payload(str(exc), error_code="asset_request_not_started")
+                if name == "place_drawing_asset":
+                    body.update(mutation_applied=False, mutation_state="not_started")
+                elif name in {"register_drawing_asset", "refresh_asset"}:
+                    body["registration_applied"] = False
+                return ToolResult(content=json.dumps(body), structured_content=body, is_error=True)
+
+            artifact_write = writes_artifacts(name, context.message.arguments or {})
+            artifact_gate = StoreGate(self.locations["storage"])
+            artifact_gate.path = Path(self.locations["storage"]) / ".sessions" / "artifacts.lock"
+            save_error = ""
+            try:
+                if artifact_write:
+                    try:
+                        await artifact_gate.__aenter__()
+                        validate_artifact_writers(self.locations["storage"])
+                    except (OSError, RuntimeError, TimeoutError) as exc:
+                        if not capture_file_write(name, context.message.arguments or {}):
+                            raise
+                        # File persistence is optional to a successful image observation.
+                        # Leave unsafe artifact ownership untouched and return the PNG.
+                        save_error = str(exc)
+                        artifact_write = False
+                return await self._owned_call(context, call_next, name, artifact_write, save_error)
+            finally:
+                artifact_gate.close()
 
     def _prepare_arguments(self, name, args, operation_dir, capture_save_error, work):
         """Validate paths before an operation, file creation or native dispatch."""
@@ -510,17 +604,15 @@ class ProjectRuntime(Middleware):
             structured = {"result": serialized} if (schema or {}).get("x-fastmcp-wrap-result") else value
             return ToolResult(content=[TextContent(type="text", text=serialized)],
                               structured_content=structured, is_error=True)
-        if name in OUTPUT_TOOLS:
-            output_field = {"export_structural_report": "path", "capture_conditioning_pass": "out_dir"}.get(name)
-            if output_field and args.get(output_field):
-                target = Path(args[output_field])
-                (target.parent if name == "export_structural_report" else target).mkdir(parents=True, exist_ok=True)
+        if name == "export_structural_report" and args.get("path"):
+            Path(args["path"]).parent.mkdir(parents=True, exist_ok=True)
         if name == "execute_project_python":
             operation_dir.mkdir(parents=True, exist_ok=False)
         # Bound document expectations are supplied internally. Optional
         # public arguments remain available to standalone consumers.
-        if self.workspace is not None and name in {"analyze_block_reculviely", "upsert_ontological_holon", "sync_ontological_holon",
-                    "list_ontological_holons"} and not args.get("expected_model_path"):
+        if self.workspace is not None and name in {"analyze_block_reculviely", "upsert_ontological_holon",
+                    "sync_ontological_holon", "list_ontological_holons",
+                    "change_ontological_holon_membership"} and not args.get("expected_model_path"):
             args["expected_model_path"] = self.locations["model_path"]
         message = context.message.model_copy(update={"arguments": args})
         operation_path = Path(self.locations["session_dir"]) / "operation.json"

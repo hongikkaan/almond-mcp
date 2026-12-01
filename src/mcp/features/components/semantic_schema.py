@@ -6,6 +6,13 @@ import json
 from almond_mcp.features.components.schema import initialize_group_summaries
 
 
+def _initialize_meaning(connection):
+    columns = {row['name'] for row in connection.execute('PRAGMA table_info(ontological_holons)')}
+    if 'meaning' not in columns:
+        connection.execute('ALTER TABLE ontological_holons ADD COLUMN meaning TEXT')
+        connection.execute('DROP VIEW IF EXISTS _component_records')
+
+
 def initialize_semantics(store, connection):
     if not connection.in_transaction:
         connection.execute('BEGIN IMMEDIATE')
@@ -26,6 +33,7 @@ def initialize_semantics(store, connection):
     if 'file_name' in {r['name'] for r in connection.execute('PRAGMA table_info(project_files)')} and 'file_id' not in {
         r['name'] for r in connection.execute('PRAGMA table_info(project_files)')
     }:
+        _initialize_meaning(connection)
         from almond_mcp.features.planning.file_schema import initialize_file_views
         initialize_file_views(connection)
         return
@@ -58,8 +66,9 @@ def initialize_semantics(store, connection):
         geometry_digest TEXT NOT NULL DEFAULT '',
         object_count INTEGER NOT NULL DEFAULT 0,effective_object_count INTEGER NOT NULL DEFAULT 0,
         effective_summary_stale INTEGER NOT NULL DEFAULT 0 CHECK(effective_summary_stale IN (0,1)),
-        object_types_json TEXT NOT NULL DEFAULT '{}',bounds_json TEXT NOT NULL DEFAULT 'null',
+        object_types_json TEXT NOT NULL DEFAULT '{}',bounds_json TEXT NOT NULL DEFAULT 'null',meaning TEXT,
         UNIQUE(project_file_id,rhino_group_id))''')
+    _initialize_meaning(connection)
     connection.execute('''CREATE TABLE IF NOT EXISTS ontological_scene_context(
         ontological_id TEXT NOT NULL REFERENCES ontological_holons(ontological_id) ON DELETE CASCADE,
         scene_id TEXT NOT NULL REFERENCES scenes(scene_id) ON DELETE RESTRICT,
@@ -108,7 +117,7 @@ def initialize_semantics(store, connection):
     # Read projections preserve the public/native component_id vocabulary. All
     # relationships and writes use the canonical ontological IDs in real tables.
     connection.execute('''CREATE VIEW IF NOT EXISTS _component_records AS SELECT
-        c.ontological_id AS component_id,l.model_path,c.project_file_id,f.file_name,c.rhino_group_id,c.name,
+        c.ontological_id AS component_id,l.model_path,c.project_file_id,f.file_name,c.rhino_group_id,c.name,c.meaning,
         c.created_at,c.updated_at,c.parent_ontological_id AS parent_component_id,c.availability,
         (SELECT json_group_array(scene_id) FROM (SELECT scene_id FROM ontological_scene_context
             WHERE ontological_id=c.ontological_id ORDER BY scene_id)) AS scene_ids_json,

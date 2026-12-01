@@ -115,9 +115,9 @@ def register(mcp, context):
         material_id: str,
         floor: str,
         structural_role: str,
-        attach_metadata: bool = False,
         construction_detail: str | None = None,
-        construction_reference: dict | Literal[""] | None = None,
+        construction_system: str = "",
+        category: str | None = None,
     ) -> str:
         material = context.material_library.get(material_id)
         if not material:
@@ -135,19 +135,12 @@ def register(mcp, context):
             return json.dumps(error_payload("guids must not be empty."))
 
         warnings = []
-        if construction_reference not in (None, ""):
-            if (not isinstance(construction_reference, dict)
-                    or set(construction_reference) != {"kind", "id"}
-                    or construction_reference.get("kind") != "construction_system"
-                    or not isinstance(construction_reference.get("id"), str)
-                    or not construction_reference["id"].strip()):
-                return json.dumps(error_payload("construction_reference requires kind=construction_system and a known id."))
-            construction_system = construction_reference["id"]
+        if construction_system:
             system = context.construction_library.get(construction_system)
             if system is None:
                 known = ", ".join(sorted(context.construction_library.systems)) or "none loaded"
-                return json.dumps(error_payload(f"Unknown construction_system: {construction_system}. "
-                               f"Known: {known}"))
+                return json.dumps({**error_payload(f"Unknown construction_system: {construction_system}. Known: {known}",
+                                                  error_code="invalid_arguments"), "mutation_state": "not_started"})
             typical = system.get("render_material_ids", [])
             if typical and material_id not in typical:
                 warnings.append(
@@ -157,12 +150,12 @@ def register(mcp, context):
         extra_strings = {"Floor": floor, "structural_role": structural_role}
         if construction_detail is not None:
             extra_strings["construction_detail"] = construction_detail
-        if construction_reference is not None:
-            extra_strings["construction_reference"] = "" if construction_reference == "" else json.dumps(
-                construction_reference, ensure_ascii=True, separators=(",", ":")
-            )
+        if construction_system:
+            extra_strings["construction_system"] = construction_system
+        if category is not None:
+            extra_strings["category"] = category
         try:
-            script = modeling_setup.material_script(material, guid_list, attach_metadata, extra_strings)
+            script = modeling_setup.material_script(material, guid_list, extra_strings)
         except ValueError as exc:
             return json.dumps(error_payload(str(exc)))
         response = modeling_setup.dispatch(script, context._send_and_receive)
@@ -211,7 +204,7 @@ def register(mcp, context):
             "requested_count": len(guid_list),
             "applied_guids": applied,
             "metadata_attached": bool(applied),
-            "material_metadata_attached": bool(applied) and attach_metadata,
+            "material_metadata_attached": bool(applied),
             "render_material_applied": True,
             "layer_path": layer_path,
             "layer_action": layer_action,
@@ -226,8 +219,10 @@ def register(mcp, context):
             result.update(floor=floor, structural_role=structural_role)
             if "construction_detail" in extra_strings:
                 result["construction_detail"] = construction_detail
-            if "construction_reference" in extra_strings:
-                result["construction_reference"] = construction_reference
+            if construction_system:
+                result["construction_system"] = construction_system
+            if category is not None:
+                result["category"] = category
         if warnings:
             result["warnings"] = warnings
         return json.dumps(result)

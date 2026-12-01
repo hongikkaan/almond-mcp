@@ -63,9 +63,14 @@ namespace RhinoAlmondBridge
         }
 
         public static JObject CheckIntersectVolumes(RhinoDoc doc, Guid[] objectIds, int maxPairs = 64,
-            bool includeBlocks = false, string cursor = "")
+            bool includeBlocks = false, string cursor = "") =>
+            CheckIntersectVolumes(doc, objectIds, maxPairs, includeBlocks, cursor, identifyDuplicates: false);
+
+        internal static JObject CheckIntersectVolumes(RhinoDoc doc, Guid[] objectIds, int maxPairs,
+            bool includeBlocks, string cursor, bool identifyDuplicates)
         {
-            try { return IntersectionAnalysis.Query(doc, objectIds, maxPairs, includeBlocks, cursor); }
+            try { return IntersectionAnalysis.QueryForPreview(doc, objectIds, maxPairs, includeBlocks, cursor, null,
+                identifyDuplicates: identifyDuplicates); }
             catch (Exception error) { return Error("component_intersection_error", error, false); }
         }
 

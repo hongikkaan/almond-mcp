@@ -35,12 +35,12 @@ def extract_fixture(request):
     normalized_bytes = b"ASSETS::3D " + input_bytes.removeprefix(b"ASSETS::3D ")
     Path(request["normalized_path"]).write_bytes(normalized_bytes)
     width = int(normalized_bytes.split()[-1])
-    triangles = [[[0, 0, 0], [width, 0, 0], [width, 400, 300]],
-                 [[0, 0, 0], [width, 400, 300], [0, 400, 0]]]
+    triangles = [[[0, 0, 0], [width, 0, 0], [width, 300, 450]],
+                 [[0, 0, 0], [width, 300, 450], [0, 300, 0]]]
     artifact = {"schema": "almond-triangles/v1", "units": "mm", "up_axis": "z", "origin": "preserved",
                 "input_sha256": hashlib.sha256(input_bytes).hexdigest(),
                 "source_sha256": hashlib.sha256(normalized_bytes).hexdigest(), "triangle_count": 2,
-                "bounds_mm": [0, 0, 0, width, 400, 300]}
+                "bounds_mm": [0, 0, 0, width, 300, 450]}
     contents = json.dumps({**artifact, "triangles_mm": triangles}).encode()
     Path(request["output_path"]).write_bytes(contents)
     return {**request, **artifact, "status": "success", "complete": True,
@@ -53,7 +53,7 @@ def test_register_and_refresh_plan(tmp_path, call_tool):
     manifest(roots["generated"], "generated_assets", {"asset_id": "chair", "file": "chair.glb", "license": "CC-BY-4.0"})
     (roots["generated"] / "chair.glb").write_bytes(b"legacy source fixture")
     source = tmp_path / "Reviewed Input.3DM"
-    source.write_bytes(b"mock 3DM, width 800")
+    source.write_bytes(b"mock 3DM, width 600")
     fail_extract = False
     extract_version = 4
     requests = []
@@ -80,9 +80,12 @@ def test_register_and_refresh_plan(tmp_path, call_tool):
     ))
 
     def check_package(result, width, stem):
-        assert result["status"] == "success", result
+        assert result["status"] == "executed", result
+        assert set(result) == {"status", "model_path", "package_dir"}
         asset, = json.loads((roots["drawing"] / "manifest.json").read_text())["assets"]
         assert asset["drawing_roles"] == ["plan"]
+        assert asset["category"] == "Office Chairs"
+        assert asset["volume_m3"] == {600: 0.081, 900: 0.1215}[width]
         assert asset["license"] == asset["legacy_source"]["license"] == "CC-BY-4.0"
         model_file = Path(result["model_path"])
         assert model_file.read_bytes() == f"ASSETS::3D mock 3DM, width {width}".encode()
@@ -121,23 +124,34 @@ def test_register_and_refresh_plan(tmp_path, call_tool):
 
     options = {"asset_id": "chair", "name": "Chair", "source_3dm": str(source),
                "description": "Reading chair", "tags": ["seating"]}
+    manifest_path = roots["drawing"] / "manifest.json"
+    empty_manifest = manifest_path.read_bytes()
+    for category_args in ({}, {"category": " \t "}):
+        _, refused = call_tool(server, "asset_04-register", **options, **category_args)
+        assert refused["error_code"] == "invalid_arguments"
+        assert requests == []
+        assert manifest_path.read_bytes() == empty_manifest
+    options["category"] = "Office Chairs"
     _, registered = call_tool(server, "asset_04-register", **options)
-    assert Path(registered["manifest_path"]) == roots["drawing"] / "manifest.json"
-    assert registered["source_path_preserved"] is False
-    original = check_package(registered, 800, "model")
-    _, compact = call_tool(server, "asset_01-get", asset_id="chair")
-    assert compact["asset"]["asset_dimension"] == "3d" and compact["asset"]["drawing_ready"] is True
-    assert {"asset_id", "description", "sha256", "drawing_roles", "verification_basis"}.isdisjoint(compact["asset"])
-    _, details = call_tool(server, "asset_01-get", asset_id="chair",
-                           field_groups=["source", "metadata", "drawing", "audit"])
+    original = check_package(registered, 600, "model")
+    unchanged_manifest = manifest_path.read_bytes()
+    requests.clear()
+    _, duplicate = call_tool(server, "asset_04-register", **options)
+    assert duplicate["error_code"] == "asset_id_already_exists"
+    assert duplicate["message"]
+    assert requests == []
+    assert manifest_path.read_bytes() == unchanged_manifest
+    _, listed = call_tool(server, "asset_00-search_list", category="OFFICE CHAIRS")
+    assert listed["assets"] == [{"name": "Chair", "category": "Office Chairs", "volume_m3": 0.081}]
+    _, details = call_tool(server, "asset_01-get", name="Chair")
     details = details["asset"]
-    assert details["source"]["sha256"] == sha(source) and details["license"] == "CC-BY-4.0"
-    assert details["description"] == "Reading chair" and details["tags"] == ["seating"]
-    assert details["drawing_roles"] == ["plan"] and details["drawing_package"].endswith("/drawing")
-    assert details["verification_basis"] in {"file_hashes", "recent_hashes_unchanged_file_stats"}
-    assert "file" not in details
+    assert details["asset_id"] == "chair" and details["asset_dimension"] == "3d"
+    assert details["description"] == "Reading chair" and details["tag"] == ["seating"]
+    assert details["dimensions_mm"] == {"width": 600, "depth": 300, "height": 450}
+    assert details["volume_m3"] == 0.081 and details["drawing_roles"] == ["plan"]
+    assert details["2d_ready"] and details["3d_ready"]
     assert Path(registered["model_path"]).name == "model.3dm"
-    assert source.read_bytes() == b"mock 3DM, width 800"
+    assert source.read_bytes() == b"mock 3DM, width 600"
     registered_asset, = json.loads((roots["drawing"] / "manifest.json").read_text())["assets"]
     assert registered_asset["source"] | {"registered_at": None} == {
         "path": str(source), "sha256": sha(source), "registered_at": None,
@@ -148,9 +162,9 @@ def test_register_and_refresh_plan(tmp_path, call_tool):
     # An earlier registered 3DM can have a different stem and extension case.
     renamed = Path(registered["model_path"]).with_name("Chair.v2.3DM")
     Path(registered["model_path"]).rename(renamed)
-    manifest_path = roots["drawing"] / "manifest.json"
     recorded = json.loads(manifest_path.read_text())
     recorded["assets"][0]["file"] = renamed.relative_to(roots["drawing"]).as_posix()
+    recorded["assets"][0]["name"] = "Legacy Chair"
     manifest_path.write_text(json.dumps(recorded), encoding="utf-8")
 
     # A running older Bridge must leave the existing asset and its manifest intact.
@@ -168,24 +182,29 @@ def test_register_and_refresh_plan(tmp_path, call_tool):
         assert manifest_path.read_bytes() == previous_manifest
 
     extract_version = 4
-    renamed.write_bytes(b"mock 3DM, width 1000")
+    renamed.write_bytes(b"mock 3DM, width 900")
     fail_extract = True
     _, failed = call_tool(server, "asset_03-refresh", asset_id="chair")
     assert failed["registration_applied"] is False
-    assert renamed.read_bytes() == b"mock 3DM, width 1000"
+    assert renamed.read_bytes() == b"mock 3DM, width 900"
     assert json.loads(manifest_path.read_text()) == recorded
 
     fail_extract = False
     _, refreshed = call_tool(server, "asset_03-refresh", asset_id="chair")
-    assert Path(refreshed["manifest_path"]) == manifest_path
-    assert refreshed["source_path_preserved"] and refreshed["previous_files_retained"]
-    assert refreshed["rhino_linked_instances_updated"] is False
     assert Path(refreshed["model_path"]) == renamed
-    check_package(refreshed, 1000, "Chair.v2")
+    check_package(refreshed, 900, "Chair.v2")
+    _, latest = call_tool(server, "asset_01-get", asset_id="chair")
+    assert latest["asset"]["volume_m3"] == 0.1215
 
-    _, replaced = call_tool(server, "asset_04-register", **options, replace_existing=True)
+    _, replaced = call_tool(server, "asset_04-register",
+                           **{**options, "category": " office chairs ", "name": "Reading Chair"},
+                           replace_existing=True)
     assert Path(replaced["model_path"]) == renamed
-    check_package(replaced, 800, "Chair.v2")
+    check_package(replaced, 600, "Chair.v2")
+    _, updated = call_tool(server, "asset_01-get", name="Reading Chair")
+    assert updated["asset"]["asset_id"] == "chair"
+    _, listed = call_tool(server, "asset_00-search_list", category="Office Chairs")
+    assert [asset["name"] for asset in listed["assets"]] == ["Reading Chair"]
     assert json.loads(manifest_path.read_text())["assets"][0]["file"] == recorded["assets"][0]["file"]
     assert {path.name: path.read_bytes() for path in original.iterdir()} == original_files
     backups = roots["drawing"] / "manifest-backups"
@@ -202,7 +221,7 @@ def test_register_and_refresh_plan(tmp_path, call_tool):
 
     _, generated = call_tool(server, "asset_03-refresh", asset_id="chair")
     assert Path(generated["model_path"]) == renamed
-    check_package(generated, 800, "Chair.v2")
+    check_package(generated, 600, "Chair.v2")
     assert list(backups.iterdir()) == [archived]
     assert json.loads(archived.read_bytes()) == existing
 
@@ -227,6 +246,65 @@ def linked_asset(tmp_path):
             replace_existing=True, extract=extract)
 
     return source, tmp_path / "manifest.json", publish
+
+
+@pytest.mark.parametrize("tool", ["asset_03-refresh", "asset_04-register"])
+@pytest.mark.parametrize("fault", ["unconfirmed", "index"])
+def test_publication_recovery(linked_asset, monkeypatch, call_tool, tool, fault):
+    source, manifest_path, _ = linked_asset
+    root = manifest_path.parent
+    previous_manifest = manifest_path.read_bytes()
+    previous_model = source.read_bytes()
+    index = AssetLibraryIndexer(root, "drawing_assets", "drawing")
+    draws = []
+
+    def bridge(payload, **_):
+        request = json.loads(payload)
+        if request["type"] == "get_rhino_context":
+            return json.dumps({"status": "success", "capabilities": {"drawing_asset_extract": 4}})
+        draws.append(request["type"])
+        return json.dumps(extract_fixture(request))
+
+    def fail_publication(*_args, **_kwargs):
+        raise drawing_assets.PublicationUnconfirmed(f"Reconcile held-source.3dm with {source}")
+
+    def fail_index():
+        raise OSError("Index is temporarily unavailable")
+
+    server = FastMCP("Asset recovery tests")
+    register(server, SimpleNamespace(
+        DRAWING_LIBRARY_DIR=root, DRAFTING_LIBRARY_DIR=root,
+        GENERATED_LIBRARY_DIR=root, _send_and_receive=bridge,
+        drawing_asset_indexer=index,
+        generated_asset_indexer=SimpleNamespace(assets={}, get=lambda _asset_id: None),
+        diagram_asset_indexer=SimpleNamespace(assets={}),
+    ))
+    args = {"asset_id": "chair"}
+    if tool == "asset_04-register":
+        args.update(source_3dm=str(root / "reviewed.3dm"), name="Chair", category="Chairs", replace_existing=True)
+    if fault == "unconfirmed":
+        monkeypatch.setattr(drawing_assets, "publish_revision", fail_publication)
+    else:
+        monkeypatch.setattr(index, "_load", fail_index)
+
+    raw, response = call_tool(server, tool, **args)
+    assert raw.structured_content == response
+    assert draws == ["drawing_asset_extract"]
+    assert response["status"] == "error"
+    assert response["message"] and response["next_step_guide"]
+    if fault == "unconfirmed":
+        assert response["error_code"] == "asset_publication_unconfirmed"
+        assert response["registration_applied"] is None and response["requires_reconciliation"] is True
+        assert "held-source.3dm" in response["message"] and str(source) in response["message"]
+        assert manifest_path.read_bytes() == previous_manifest
+        assert source.read_bytes() == previous_model
+    else:
+        assert response["error_code"] == "asset_index_refresh_failed"
+        assert response["registration_applied"] is True and response["live_index_refreshed"] is False
+        assert "Reconnect" in response["next_step_guide"]
+        assert manifest_path.read_bytes() != previous_manifest
+        published = AssetLibraryIndexer(root, "drawing_assets", "drawing").get("chair")
+        assert audit_package(root / published["drawing_package"], source)["status"] == "success"
 
 
 def editor_save(source, contents):
@@ -389,9 +467,10 @@ def test_manifest_source_write_guard(linked_asset, monkeypatch, normalized):
 
     monkeypatch.setattr(os, "replace", write_during_commit)
     if os.name == "nt":
-        result = publish("refresh")
+        publish("refresh")
         assert writer_status == "blocked"
-        assert result["asset"]["sha256"] == sha(source)
+        published, = json.loads(manifest_path.read_bytes())["assets"]
+        assert published["sha256"] == sha(source)
         with source.open("r+b") as editor:
             editor.write(b"after commit")
     else:
@@ -470,7 +549,8 @@ def test_manifest_failure_can_retry(linked_asset, monkeypatch):
     assert manifest_path.read_bytes() == original_manifest
     result = publish("refresh")
     assert Path(result["model_path"]) == source
-    assert result["asset"]["sha256"] == sha(source)
+    published, = json.loads(manifest_path.read_bytes())["assets"]
+    assert published["sha256"] == sha(source)
 
 
 def drawing_package(library, package, filename, contents):
@@ -530,12 +610,14 @@ def test_search_list_drawing_id_is_exclusive(tmp_path, call_tool):
     package.mkdir()
     server = drawing_package(tmp_path, package, "model.svg", b"<svg/>")
 
-    _, drawing = call_tool(server, "asset_00-search_list", asset_id="chair")
+    response, drawing = call_tool(server, "asset_00-search_list", asset_id="chair")
+    assert response.structured_content == drawing
+    assert set(drawing) == {"package_dir", "manifest", "plan_svg_uri"}
     assert drawing["manifest"]["source"]["asset_id"] == "chair"
     assert drawing["plan_svg_uri"] == "almond://assets/chair/drawing/plan/50"
 
     _, missing = call_tool(server, "asset_00-search_list", asset_id="unknown")
-    assert missing == {"status": "error", "message": "No stored drawing for this asset"}
+    assert missing == {"error_code": "asset_drawing_not_found", "message": "No stored drawing for this asset"}
 
     for filters in ({"query": "chair"}, {"category": ""}, {"limit": 10}, {"offset": 0}):
         response, error = call_tool(server, "asset_00-search_list", asset_id="chair", **filters)
@@ -545,7 +627,7 @@ def test_search_list_drawing_id_is_exclusive(tmp_path, call_tool):
     catalogue = tmp_path / "manifest.json"
     catalogue.unlink()
     _, missing = call_tool(server, "asset_00-search_list", asset_id="chair")
-    assert missing == {"status": "error", "message": "No stored drawing for this asset"}
+    assert missing == {"error_code": "asset_drawing_not_found", "message": "No stored drawing for this asset"}
     catalogue.write_text("{", encoding="utf-8")
     _, damaged = call_tool(server, "asset_00-search_list", asset_id="chair")
     assert damaged["error_code"] == "invalid_drawing_package"
@@ -641,21 +723,20 @@ def test_library_results_are_reusable(tmp_path, monkeypatch, call_tool):
     assert logic["metadata"] == metadata
 
     _, page = call_tool(server, "asset_00-search_list", limit=1)
-    assert page["assets"][0]["asset_id"] == "chair-a"
+    assert page["assets"] == [{"name": "chair-a", "category": "other", "volume_m3": None}]
     _, next_page = call_tool(server, "asset_00-search_list", limit=1, offset=page["next_offset"])
-    assert next_page["assets"][0]["asset_id"] == "chair-b"
+    assert next_page["assets"][0]["name"] == "chair-b"
     assert next_page["next_offset"] is None
 
     _, repository = call_tool(server, "asset_00-search_list", query="chair")
     expected_dimensions = {"chair-a": "2d", "chair-b": "3d"}
     assert repository["total"] == 2
-    assert {asset["asset_id"]: asset["asset_dimension"] for asset in repository["assets"]} == expected_dimensions
-    assert all("kind" not in asset for asset in repository["assets"])
+    assert {asset["name"] for asset in repository["assets"]} == expected_dimensions.keys()
     for asset_id, dimension in expected_dimensions.items():
         _, filtered = call_tool(server, "asset_00-search_list", query="chair", asset_dimension=dimension)
         assert filtered["total"] == 1
         asset, = filtered["assets"]
-        assert (asset["asset_id"], asset["asset_dimension"]) == (asset_id, dimension)
+        assert asset["name"] == asset_id
     for invalid in ({"asset_dimension": "model"}, {"limit": 0}, {"offset": -1}, {"max_width_mm": -10}):
         response, error = call_tool(server, "asset_00-search_list", **invalid)
         assert response.is_error and error["error_code"] == "invalid_arguments"
@@ -668,7 +749,7 @@ def test_library_results_are_reusable(tmp_path, monkeypatch, call_tool):
     assert details["asset"]["file"] == "chair-a.svg"
 
 
-def test_catalogue_search_applies_all_filters(tmp_path, call_tool, monkeypatch):
+def test_catalogue_search_applies_all_filters(tmp_path, call_tool):
     drawing = tmp_path / "drawing"
     generated = tmp_path / "generated"
     package = drawing / "chair-drawings"
@@ -688,7 +769,8 @@ def test_catalogue_search_applies_all_filters(tmp_path, call_tool, monkeypatch):
 
     chair = {"asset_id": "chair", "product": "Chair", "file": source.name, "sha256": sha(source),
              "category": "seating", "drawing_package": package.name, "tags": ["organic-2026-09"],
-             "dimensions_mm": {"width": 600, "depth": 500, "height": 825}}
+             "dimensions_mm": {"width": 600, "depth": 500, "height": 825}, "volume_m3": 0.2475,
+             "drawing_roles": ["plan"], "description": "Chair for work"}
     drawing_only = {"asset_id": "chair-elevation", "name": "Chair elevation", "file": "chair.svg",
                     "category": "seating", "dimensions_mm": {"width": 550, "depth": 0}}
     bad_dimensions = (None, {"width": "400"}, {"width": -1}, {"width": True})
@@ -707,56 +789,97 @@ def test_catalogue_search_applies_all_filters(tmp_path, call_tool, monkeypatch):
     (generated / "stool.obj").write_bytes(b"source fixture")
     server = FastMCP("Asset search workflow")
     register(server, SimpleNamespace(
+        DRAFTING_LIBRARY_DIR=tmp_path / "drafting",
         drawing_asset_indexer=AssetLibraryIndexer(drawing, "drawing_assets", "drawing"),
         generated_asset_indexer=AssetLibraryIndexer(generated, "generated_assets", "generated"),
     ))
 
-    _, exact = call_tool(server, "asset_00-search_list", query=" Chair ")
+    response, exact = call_tool(server, "asset_00-search_list", query=" Chair ")
+    assert response.structured_content == exact
     assert exact["total"] == 1
     registered, = exact["assets"]
-    assert registered == {
-        "asset_id": "chair", "product": "Chair", "category": "seating", "asset_dimension": "3d",
-        "model_status": "ready", "drawing_status": "current", "drawing_ready": True, "source_available": True,
-        "dimensions_mm": {"width": 600, "depth": 500, "height": 825},
-    }
+    assert registered == {"name": "Chair", "category": "seating", "volume_m3": 0.2475}
+    assert "asset_01-get tool" in exact["next_step_guide"] and "asset_02-place tool" in exact["next_step_guide"]
     _, excluded = call_tool(server, "asset_00-search_list", query="chair", asset_dimension="2d")
     assert excluded["total"] == 0
 
     _, found = call_tool(server, "asset_00-search_list", query=" OFFICE ORGANIC-2026-09 ", category=" Seating ")
     legacy, = found["assets"]
-    assert (legacy["asset_id"], legacy["asset_dimension"], legacy["model_status"]) == ("a-legacy", "3d", "needs_conversion")
-    assert "next_tool" not in legacy
-    assert legacy["conversion_target"] == "3dm"
-    assert "dimensions_mm" not in legacy
+    assert legacy == {"name": "Stool", "category": "seating", "volume_m3": None}
     _, wrong = call_tool(server, "asset_00-search_list", query="office nonexistent")
     assert wrong["total"] == 0
 
     _, ranked = call_tool(server, "asset_00-search_list", query="chair organ", limit=1)
     assert ranked["total"] == 2
-    assert [asset["asset_id"] for asset in ranked["assets"]] == ["chair"]
+    assert [asset["name"] for asset in ranked["assets"]] == ["Chair"]
     _, following = call_tool(server, "asset_00-search_list", query="chair organ", limit=1, offset=ranked["next_offset"])
-    assert [asset["asset_id"] for asset in following["assets"]] == ["a-legacy"]
+    assert [asset["name"] for asset in following["assets"]] == ["Stool"]
     assert following["next_offset"] is None
 
     _, fitted = call_tool(server, "asset_00-search_list", max_width_mm=600, max_depth_mm=500)
-    assert [asset["asset_id"] for asset in fitted["assets"]] == ["chair", "chair-elevation"]
+    assert [asset["name"] for asset in fitted["assets"]] == ["Chair", "Chair elevation"]
     _, height = call_tool(server, "asset_00-search_list", max_height_mm=824)
     assert height["total"] == 0
     _, narrow = call_tool(server, "asset_00-search_list", query="chair", max_width_mm=599)
     assert narrow["total"] == 0
-    _, details = call_tool(server, "asset_01-get", asset_id="chair", field_groups=["paths"])
-    assert details["asset"]["model_path"] == str(source)
-    if source.drive:
-        other_drive = "X:" if source.drive.upper() != "X:" else "Y:"
-        monkeypatch.setenv("ALMOND_PROJECT_ROOT", other_drive + "/project")
-        _, details = call_tool(server, "asset_01-get", asset_id="chair", field_groups=["paths"])
-        assert details["asset"]["model_path"] == details["asset"]["source_path"] == str(source)
+    response, details = call_tool(server, "asset_01-get", name=" chAIR ")
+    assert response.structured_content == details
+    assert details["asset"] == {
+        "asset_id": "chair", "name": "Chair", "product": "Chair", "category": "seating",
+        "asset_dimension": "3d", "model_status": "ready", "2d_ready": True, "3d_ready": True,
+        "dimensions_mm": {"width": 600, "depth": 500, "height": 825}, "volume_m3": 0.2475,
+        "drawing_roles": ["plan"], "description": "Chair for work", "tag": ["organic-2026-09"],
+    }
+    assert "asset_02-place tool" in details["next_step_guide"]
+
+    source.write_bytes(b"edited model fixture")
+    _, stale = call_tool(server, "asset_01-get", asset_id="chair")
+    assert stale["asset"]["model_status"] == "needs_refresh"
+    assert stale["asset"]["2d_ready"] and stale["asset"]["3d_ready"]
+    assert "asset_03-refresh tool" in stale["next_step_guide"]
+
+    (package / "plan.dxf").unlink()
+    _, missing_dxf = call_tool(server, "asset_01-get", asset_id="chair")
+    assert not missing_dxf["asset"]["2d_ready"] and missing_dxf["asset"]["3d_ready"]
+    assert "asset_03-refresh tool" in missing_dxf["next_step_guide"]
 
 
-def test_source_only_asset_requires_conversion(tmp_path, call_tool):
+def test_get_ambiguous_name_and_invalid_selectors(tmp_path, call_tool):
     roots = {variable: tmp_path / name for variable, name in paths.LIBRARY_DIRS.items()}
-    drawing = roots["RHINO_MCP_DRAWING_ASSET_DIR"]
-    manifest(drawing, "drawing_assets", {"asset_id": "legacy-chair", "product": "Legacy chair", "file": "chair.obj"})
+    manifest(roots["RHINO_MCP_DRAWING_ASSET_DIR"], "drawing_assets",
+             {"asset_id": "chair-a", "product": "Armchair", "category": "seating", "file": "chair.svg"},
+             {"asset_id": "chair-b", "name": "armchair", "category": "other", "file": "chair-b.3dm"})
+
+    def unexpected_bridge(*_args, **_kwargs):
+        pytest.fail("Asset lookup must not contact Rhino")
+
+    server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots, send=unexpected_bridge).mcp
+
+    response, result = call_tool(server, "asset_01-get", name=" ArmChair ")
+    assert response.is_error and response.structured_content == result
+    assert "status" not in result and result["error_code"] == "asset_name_ambiguous"
+    assert result["matches"] == [
+        {"asset_id": "chair-a", "name": "Armchair", "category": "seating"},
+        {"asset_id": "chair-b", "name": "armchair", "category": "other"},
+    ]
+    for invalid in ({}, {"name": "Armchair", "asset_id": "chair-a"}, {"asset_id": "chair-a", "field_groups": ["paths"]}):
+        response, result = call_tool(server, "asset_01-get", **invalid)
+        assert response.is_error and result["error_code"] == "invalid_arguments"
+    response, result = call_tool(server, "asset_01-get", name="Arm")
+    assert response.is_error and result["error_code"] == "asset_not_found"
+
+
+@pytest.mark.parametrize(("root_variable", "library", "replace_existing"), [
+    ("RHINO_MCP_DRAWING_ASSET_DIR", "drawing_assets", True),
+    ("RHINO_MCP_GENERATED_ASSET_DIR", "generated_assets", False),
+])
+def test_source_only_asset_requires_conversion(tmp_path, call_tool, root_variable, library, replace_existing):
+    roots = {variable: tmp_path / name for variable, name in paths.LIBRARY_DIRS.items()}
+    drawing = roots[root_variable]
+    manifest(drawing, library, {
+        "asset_id": "legacy-chair", "product": "Legacy chair", "file": "chair.obj",
+        "dimensions_mm": {"width": 600, "depth": 300, "height": 450},
+    })
     (drawing / "chair.obj").write_bytes(b"source fixture")
 
     def unexpected_bridge(*_args, **_kwargs):
@@ -767,7 +890,8 @@ def test_source_only_asset_requires_conversion(tmp_path, call_tool):
     _, rejected = call_tool(server, "asset_02-place", asset_id="legacy-chair")
     assert found["asset"]["conversion_target"] == rejected["conversion_target"] == "3dm"
     assert "next_tool" not in found["asset"] and "next_tool" not in rejected
-    assert "asset_04-register tool" in rejected["message"]
+    assert "asset_04-register tool" in rejected["next_step_guide"] == found["next_step_guide"]
+    assert ("replace_existing=true" in rejected["next_step_guide"]) == replace_existing
     assert rejected["mutation_state"] == "not_started"
 
 
@@ -802,7 +926,7 @@ def test_3d_placement_rejects_bridge_without_floor_support(tmp_path, call_tool):
     assert result["mutation_state"] == "not_started"
 
 
-@pytest.mark.parametrize("floor", ["", "4F"])
+@pytest.mark.parametrize("floor", ["", "2F"])
 def test_3d_placement_sends_the_instance_floor(tmp_path, call_tool, floor):
     roots = {variable: tmp_path / name for variable, name in paths.LIBRARY_DIRS.items()}
     drawing = roots["RHINO_MCP_DRAWING_ASSET_DIR"]
@@ -820,12 +944,17 @@ def test_3d_placement_sends_the_instance_floor(tmp_path, call_tool, floor):
         assert request["floor"] == floor
         assert request["file_path"] == str(source)
         assert "floor" not in request["metadata"]
-        return json.dumps({"status": "success", "object_guid": "instance-guid", "mutation_state": "completed"})
+        return json.dumps({
+            "status": "success", "object_guid": "instance-guid", "definition_created": True,
+            "definition_refreshed": True, "affected_existing_instances": 1, "mutation_state": "completed",
+        })
 
     server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots, send=bridge).mcp
-    _, result = call_tool(server, "asset_02-place", asset_id="chair", floor=floor)
-    assert result["object_guid"] == "instance-guid"
-    assert result["mutation_state"] == "completed"
+    response, result = call_tool(server, "asset_02-place", asset_id="chair", floor=floor)
+    assert response.structured_content == result == {
+        "status": "executed", "rhino_guid": "instance-guid", "definition_refreshed": True,
+        "affected_existing_instances": 1, "mutation_state": "completed",
+    }
 
 
 @pytest.mark.parametrize(("tool", "root_variable", "library"), [
@@ -847,13 +976,16 @@ def test_2d_and_diagram_placement_omit_floor(tmp_path, call_tool, tool, root_var
 
     server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots, send=bridge).mcp
     _, result = call_tool(server, tool, asset_id="marker")
-    assert result["object_guid"] == "marker-guid"
     if tool == "asset_02-place":
+        assert result["status"] == "executed" and result["rhino_guid"] == "marker-guid"
         _, rejected = call_tool(server, tool, asset_id="marker", floor="")
         assert rejected["error_code"] == "asset_floor_not_applicable"
         assert rejected["mutation_state"] == "not_started"
+    else:
+        assert result["status"] == "success" and result["object_guid"] == "marker-guid"
     request, = requests
-    assert request["type"] == "place_drawing_asset"
+    assert request["type"] == ("place_diagram_asset" if library == "diagram_assets" else "place_drawing_asset")
+    assert Path(request["file_path"]).resolve() == (root / "marker.svg").resolve()
     assert "floor" not in request and "floor" not in request["metadata"]
 
 
@@ -873,7 +1005,72 @@ def test_stale_placement_returns_refresh(tmp_path, call_tool):
 
     server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots, send=bridge).mcp
     _, result = call_tool(server, "asset_02-place", asset_id="chair", floor="2F")
-    assert result["next_tool"] == "asset_03-refresh" and result["mutation_state"] == "not_started"
+    assert "asset_03-refresh tool" in result["next_step_guide"] and result["mutation_state"] == "not_started"
+
+
+def test_pat_asset_uses_hatch_tool_without_placement(tmp_path, call_tool):
+    roots = {variable: tmp_path / name for variable, name in paths.LIBRARY_DIRS.items()}
+    drawing = roots["RHINO_MCP_DRAWING_ASSET_DIR"]
+    manifest(drawing, "drawing_assets", {"asset_id": "hatch", "name": "Hatch", "file": "pattern.PAT"})
+    (drawing / "pattern.PAT").write_bytes(b"*FIXTURE, Test hatch\n0,0,0,0,1\n")
+    requests = []
+
+    def bridge(payload, **_):
+        request = json.loads(payload)
+        requests.append(request)
+        return json.dumps({"status": "success"})
+
+    server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots, send=bridge).mcp
+    _, details = call_tool(server, "asset_01-get", name="Hatch")
+    _, rejected = call_tool(server, "asset_02-place", asset_id=details["asset"]["asset_id"])
+    assert requests == []
+    assert not details["asset"]["2d_ready"] and not details["asset"]["3d_ready"]
+    assert rejected["error_code"] == "asset_requires_hatch_import" and rejected["mutation_applied"] is False
+    assert rejected["next_step_guide"] == details["next_step_guide"]
+    assert "drawing_04-import_hatches tool" in rejected["next_step_guide"]
+
+    _, imported = call_tool(server, "drawing_04-import_hatches", asset_id="hatch")
+    assert imported["status"] == "success"
+    assert requests == [{"type": "import_hatch_patterns", "file_path": str(drawing / "pattern.PAT")}]
+
+
+@pytest.mark.parametrize("native_outcome", ["refused", "timeout", "partial", "incomplete_success"])
+def test_placement_preserves_recovery_evidence(tmp_path, call_tool, native_outcome):
+    roots = {variable: tmp_path / name for variable, name in paths.LIBRARY_DIRS.items()}
+    drawing = roots["RHINO_MCP_DRAWING_ASSET_DIR"]
+    manifest(drawing, "drawing_assets", {"asset_id": "marker", "file": "marker.svg"})
+    (drawing / "marker.svg").write_bytes(b"<svg/>")
+    requests = []
+
+    def bridge(payload, **_):
+        requests.append(json.loads(payload))
+        if native_outcome == "refused":
+            raise ConnectionRefusedError
+        if native_outcome == "timeout":
+            raise TimeoutError
+        if native_outcome == "incomplete_success":
+            return json.dumps({"status": "success", "mutation_state": "completed"})
+        return json.dumps({"status": "error", "mutation_state": "partial", "object_guid": "placed-instance",
+                           "definition_refreshed": True, "affected_existing_instances": 1,
+                           "imported_guids": ["placed-instance"]})
+
+    server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots, send=bridge).mcp
+    response, result = call_tool(server, "asset_02-place", asset_id="marker")
+    assert len(requests) == 1 and response.structured_content == result and result["status"] == "error"
+    if native_outcome == "refused":
+        assert result["error_code"] == "asset_placement_not_started"
+        assert result["mutation_state"] == "not_started" and result["mutation_applied"] is False
+        return
+
+    assert result["error_code"] == "asset_placement_unconfirmed"
+    assert result["mutation_applied"] is None and result["requires_reconciliation"] is True
+    assert "before retrying" in result["next_step_guide"]
+    if native_outcome == "partial":
+        assert result["mutation_state"] == "partial" and result["rhino_guid"] == "placed-instance"
+        assert result["imported_guids"] == ["placed-instance"] and result["affected_existing_instances"] == 1
+        assert "inspect_02-get_objects tool" in result["next_step_guide"]
+    else:
+        assert result["mutation_state"] == "unknown" and "rhino_guid" not in result
 
 
 def test_preparation_status_returns_next_stage(tmp_path):

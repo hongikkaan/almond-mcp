@@ -7,6 +7,7 @@ from importlib.metadata import version
 import json
 from pathlib import Path
 import almond_mcp
+from almond_mcp.features.assets.category_menu import category_input_schema
 from almond_mcp.modeling_guidance import content_digest as digest, source_files as guide_files
 
 ROOT = Path(__file__).resolve().parent
@@ -93,7 +94,11 @@ def check_contract(catalog: dict, engine: Path = ENGINE) -> None:
 
 
 def schema_identity(tool: dict) -> dict:
-    return {key: tool.get(key) for key in ("name", "description", "inputSchema", "outputSchema", "annotations")}
+    identity = {key: tool.get(key) for key in ("name", "description", "inputSchema", "outputSchema", "annotations")}
+    # Library-backed examples can change while a document worker is running.
+    if identity["inputSchema"] is not None:
+        identity["inputSchema"] = category_input_schema(tool["name"], identity["inputSchema"])
+    return identity
 
 
 def catalog_identity(catalog: dict) -> str:

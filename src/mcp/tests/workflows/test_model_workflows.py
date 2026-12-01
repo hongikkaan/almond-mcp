@@ -32,12 +32,13 @@ def test_stale_intersection_count(tmp_path, monkeypatch, call_tool):
     def bridge(raw):
         request = json.loads(raw)
         if request["type"] == "get_rhino_context":
-            return json.dumps({"status": "success", "capabilities": {"intersection_queries": 1}})
+            return json.dumps({"status": "success", "capabilities": {"intersection_queries": 2}})
         assert request["expected_model_path"] == bound_model
         requested_cursors.append(request["cursor"])
         if request["cursor"] == "page-2":
             return json.dumps({"status": "error", "error_code": "stale_scope", "message": "Geometry changed"})
-        return json.dumps({"status": "success", "pairs": [{"overlap": {"status": "positive_volume"}}],
+        return json.dumps({"status": "success", "scope_state": "scope", "offset": 0,
+                           "pairs": [{"pair_index": 0, "overlap": {"status": "positive_volume"}}],
                            "unsupported_objects": [], "pagination_complete": False, "next_cursor": "page-2"})
 
     server = with_bridge(context_tools.register, bridge)
@@ -47,12 +48,82 @@ def test_stale_intersection_count(tmp_path, monkeypatch, call_tool):
     assert requested_cursors == ["", "page-2"]
 
 
+@pytest.mark.parametrize("positive_first", [False, True])
+def test_partial_intersection_count(tmp_path, monkeypatch, call_tool, positive_first):
+    monkeypatch.setenv("ALMOND_MODEL_PATH", str(tmp_path / "Atrium.3dm"))
+    statuses = ["unknown", "positive_volume"]
+    if positive_first:
+        statuses.reverse()
+    requested = []
+
+    def bridge(raw):
+        request = json.loads(raw)
+        if request["type"] == "get_rhino_context":
+            return json.dumps({"status": "success", "capabilities": {"intersection_queries": 2}})
+        position = len(requested)
+        requested.append(request["cursor"])
+        done = position == 1
+        return json.dumps({"status": "success", "pairs": [{"pair_index": position,
+                           "overlap": {"status": statuses[position]}}], "unsupported_objects": [],
+                           "offset": position, "scope_state": "scope", "pagination_complete": done,
+                           "next_cursor": None if done else "page-2"})
+
+    server = with_bridge(context_tools.register, bridge)
+    reply, evidence = call_tool(server, "intersect_01-find", object_ids=[FIRST, SECOND])
+    assert not reply.is_error
+    assert evidence["assessment"] == "incomplete"
+    assert evidence["intersections"]["number"] == 1
+    assert requested == ["", "page-2"]
+
+
+@pytest.mark.parametrize("status", ["unknown", "unrecognized"])
+def test_unassessed_and_invalid_are_distinct(tmp_path, monkeypatch, call_tool, status):
+    monkeypatch.setenv("ALMOND_MODEL_PATH", str(tmp_path / "Atrium.3dm"))
+
+    def bridge(raw):
+        if json.loads(raw)["type"] == "get_rhino_context":
+            return json.dumps({"status": "success", "capabilities": {"intersection_queries": 2}})
+        return json.dumps({"status": "success", "offset": 0, "scope_state": "scope", "pagination_complete": True,
+                           "pairs": [{"pair_index": 0, "overlap": {"status": status}}], "unsupported_objects": []})
+
+    server = with_bridge(context_tools.register, bridge)
+    reply, evidence = call_tool(server, "intersect_01-find", object_ids=[FIRST, SECOND])
+    assert evidence["assessment"] == "incomplete"
+    if status == "unknown":
+        assert not reply.is_error and evidence["unassessed_pairs"] == 1
+        assert evidence["intersections"] == {"number": 0}
+    else:
+        assert reply.is_error and evidence["error_code"] == "invalid_intersection_response"
+        assert "intersections" not in evidence
+
+
 def test_invalid_scope(call_tool):
     attempted = []
     server = with_bridge(context_tools.register, attempted.append)
     result, evidence = call_tool(server, "inspect_02-get_objects", scope="wall-selection")
     assert result.is_error and evidence["error_code"] == "invalid_arguments"
     assert attempted == []
+
+
+def test_duplicate_and_overlap_counts(tmp_path, monkeypatch, call_tool):
+    monkeypatch.setenv("ALMOND_MODEL_PATH", str(tmp_path / "Rails.3dm"))
+    statuses = ["identical_geometry"] * 4 + ["unknown", "positive_volume", "zero_volume"]
+
+    def bridge(raw):
+        request = json.loads(raw)
+        if request["type"] == "get_rhino_context":
+            return json.dumps({"status": "success", "capabilities": {"intersection_queries": 2}})
+        return json.dumps({"status": "success", "scope_state": "scope", "offset": 0, "pagination_complete": True,
+                           "pairs": [{"pair_index": i, "overlap": {"status": status}}
+                                     for i, status in enumerate(statuses)], "unsupported_objects": []})
+
+    server = with_bridge(context_tools.register, bridge)
+    reply, evidence = call_tool(server, "intersect_01-find", object_ids=[FIRST, SECOND])
+    assert not reply.is_error
+    assert evidence["assessment"] == "incomplete" and evidence["unassessed_pairs"] == 1
+    assert evidence["intersections"] == {"number": 1}
+    assert evidence["duplicates"] == {"number": 4}
+    assert "pairs" not in evidence and "image" not in evidence
 
 
 def test_object_geometry_and_dictionary(tmp_path, monkeypatch, call_tool):
@@ -105,28 +176,29 @@ def test_lost_holon_reply(tmp_path, monkeypatch, call_tool, operation):
     model = tmp_path / "Atrium.3dm"
     monkeypatch.setenv("ALMOND_MODEL_PATH", str(model))
     store = AlmondStore(tmp_path / "project.sqlite3")
-    scene_id = store.create_scene("Entrance")["scene_id"]
     server = FastMCP("Holon registration workflow")
     dispatched = []
 
     def bridge(raw):
         request = json.loads(raw)
         if request["type"] == "get_rhino_context":
-            return json.dumps({"status": "success", "capabilities": {"design_components": 1, "component_registry": 2}})
+            return json.dumps({"status": "success", "capabilities": {
+                "design_components": 1, "component_registry": 2, "component_scene_membership": 1,
+            }})
         assert request["type"] == "design_component"
         dispatched.append(request)
         if request["action"] == operation:
             raise TimeoutError("Native registration reply lost")
         assert request["action"] == "upsert"
         return json.dumps({"status": "success", "component": {
-            **request, "model_path": request["expected_model_path"], "rhino_group_id": SECOND, "complete": True,
+            **request, "model_path": request["expected_model_path"], "rhino_group_id": SECOND,
+            "scene_ids": [], "complete": True,
             "objects": [{"rhino_guid": FIRST, "component_id": request["component_id"],
                          "object_type": "Brep", "bounds_mm": [0, 0, 0, 10, 10, 10]}],
         }})
 
     component_tools.register(server, SimpleNamespace(_send_and_receive=bridge, retrieval_store=store))
-    _, created = call_tool(server, "scene_13-upsert_holon", name="Entrance canopy", object_ids=[FIRST],
-                           scene_ids=[scene_id])
+    _, created = call_tool(server, "scene_13-upsert_holon", name="Entrance canopy", object_ids=[FIRST])
     if operation == "unregister":
         assert created["status"] == "success"
         _, evidence = call_tool(server, "scene_09-remove_holon", holon_id=created["holon"]["holon_id"])

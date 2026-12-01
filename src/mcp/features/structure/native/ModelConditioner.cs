@@ -88,6 +88,15 @@ namespace RhinoAlmondBridge
         public SectionSpec Section { get; set; }
     }
 
+    internal sealed record StructureInputIssue(string ObjectId, string Reason, string Message)
+    {
+        internal const string Missing = "missing";
+        internal const string Unsupported = "unsupported";
+        internal const string UnsupportedShell = "unsupported_shell";
+        internal const string Unconvertible = "unconvertible";
+        internal const string InvalidGuid = "invalid_guid";
+    }
+
     /// <summary>Output of ModelConditioner.Condition: analysis-ready geometry.</summary>
     public class ConditionedModel
     {
@@ -96,6 +105,10 @@ namespace RhinoAlmondBridge
 
         /// <summary>Declared anchor/support points (Rhino point objects in the GUID set).</summary>
         public List<Point3d> AnchorPoints { get; set; } = new List<Point3d>();
+
+        internal List<string> AnchorGuids { get; } = new List<string>();
+        internal List<StructureInputIssue> InputIssues { get; } = new List<StructureInputIssue>();
+        internal int InputObjectCount { get; set; }
 
         public List<string> Warnings { get; set; } = new List<string>();
         /// <summary>Solids that are neither prismatic members nor thin plates (not analysed).</summary>
@@ -134,6 +147,11 @@ namespace RhinoAlmondBridge
         /// </summary>
         public ConditionedModel Condition(RhinoDoc doc, IEnumerable<string> guidStrings)
         {
+            return Condition(doc, guidStrings, strictNative: false);
+        }
+
+        internal ConditionedModel Condition(RhinoDoc doc, IEnumerable<string> guidStrings, bool strictNative)
+        {
             var model = new ConditionedModel
             {
                 Tolerance = doc.ModelAbsoluteTolerance,
@@ -141,25 +159,47 @@ namespace RhinoAlmondBridge
             };
 
             var rawBeams = new List<ConditionedBeam>();
+            var seen = new HashSet<Guid>();
 
             foreach (var guidStr in guidStrings ?? Enumerable.Empty<string>())
             {
                 Guid guid;
-                if (!Guid.TryParse(guidStr, out guid))
+                if (!Guid.TryParse(guidStr, out guid) || (strictNative && guid == Guid.Empty))
                 {
-                    model.Warnings.Add($"Ignored malformed GUID '{guidStr}'.");
+                    if (strictNative)
+                    {
+                        model.InputIssues.Add(new StructureInputIssue(guidStr, StructureInputIssue.InvalidGuid,
+                            "Provide a valid Rhino object GUID."));
+                    }
+                    else
+                    {
+                        model.Warnings.Add($"Ignored malformed GUID '{guidStr}'.");
+                    }
                     continue;
                 }
 
+                if (strictNative && !seen.Add(guid))
+                {
+                    continue;
+                }
                 var obj = doc.Objects.FindId(guid);
                 if (obj == null)
                 {
-                    model.Warnings.Add($"GUID {guidStr} not found in document.");
+                    if (strictNative)
+                    {
+                        model.InputIssues.Add(new StructureInputIssue(guidStr, StructureInputIssue.Missing,
+                            "The object was not found in the current Rhino document."));
+                    }
+                    else
+                    {
+                        model.Warnings.Add($"GUID {guidStr} not found in document.");
+                    }
                     continue;
                 }
 
-                Classify(obj, guidStr, model, rawBeams);
+                Classify(obj, guidStr, model, rawBeams, strictNative);
             }
+            model.InputObjectCount = seen.Count;
 
             if (model.SolidMembers > 0)
                 model.Warnings.Add($"{model.SolidMembers} solid member(s) were read as their centre lines, with solid " +
@@ -172,8 +212,28 @@ namespace RhinoAlmondBridge
             if (rawBeams.Count > 0)
             {
                 var welded = MergeNodes(rawBeams, model.Tolerance);
-                var split = SplitAtIntersections(welded, model.Tolerance);
-                model.Beams.AddRange(split);
+                model.Beams.AddRange(SplitAtIntersections(welded, model.Tolerance));
+                if (strictNative)
+                {
+                    var converted = model.Beams.SelectMany(b => b.SourceGuids).ToHashSet();
+                    foreach (var source in rawBeams.SelectMany(b => b.SourceGuids).Distinct())
+                    {
+                        if (!converted.Contains(source))
+                        {
+                            model.InputIssues.Add(new StructureInputIssue(source, StructureInputIssue.Unconvertible,
+                                "The member has no usable axis after joining nodes at the model tolerance."));
+                        }
+                    }
+                }
+
+                var retainedAxes = new HashSet<Curve>(model.Beams.Select(b => b.Axis), ReferenceEqualityComparer.Instance);
+                foreach (var axis in rawBeams.Concat(welded).Select(b => b.Axis).Distinct<Curve>(ReferenceEqualityComparer.Instance))
+                {
+                    if (!retainedAxes.Contains(axis))
+                    {
+                        axis.Dispose();
+                    }
+                }
             }
 
             // Longest single member = per-member span estimate; the overall
@@ -208,20 +268,46 @@ namespace RhinoAlmondBridge
         public void Classify(RhinoObject obj, string guidStr, ConditionedModel model,
             List<ConditionedBeam> rawBeams)
         {
+            Classify(obj, guidStr, model, rawBeams, strictNative: false);
+        }
+
+        private void Classify(RhinoObject obj, string guidStr, ConditionedModel model,
+            List<ConditionedBeam> rawBeams, bool strictNative)
+        {
             double scale = model.UnitScaleToMeters;
             var geom = obj.Geometry;
+
+            if (strictNative && (geom == null || !geom.IsValid))
+            {
+                model.InputIssues.Add(new StructureInputIssue(guidStr, StructureInputIssue.Unconvertible,
+                    "The object does not have valid Rhino geometry."));
+                return;
+            }
 
             if (geom is Point pt)
             {
                 model.AnchorPoints.Add(pt.Location);
+                if (strictNative)
+                {
+                    model.AnchorGuids.Add(guidStr);
+                }
                 return;
             }
 
             if (geom is Curve crv)
             {
+                var axis = crv.DuplicateCurve();
+                if (strictNative && (axis == null || !axis.IsValid))
+                {
+                    axis?.Dispose();
+                    model.InputIssues.Add(new StructureInputIssue(guidStr, StructureInputIssue.Unconvertible,
+                        "The curve could not be copied as a usable member axis."));
+                    return;
+                }
+
                 rawBeams.Add(new ConditionedBeam
                 {
-                    Axis = crv.DuplicateCurve(),
+                    Axis = axis,
                     SourceGuids = new List<string> { guidStr },
                     Section = SectionFromUserText(obj, scale, model.Warnings) ?? InferSection(obj, scale) ?? SectionSpec.DefaultBeam(scale),
                 });
@@ -230,6 +316,12 @@ namespace RhinoAlmondBridge
 
             if (geom is Mesh mesh)
             {
+                if (strictNative)
+                {
+                    RejectShell(model, guidStr);
+                    return;
+                }
+
                 model.Shells.Add(new ConditionedShell
                 {
                     Mesh = mesh.DuplicateMesh(),
@@ -270,8 +362,16 @@ namespace RhinoAlmondBridge
 
             if (brep == null)
             {
-                model.Warnings.Add($"GUID {guidStr}: unsupported geometry type " +
-                    $"{geom.GetType().Name}, skipped.");
+                string message = $"Unsupported geometry type: {geom.GetType().Name}.";
+                if (strictNative)
+                {
+                    string reason = geom is Extrusion ? StructureInputIssue.Unconvertible : StructureInputIssue.Unsupported;
+                    model.InputIssues.Add(new StructureInputIssue(guidStr, reason, message));
+                }
+                else
+                {
+                    model.Warnings.Add($"GUID {guidStr}: unsupported geometry type {geom.GetType().Name}, skipped.");
+                }
                 return;
             }
 
@@ -291,12 +391,25 @@ namespace RhinoAlmondBridge
                 }
                 if (member.Kind == "other")
                 {
-                    model.Warnings.Add($"GUID {guidStr}: solid of {member.Describe(scale)} is neither a prismatic member nor a " +
-                        "thin plate, so it was not analysed. Draw its centre lines (one curve per member) to include it.");
+                    string message = $"solid of {member.Describe(scale)} is neither a prismatic member nor a " +
+                        "thin plate, so it was not analysed. Draw its centre lines (one curve per member) to include it.";
+                    if (strictNative)
+                    {
+                        model.InputIssues.Add(new StructureInputIssue(guidStr, StructureInputIssue.Unsupported, message));
+                        return;
+                    }
+
+                    model.Warnings.Add($"GUID {guidStr}: {message}");
                     model.SkippedSolids++;
                     return;
                 }
                 // a thin solid (slab, wall): a shell, as before
+            }
+
+            if (strictNative)
+            {
+                RejectShell(model, guidStr);
+                return;
             }
 
             if (brep.IsSolid || IsShellLike(brep) || brep.Faces.Count > 0)
@@ -320,6 +433,12 @@ namespace RhinoAlmondBridge
                     model.Warnings.Add($"GUID {guidStr}: brep meshing failed, skipped.");
                 }
             }
+        }
+
+        private static void RejectShell(ConditionedModel model, string guidStr)
+        {
+            model.InputIssues.Add(new StructureInputIssue(guidStr, StructureInputIssue.UnsupportedShell,
+                "The native frame solver does not analyse shell geometry. Provide member axes or prismatic members."));
         }
 
         /// <summary>A prismatic solid is a member when it is at least this many times longer than it is wide.</summary>
@@ -442,7 +561,10 @@ namespace RhinoAlmondBridge
                 var end = Snap(crv.PointAtEnd);
 
                 if (start.DistanceTo(end) <= tol)
+                {
+                    crv.Dispose();
                     continue; // degenerate after welding, drop it
+                }
 
                 bool moved = true;
                 if (crv.PointAtStart.DistanceTo(start) > RhinoMath.ZeroTolerance)
@@ -455,7 +577,10 @@ namespace RhinoAlmondBridge
                     // Some curve types refuse endpoint edits; rebuild as a line
                     // when the curve is essentially straight, else keep as-is.
                     if (crv.IsLinear(tol))
+                    {
+                        crv.Dispose();
                         crv = new LineCurve(start, end);
+                    }
                 }
 
                 result.Add(new ConditionedBeam
@@ -529,7 +654,11 @@ namespace RhinoAlmondBridge
 
                 foreach (var piece in pieces)
                 {
-                    if (piece == null || piece.GetLength() <= tol) continue;
+                    if (piece == null || piece.GetLength() <= tol)
+                    {
+                        piece?.Dispose();
+                        continue;
+                    }
                     result.Add(new ConditionedBeam
                     {
                         Axis = piece,

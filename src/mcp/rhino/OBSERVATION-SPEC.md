@@ -97,9 +97,10 @@ UserDictionary는 기존 SharedUserDictionary만 읽으며, 사전을 생성하�
 
 오프라인에서 Layout·Named View 목록과 캡처 요청, 레이어 경로 및 그룹 구성원 조회, 단일·복수 UserDictionary 조건의 MCP 입력을 검사한다. 저장 대상의 근거는 RhinoCommon 및 현재 구현이다. 실제 `.3dm`을 저장하고 다시 연 뒤 ID·값·그룹 소속·객체 선택을 대조하는 검수는 남아 있다.
 
-GUID·Component 교차 검사는 `intersection_queries=1`을 확인하고 components/native의 공통 분석기를 사용한다. 512개 top-level 객체에서 닫힌 Brep·Extrusion·Mesh를 검사하고, 명시된 include_blocks에 따라 중첩 배치를 world-space 복사본으로 해석한다. 최대 2048개 occurrence· 20000개 후보를 허용하며 페이지당 최대 64쌍을 계산한다. Cursor는 문서·형상·범위·공차에 묶인다.
-복원된 Holon 조회는 기존 pair handle과 pair_state 관측 출력을 유지한다. 통합 `intersect_02-resolve` tool은 object_ids로 시작해 첫 양의 겹침에서 멈추고 비교 이미지·번호·속성·소속 블록을 반환한다. 이후 같은 도구에 review_id와 choice=1/2/skip을 전달한다. 번호는 그 객체의 겹친 부분 제거이며 전체 객체 삭제가 아니다. 시작할 때 user_text 또는 user_dictionary 조건을 지정하면 어느 한 구성원이 지정한 필터를 모두 통과하는 쌍만 비교한다. user_dictionary는 inspect_02와 동일한 속성/형상(source), key, any_of 조건을 사용하며 배열 원소 하나와 일치하면 된다. 조회 중 사전을 쓰지 않는다. 키가 없으면 include 또는 빈 문자열 조건에도 일치하지 않는다. 두 구성원의 값은 각각 objects[].attributes.user_strings.values와 objects[].user_dictionary에 표시한다. review_id는 표시한 대상의 연결이고 형상 상태 토큰이 아니다. 매 수정 직전 현재 형상을 다시 계산하며 pair_state 입력은 받지 않는다.
-비교 캡처는 같은 카메라에서 주변 맥락과 native Isolate 상태를 합친다. 카메라·선택은 대상에 유지하고 이번 격리를 종료한 뒤 가시성을 대조한다. 블록 전체 배치를 표시하되 내부 부재 위치와 소속 블록 이름·경로를 구분한다. 공개 show_object_intersection은 통합 도구로 대체한다. 각 수정은 기존 단일 Replace·Undo 경계를 유지하며 다음 조회가 실패해도 previous_result의 완료된 수정 기록을 보존한다. 중복 선택은 재실행하지 않고 완료 불명은 자동 진행을 중단한다.
+공개 `intersect_01-find` tool은 `intersection_queries=2`, `intersect_02-resolve` tool은 `intersection_review=3`을 확인한다. 두 도구는 components/native의 공통 분석기를 사용하고 512개 최상위 객체의 닫힌 Brep·Extrusion·Mesh를 검사한다. include_block을 지정하면 중첩 배치를 월드 좌표 복사본으로 해석한다. 최대 2048개 배치와 20000개 후보를 허용하며 페이지당 최대 64쌍을 계산한다. Cursor는 문서·형상·범위·공차에 묶인다.
+Holon 조회는 기존 pair handle과 pair_state 관측 출력을 유지한다. `intersect_02-resolve` tool은 object_ids로 시작해 미판정 쌍을 건너뛰고 확인된 첫 간섭 또는 완전 중복의 비교를 반환한다. 현재 review_id와 함께 일반 간섭의 1·2는 겹친 부분을 절삭하고, 완전 중복의 0·1은 선택한 객체를 제거한다. skip은 쌍을 보존한다. 직접 참조하는 Scene 또는 Holon이 있으면 참조처를 표시하고 삭제를 차단한다. 시작 시 user_text 또는 user_dictionary 조건을 지정하면 적어도 한 구성원이 모든 조건을 만족하는 쌍을 비교한다. user_dictionary는 `inspect_02-get_objects` tool과 동일하게 source, key, any_of를 쓴다. 조회 중 사전을 쓰지 않으며 키가 없으면 값 조건과 일치할 수 없다. 값은 objects[].attributes.user_strings.values와 objects[].user_dictionary에 표시한다. 검토는 연결과 현재 쌍 상태에 묶이며 실제 수정 직전에 두 객체를 다시 확인한다.
+일반 간섭의 비교는 주변 맥락을 왼쪽에, native Isolate 후 두 객체를 다시 선택해 화면에 맞추고 두 번 축소한 모습을 오른쪽에 담는다. 완전 중복은 왼쪽 상단에 0, 하단에 1의 레이어·메타데이터·소속을 담고 오른쪽에 격리된 객체를 보여준다. 블록은 전체 배치를 표시하고 내부 부재 위치와 소속 블록 경로를 구분한다. 카메라와 선택은 대상에 유지하고 격리 종료 뒤 가시성을 대조한다. 다음 조회가 실패해도 previous_result의 완료된 수정 기록을 보존한다. 완료가 불명확하면 자동 진행을 중단하고 이미 처리된 선택을 재실행하지 않는다.
+완전 중복 삭제는 `intersection_duplicate_metadata=1`인 Bridge에서만 실행한다. 삭제 지문은 화면 요약과 별도로 User Text와 두 User Dictionary의 전체 확인 가능한 값을 비교한다. 지원하지 않는 값이나 읽기 실패로 비교할 수 없으면 삭제하지 않는다.
 미지원·미확정·미검사는 무교차가 아니다. Mesh/Brep 혼합 관찰의 메싱 근사와 페이지별 범위를 명시한다.
 두 고정 객체 조회의 명시적 `status=error`는 기존 `{result: JSON 문자열}` schema와 오류 상세를 보존하며 MCP `isError=true`로 반환한다. 정상 페이지의 `unknown`, `complete=false`, cursor는 오류로 대체하지 않는다.
 
@@ -136,9 +137,9 @@ Python은 `capabilities.block_analysis=1`을 먼저 확인한다. 지원하지 �
 Bridge의 알 수 없는 request type도 실행 없이 unsupported_request로 거절한다.
 Holon 전용 겹침 도구는 제공하지 않는다. Holon의 현재 객체 GUID는 `inspect_02-get_objects` tool에 `scope="document"`, `group_ids=[rhino_group_id]`, `include_ids=true`를 지정해 조회할 수 있다. 일반 객체와 같은 `intersect_01-find` tool에 GUID를 전달한다. `include_block=false`로 제외한 블록은 검사 범위 밖이다.
 
-전체 범위의 검사가 끝나면 `intersections.number`에 겹친 쌍의 건수를 반환한다. 0은 요청 범위에서 양의 부피가 겹친 쌍이 없다는 뜻이다. `max_pairs`와 `cursor`는 내부 페이지 계산에 사용한다.
+객체 범위 검사가 끝나면 `intersections.number`에 일반 간섭 수를, `duplicates.number`에 완전 중복 수를 반환한다. 계산 실패가 섞인 경우에도 확인한 두 건수는 유지하고 `assessment=incomplete`와 `unassessed_pairs`를 표시한다. 0은 확인된 건수다. 범위 변경이나 페이지 오류로 검사를 이어갈 수 없다면 검사 결과를 오류로 보고한다. `max_pairs`와 `cursor`는 내부 페이지 계산에 사용한다.
 
-미지원 형상·계산 실패·조회 중 범위 변경으로 검사를 마치지 못하면 전체 건수 없이 `assessment=incomplete`를 반환한다. `intersect_01-find` tool과 `intersect_02-resolve` tool은 확인된 객체·쌍과 이유, 해당 검사에서 확인한 모델 공차와 단위를 전달한다. 확인할 수 없는 값은 `null`로 표시한다. 공통 교차 계산기는 `components/native`가 소유하며 의미 등록의 정합 검사는 Holon 조회 계약으로 둔다.
+블록 편집이 필요한 경우 RhinoCode에서 블록 인스턴스를 선택해 BlockEditNew를 열 수 있다. `inspect_02-get_objects` tool을 `scope=current`로 조회하고 현재 편집 레벨에 직접 속한 솔리드 작업 GUID를 `intersect_01-find` tool에 전달한다. 하위 블록은 검사 대상에서 빼며 일반 비교와 수정은 모델 편집 모드에서 실행한다.
 
 ## Private Bridge C# recipe에서 계산값 반환
 

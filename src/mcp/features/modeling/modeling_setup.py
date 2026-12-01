@@ -5,6 +5,8 @@ import json
 
 from almond_mcp.features.modeling import modeling_policy
 
+ASSIGNMENT_METADATA_VERSION = 4
+
 
 def literal(value) -> str:
     """A JSON payload inside a C# string literal, with no interpolated code."""
@@ -24,14 +26,14 @@ def script(call: str) -> str:
     )
 
 
-def material_script(material, guids, attach_metadata, extra_strings):
+def material_script(material, guids, extra_strings):
     entries = ", ".join("{ " + json.dumps(key) + ", " + json.dumps(value, ensure_ascii=True) + " }"
                         for key, value in extra_strings.items())
     ids = ", ".join("new Guid(" + json.dumps(value) + ")" for value in guids)
     payload = recipe(material)
     payload["layer_settings"] = modeling_policy.material_layer(material)
-    return script(f"ModelingMaterials.Apply(doc, {literal(payload)}, new Guid[] {{ {ids} }}, "
-                  f"new Dictionary<string, string> {{ {entries} }}, {str(attach_metadata).lower()})")
+    return script(f"ModelingMaterials.ApplyAssignment(doc, {literal(payload)}, new Guid[] {{ {ids} }}, "
+                  f"new Dictionary<string, string> {{ {entries} }})")
 
 
 def dispatch(code, send, timeout=60.0):
@@ -61,9 +63,11 @@ def check_bridge(send, *, require_assignment=False, require_material_layer=False
         if context.get("capabilities", {}).get("modeling_materials") != 2:
             return {"status": "error", "error_code": "unsupported_materials", "mutation_state": "not_started",
                     "message": 'Load the updated Bridge (modeling_materials=2) before editing materials or layers.'}
-        if require_assignment and context.get("capabilities", {}).get("material_assignment_metadata") != 3:
+        if (require_assignment and context.get("capabilities", {}).get("material_assignment_metadata")
+                != ASSIGNMENT_METADATA_VERSION):
             return {"status": "error", "error_code": "unsupported_material_assignment_metadata", "mutation_state": "not_started",
-                    "message": "Load a Bridge with material_assignment_metadata=3 before assigning material."}
+                    "message": f"Load a Bridge with material_assignment_metadata={ASSIGNMENT_METADATA_VERSION} "
+                               "before assigning material."}
         if require_material_layer and context.get("capabilities", {}).get("material_layer_assignment") != 1:
             return {"status": "error", "error_code": "unsupported_material_layer_assignment", "mutation_state": "not_started",
                     "message": "Load the updated Bridge (material_layer_assignment=1) before assigning a material layer."}

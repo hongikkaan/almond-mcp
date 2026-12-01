@@ -70,6 +70,8 @@ def stdio_parameters(route, directory, checkout=ROOT, *, model_name="disposable.
     if route == "beyond":
         entry = ["-c", "import os; from pathlib import Path; from codex_host import main; "
                        "main(Path(os.environ['ALMOND_TEST_ROOT']))"]
+    elif route == "beyond_asset_fixture":
+        entry = [str(ROOT / "tests/integration/beyond_asset_stdio_fixture.py")]
     elif route == "terminal":
         model = directory / model_name
         if model.name != model_name or ":" in model_name or model.suffix.lower() != ".3dm":

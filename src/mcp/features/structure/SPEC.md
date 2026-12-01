@@ -28,9 +28,9 @@ The plugin uses the registered checkout's `src/engine/.venv/Scripts/python.exe` 
 
 `analysis_03-visualize_structure` tool uses the same engines: the server exports the model (`structure_model`), solves it with `frame_solver`, and sends the solved field to the bridge (`structure_draw`), which draws it with the same overlay as the Karamba route — deformed shape coloured by displacement or utilization, supports, loads and a PASS/FAIL legend. Display-only updates (`reanalyze=False`: scale, colouring, reveal, physics on/off, `display_guids`) resend no geometry.
 
-`engine="auto"` routes to Karamba when the structure type is shell, gridshell or membrane, when the selection contains shells, or when the installed bridge cannot export a structural model (older than this change); the result then carries a warning saying why.
+`engine="auto"` routes to Karamba for explicit shell, gridshell or membrane validation, or after a strict native rejection that confirms shells are the only reason for rejection. The latter returns a fallback warning. An export timeout, invalid or outdated response, empty line model, or native draw error stops the request without switching engines.
 
-When the native model export succeeds with an empty member list, validation in auto mode can still try Karamba. Visualization returns an error because there are no members to draw.
+For `analysis_03-visualize_structure` tool, a shell fallback that cannot apply requested imposed or dead floor loads or asset loads returns `unsupported_shell_loads` without switching engines or replacing the existing overlay.
 
 ## Method
 
@@ -132,7 +132,7 @@ EN 1991-1-1 category A, 1.5–2.0 kN/m²) already covers movable furniture and p
 
 ### One study and persisted inputs
 
-The panel study owns one `DesignAnalysis` for validation and its deflection overlay. It retains solved displacement/load states and all ULS imperfection variants. Validation still samples 11 stations; the overlay re-evaluates the same solved state at 13 stations and recomputes its own member checks/envelope. It does not interpolate the validation samples or repeat stiffness/second-order solves. Buckling remains a separate stability-off mode calculation and is never substituted with a validation deflection result. Cached states are local to one request.
+The panel and MCP visualization reuse one `DesignAnalysis` and the same 11 samples per solver element for deflection review and display. Buckling remains a separate mode calculation. An unrounded `alpha_cr <= 1` for the displayed combination adds failing evidence to the overlay verdict without rewriting the validation record. Drawing the mode successfully does not imply that the structure passed. Cached states are local to one request.
 
 New validation history stores the requested options, applied engine/package version, native exported model and applied option/load snapshots, and the full calculation result. The normal tool response remains unchanged. Native-only requested options are not labelled as applied when a Karamba route runs. Existing rows retain their IDs and prior values; missing request/analysis/result snapshots remain null and reports identify those inputs as unknown. A stored result is evidence of that calculation, not proof of current geometry or external code compliance.
 

@@ -155,6 +155,8 @@ class PublicToolBoundary(Middleware):
         failure = next(validator.iter_errors(context.message.arguments or {}), None)
         if failure:
             body = error_payload(f"{failure.json_path}: {failure.message}", error_code="invalid_arguments")
+            if name.startswith("asset_"):
+                body = public_result(name, body)
             serialized = json.dumps(body, ensure_ascii=False)
             return ToolResult(content=serialized, structured_content={"result": serialized} if wrapped else body,
                               is_error=True)
@@ -162,7 +164,8 @@ class PublicToolBoundary(Middleware):
         # Some compact contracts report a failure through message/error_code
         # and MCP isError. Classify the original body before removing status.
         return transform_response(result, lambda payload: public_result(name, payload),
-                                  mark_errors="status" not in _payload_schema(name).get("properties", {}))
+                                  mark_errors=(name.startswith("asset_") or
+                                               "status" not in _payload_schema(name).get("properties", {})))
 
 
 def _register(mcp, name, handler, annotations, *, executable):

@@ -5,7 +5,9 @@ from hashlib import sha256
 import json
 
 from jsonschema import Draft202012Validator
+import pytest
 
+from bound_server_fixture import ASSET_INSTANCE
 from render_tool_declarations import (
     CATALOG_SNAPSHOT, ROOT, SCHEMA_BASELINE, open_stdio, render_catalogs, schema_baseline, stdio_parameters,
 )
@@ -27,8 +29,12 @@ CONNECT_TOOLS = {
 UNROUTED_TOOLS = {"context_01-get_policy", "connect_01-list_up", "connect_02-session", "connect_03-start_session"}
 POLICY_TOOL = "context_01-get_policy"
 CONNECTION_ID = "a" * 32
+RETIRED_TOOLS = {
+    "capture_01-conditioning_pass",
+    "inspect_04-get_selection_references",
+    "inspect_05-resolve_targets",
+}
 MODE_FIELDS = {
-    "capture_01-conditioning_pass": ("rgb_mode", "edge_mode"),
     "capture_02-inspection": ("display_mode",),
     "capture_03-current_view": ("display_mode",),
     "capture_04-defined_view": ("display_mode",),
@@ -53,6 +59,30 @@ def compare_inputs(name, terminal, beyond):
     assert actual == expected, name
 
 
+def check_inspect_and_view_inputs(tools, route):
+    connection = {"connection_id": CONNECTION_ID} if route == "beyond" else {}
+    for name, valid, invalid in (
+        ("inspect_02-get_objects",
+         ({"fields": ["id", "user_text"]},),
+         ({"fields": ["unknown_field"]},)),
+        ("asset_00-search_list",
+         ({"query": "stair", "max_width_mm": 600.5}, {"asset_id": "door"}),
+         ({"asset_id": "door", "max_width_mm": 600.5}, {"max_width_mm": "600"})),
+        ("capture_05-manipulate_view",
+         ({"operation": "rotate", "mode": "orbit", "yaw_deg": 12.5}, {"operation": "zoom", "factor": 0.5}),
+         ({"operation": "rotate", "yaw_deg": 12.5}, {"operation": "rotate", "mode": "orbit", "factor": 1},
+          {"operation": "zoom", "factor": 0.5, "pitch_deg": 12.5}, {"operation": "zoom", "factor": "0.5"})),
+    ):
+        schema = tools[name]["inputSchema"]
+        validator = Draft202012Validator(schema)
+        for arguments in valid:
+            validator.validate(connection | arguments)
+        for arguments in invalid:
+            assert not validator.is_valid(connection | arguments), (name, arguments)
+
+    assert "BlockEditNew" in tools["intersect_01-find"]["description"]
+
+
 async def inspect_route(route, directory):
     async with open_stdio(stdio_parameters(route, directory)) as (client, initialized):
         tools = {tool.name: tool.model_dump(mode="json", by_alias=True, exclude_none=True)
@@ -66,6 +96,10 @@ async def inspect_route(route, directory):
         assert f"guide_version={policy['guide_version']}" in initialized.instructions
         assert set(policy["available_policies"]) == {"basic", "metadata", "rhino_scripting", "rhinocode"}
         assert set(policy["tools"]) == set(tools) - CONNECT_TOOLS
+        assert RETIRED_TOOLS.isdisjoint(tools)
+        assert all(name not in initialized.instructions for name in RETIRED_TOOLS)
+        assert all(name not in json.dumps(policy, ensure_ascii=False) for name in RETIRED_TOOLS)
+        check_inspect_and_view_inputs(tools, route)
         if route == "beyond":
             assert initialized.server_info.name == "beyond"
             listed = await client.call_tool("connect_01-list_up", {})
@@ -88,6 +122,7 @@ async def inspect_route(route, directory):
             })
             assert missing_rules.is_error
             assert json.loads(missing_rules.structured_content["result"]) == {
+                "status": "error",
                 "message": "egress_rules missing from the construction manifest.",
             }
         return tools, initialized.instructions
@@ -109,6 +144,196 @@ def test_metadata_policy(tmp_path):
             return content
 
     assert asyncio.run(read_metadata("terminal")) == asyncio.run(read_metadata("beyond"))
+
+
+def test_asset_category_suggestions_follow_the_library_without_restricting_inputs(tmp_path):
+    def publish_manifest(path, *categories):
+        path.write_text(json.dumps({"library_id": "drawing_assets", "assets": [
+            {"asset_id": f"fixture-{index}", "file": f"fixture-{index}.3dm", "category": category}
+            for index, category in enumerate(categories)
+        ]}), encoding="utf-8")
+
+    async def inspect(route):
+        params = stdio_parameters(route, tmp_path / route)
+        manifest = tmp_path / route / "RHINO_MCP_DRAWING_ASSET_DIR" / "manifest.json"
+        publish_manifest(manifest, "Furniture")
+        async with open_stdio(params) as (client, _):
+            for categories in (["Furniture"], ["Furniture", "Site"]):
+                tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+                for name in ("asset_00-search_list", "asset_04-register"):
+                    category = tools[name].input_schema["properties"]["category"]
+                    assert category["examples"] == categories
+                    assert Draft202012Validator(category).is_valid("New category")
+                publish_manifest(manifest, "Furniture", "Site")
+                if route == "beyond":
+                    assert not (tmp_path / route / "direct.sqlite3").exists()
+
+    asyncio.run(inspect("beyond"))
+    asyncio.run(inspect("terminal"))
+
+
+@pytest.mark.parametrize("route", ["terminal", "beyond_asset_fixture"])
+def test_asset_structured_stdio_roundtrip(tmp_path, route):
+    project = tmp_path if route == "terminal" else tmp_path / "worker"
+    project.mkdir(exist_ok=True)
+    (project / "library-input.3dm").write_bytes(b"600")
+    full_name = str(project / "Bench")
+
+    async def check():
+        async with open_stdio(stdio_parameters(route, tmp_path)) as (client, _):
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            connection = {}
+            if route == "beyond_asset_fixture":
+                attached = await client.call_tool("connect_02-session", {
+                    "host_id": "asset-fixture", "model_path": str(tmp_path / "host-model" / "asset-fixture.3dm"),
+                })
+                assert not attached.is_error, attached.content
+                connection = {"connection_id": attached.structured_content["connection_id"]}
+
+            async def call(name, arguments, *, error=False):
+                result = await client.call_tool(name, {**arguments, **connection})
+                assert result.is_error == error, result.content
+                data = result.structured_content
+                assert json.loads(result.content[0].text) == data
+                Draft202012Validator(tools[name].output_schema).validate(data)
+                return data
+
+            selection = {"asset_id": "bench"}
+            registered = await call("asset_04-register", {
+                **selection, "source_3dm": "library-input.3dm", "name": full_name, "category": "Street furniture",
+            })
+            assert set(registered) == {"status", "model_path", "package_dir"}
+            assert registered["status"] == "executed"
+            listed = await call("asset_00-search_list", {})
+            assert listed["assets"] == [{"name": full_name, "category": "Street furniture", "volume_m3": 0.081}]
+            details = await call("asset_01-get", {"name": f" {listed['assets'][0]['name']} "})
+            assert details["asset"]["2d_ready"] and details["asset"]["3d_ready"]
+            assert details["asset"]["volume_m3"] == 0.081
+            package = await call("asset_00-search_list", selection)
+            assert package["manifest"]["scales"] == [50] and "status" not in package
+            invalid = await call("asset_00-search_list", {**selection, "query": ""}, error=True)
+            assert set(invalid) == {"error_code", "message"}
+
+            model_path = project / registered["model_path"]
+            model_path.write_bytes(b"900")
+            refreshed = await call("asset_03-refresh", selection)
+            assert set(refreshed) == set(registered) and refreshed["model_path"] == registered["model_path"]
+            assert refreshed["status"] == "executed" and refreshed["package_dir"] != registered["package_dir"]
+            details = await call("asset_01-get", selection)
+            assert details["asset"]["volume_m3"] == 0.1215
+
+            placed = await call("asset_02-place", {**selection, "floor": "2F"})
+            assert placed["status"] == "executed" and placed["rhino_guid"] == ASSET_INSTANCE
+            partial = await call("asset_02-place", {**selection, "floor": "2F", "x": -1}, error=True)
+            assert partial["rhino_guid"] == ASSET_INSTANCE and partial["mutation_applied"] is None
+            assert partial["requires_reconciliation"] and partial["mutation_state"] == "partial"
+
+            admission_failure_marker = project / "fixture-admission-failure"
+            admission_failure_marker.touch()
+            rejected = await call("asset_02-place", {**selection, "floor": "2F"}, error=True)
+            assert rejected["error_code"] == "asset_request_not_started"
+            assert rejected["mutation_applied"] is False and rejected["mutation_state"] == "not_started"
+            admission_failure_marker.unlink()
+
+            index_failure_marker = project / "fixture-index-failure"
+            index_failure_marker.touch()
+            published = await call("asset_04-register", {
+                "asset_id": "bench-copy", "source_3dm": "library-input.3dm", "name": "Bench copy", "category": "Site",
+            }, error=True)
+            assert published["error_code"] == "asset_index_refresh_failed"
+            assert published["registration_applied"] is True and published["live_index_refreshed"] is False
+            assert published["next_step_guide"]
+            index_failure_marker.unlink()
+
+            (project / "fixture-publication-uncertain").touch()
+            model_path.write_bytes(b"1000")
+            unconfirmed = await call("asset_03-refresh", selection, error=True)
+            assert unconfirmed["error_code"] == "asset_publication_unconfirmed"
+            assert unconfirmed["registration_applied"] is None and unconfirmed["requires_reconciliation"]
+            assert unconfirmed["next_step_guide"]
+
+    asyncio.run(check())
+
+
+def test_beyond_lists_tools_during_project_connection(tmp_path):
+    params = stdio_parameters("beyond_asset_fixture", tmp_path)
+    params.args.append("--gate-describe")
+    assert params.env is not None
+    params.env["RHINO_MCP_DRAWING_ASSET_DIR"] = "library"
+
+    def manifest(directory, library_id, category):
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "manifest.json").write_text(json.dumps({
+            "library_id": library_id, "assets": [{"category": category}],
+        }), encoding="utf-8")
+
+    manifest(tmp_path / "RHINO_MCP_GENERATED_ASSET_DIR", "generated_assets", "Shared")
+
+    async def check():
+        async with open_stdio(params) as (client, _):
+            async def catalog(expected):
+                # Listing must finish while describe is still held at the gate.
+                async with asyncio.timeout(10):
+                    tools = (await client.list_tools()).tools
+                schemas = {tool.name: tool.model_dump(mode="json") for tool in tools}
+                for name in ("asset_00-search_list", "asset_04-register"):
+                    category = schemas[name]["input_schema"]["properties"]["category"]
+                    assert category.pop("examples") == expected
+                return schemas
+
+            baseline = await catalog(["Shared"])
+            for index in (1, 2):
+                project = tmp_path / f"p{index}"
+                host = f"fixture-{index}"
+                connect = asyncio.create_task(client.call_tool("connect_02-session", {
+                    "host_id": host, "model_path": str(project / f"{host}.3dm"),
+                }))
+                try:
+                    async with asyncio.timeout(10):
+                        while not (project / "describing").exists():
+                            await asyncio.sleep(0.02)
+                    assert not connect.done()
+                    manifest(project / "library", "drawing_assets", f"Project {index}")
+                    expected = ["Shared"] if index == 1 else ["Project 1", "Shared"]
+                    assert await catalog(expected) == baseline
+                finally:
+                    (project / "resume").touch()
+                    attached = await connect
+                assert not attached.is_error, attached.content
+                expected = ["Project 1", "Shared"] if index == 1 else ["Shared"]
+                assert await catalog(expected) == baseline
+
+    asyncio.run(check())
+
+
+def test_construction_guidance_lookup_by_object_system_id(tmp_path):
+    tool_name = "research_01-get_construction_guidance"
+    system_id = "wood-joist-floor"
+    manifest = json.loads((ROOT / "src/mcp/profiles/construction_system/manifest.json").read_text(encoding="utf-8"))
+    system = next(item for item in manifest["systems"] if item["system_id"] == system_id)
+    similar = {**system, "system_id": f"{system_id}-retrofit", "name": "Wood joist floor retrofit"}
+    params = stdio_parameters("terminal", tmp_path)
+    (tmp_path / "RHINO_MCP_CONSTRUCTION_DIR" / "manifest.json").write_text(
+        json.dumps({**manifest, "systems": [similar, system]}), encoding="utf-8",
+    )
+
+    async def lookup():
+        async with open_stdio(params) as (client, _):
+            tool = next(tool for tool in (await client.list_tools()).tools if tool.name == tool_name)
+            schema = tool.output_schema["properties"]["result"]["contentSchema"]
+            for group in ("rules", "all"):
+                result = await client.call_tool(tool_name, {"system_id": system_id, "field_groups": [group]})
+                assert not result.is_error, result.content
+                serialized = result.structured_content["result"]
+                assert result.content[0].text == serialized
+                body = json.loads(serialized)
+                Draft202012Validator(schema).validate(body)
+                assert body["total"] == 1
+                returned, = body["systems"]
+                assert returned["system_id"] == system_id
+                assert returned["construction_detail"] == "Wood joist floor (dimension lumber)"
+
+    asyncio.run(lookup())
 
 
 def test_public_catalogs_and_guide(tmp_path):

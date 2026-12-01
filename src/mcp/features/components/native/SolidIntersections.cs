@@ -13,6 +13,13 @@ using Rhino.Geometry.Intersect;
 public static class SolidIntersections
 {
     internal const string NullIntersection = "boolean_intersection_null";
+    internal const string IdenticalGeometry = "identical_geometry";
+
+    // Call with detached geometry in the same coordinate system. Rhino compares shape without user data.
+    internal static JObject Duplicate(GeometryBase first, GeometryBase second) => GeometryBase.GeometryEquals(first, second)
+        ? new JObject { ["status"] = IdenticalGeometry, ["method"] = "geometry_equals",
+            ["boolean_intersection_performed"] = false }
+        : null;
 
     private enum BoundaryPoint { Outside, Inside, Unknown }
 

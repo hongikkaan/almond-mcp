@@ -20,6 +20,9 @@ _COMPONENT_SELECT = """SELECT record.*, (
         WHERE child.parent_component_id = record.component_id ORDER BY child.component_id
     )
 ) AS child_ids_json FROM _component_records AS record"""
+MEANING_OMITTED = object()
+CHANGE_MEMBERSHIP = 'change_membership'
+MEMBERSHIP_MISMATCH = 'component_scene_membership_mismatch'
 
 
 class ComponentsStore:
@@ -98,6 +101,11 @@ class ComponentsStore:
                 "error_code", "editing", "mutation_applied", "requires_reconciliation", "rolled_back",
                 "next_step", "next_step_guide", "membership_available",
             ) if key in reply}
+            if reply.get('error_code') == MEMBERSHIP_MISMATCH:
+                mismatches = reply.get('component_ids')
+                if isinstance(mismatches, list):
+                    failure.related_component_ids = [value for value in mismatches
+                        if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_.:-]{1,160}', value)]
             raise failure
         return reply
 
@@ -162,6 +170,14 @@ class ComponentsStore:
             SELECT component_id FROM ancestors WHERE component_id != ?
         """, (component_id, component_id))]
 
+    @staticmethod
+    def _component_write_proofs(connection, component_ids):
+        rows = connection.execute("""SELECT component_id, rhino_group_id, scene_ids_json, parent_component_id, availability
+            FROM _component_records WHERE component_id IN (SELECT value FROM json_each(?)) ORDER BY component_id""",
+            (json.dumps(sorted(component_ids)),))
+        return {row['component_id']: dict(rhino_group_id=row['rhino_group_id'], scene_ids=json.loads(row['scene_ids_json']),
+                    parent_component_id=row['parent_component_id'], availability=row['availability']) for row in rows}
+
     @classmethod
     def _component_child_ids(cls, connection, component_id, model_path, values):
         if not isinstance(values, list):
@@ -173,14 +189,12 @@ class ComponentsStore:
             if child_id == component_id:
                 raise ValueError("A Component cannot be its own child.")
             row = connection.execute(
-                "SELECT model_path, parent_component_id, scene_ids_json FROM _component_records WHERE component_id = ?", (child_id,)
+                "SELECT model_path, parent_component_id FROM _component_records WHERE component_id = ?", (child_id,)
             ).fetchone()
             if row is None:
                 raise KeyError(f"Unknown child component_id: {child_id}")
             if row["model_path"] != model_path:
                 raise ValueError("Child Component must belong to the same model_path.")
-            if not json.loads(row["scene_ids_json"]):
-                raise ValueError("Child Component has no Scene registration.")
             if row["parent_component_id"] not in (None, component_id):
                 raise ValueError('Child already belongs to another parent; detach it before reparenting.')
             if component_id in cls._component_descendant_ids(connection, child_id):
@@ -205,14 +219,30 @@ class ComponentsStore:
         return result
 
     @staticmethod
-    def _component_canonical_scene_links(connection, model_path):
+    def _direct_scene_holons(connection, scene_id):
+        """Read explicit links, including children folded into a canonical root."""
+        return [dict(row) for row in connection.execute("""
+            SELECT h.ontological_id AS holon_id, h.name, h.meaning
+            FROM ontological_scene_context AS context
+            JOIN ontological_holons AS h ON h.ontological_id = context.ontological_id
+            WHERE context.scene_id = ? AND h.availability <> 'unregistered'
+            ORDER BY h.name COLLATE NOCASE, h.ontological_id
+        """, (scene_id,))]
+
+    @staticmethod
+    def _component_canonical_scene_links(connection, model_path, *, scene_scope=None):
         rows = connection.execute("SELECT component_id, parent_component_id, scene_ids_json, availability FROM _component_records WHERE model_path = ?",
                                   (model_path,)).fetchall()
         parents = {row[0]: row[1] for row in rows}
         availability = {row[0]: row[3] for row in rows}
         contexts = {row[0]: json.loads(row[2]) if row[3] != "unregistered" else [] for row in rows}
         for handle, scenes in contexts.items():
-            connection.execute("DELETE FROM scene_ontological WHERE ontological_id = ?", (handle,))
+            if scene_scope is None:
+                connection.execute("DELETE FROM scene_ontological WHERE ontological_id = ?", (handle,))
+            else:
+                connection.execute("DELETE FROM scene_ontological WHERE ontological_id = ? AND scene_id = ?",
+                                   (handle, scene_scope))
+                scenes = [scene_scope] if scene_scope in scenes else []
             for scene in scenes:
                 ancestor, seen, redundant = parents[handle], set(), False
                 while ancestor is not None and ancestor not in seen:
@@ -277,8 +307,6 @@ class ComponentsStore:
         if not isinstance(name, str) or not name.strip():
             raise ValueError('A Component needs its current group name.')
         scenes = self._component_scene_ids(connection, item.get('scene_ids'))
-        if not scenes:
-            raise ValueError('A Component must belong to at least one scene.')
         availability = item.get('availability', 'present')
         if availability not in {'present', 'missing_group', 'unregistered'}:
             raise ValueError('Unknown Component availability.')
@@ -310,6 +338,7 @@ class ComponentsStore:
         if item.get('requires_sync') or item.get('pending_objects'):
             raise ValueError('Native Component snapshot still requires membership reconciliation.')
         return dict(item, component_id=handle, model_path=model_path, rhino_group_id=group, name=name.strip(),
+                    meaning=prior['meaning'] if prior else None,
                     scene_ids=scenes, parent_component_id=parent, child_component_ids=sorted(children),
                     availability=availability, objects=objects, effective_objects=effective,
                     object_ids=direct_ids, direct_object_ids=direct_ids, effective_object_ids=effective_ids,
@@ -478,14 +507,17 @@ class ComponentsStore:
                 (scene_id,recursive,model_path,model_path,scene_id,recursive,scene_id)).fetchall()
             return [{k:v for k,v in self._component_record(row).items() if k != 'geometry_digest'} for row in rows]
 
-    def upsert_component(self, model_path, name, object_ids=None, scene_ids=None, component_id='', rhino_group_id='',
-                         native_apply=None, child_component_ids=None):
+    def upsert_component(self, model_path, name=None, object_ids=None, component_id='', rhino_group_id='',
+                         native_apply=None, child_component_ids=None, *, meaning=MEANING_OMITTED):
         model_path = self._component_model_path(model_path)
         handle = self._component_handle(component_id or f'component_{uuid.uuid4().hex[:12]}')
         ids = None if object_ids is None else self._component_object_ids(object_ids)
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError('A Component needs a name.')
-        name = name.strip()
+        if name is not None:
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError('A Component name must be a nonempty string.')
+            name = name.strip()
+        if meaning is not MEANING_OMITTED and meaning is not None and not isinstance(meaning, str):
+            raise ValueError('Holon meaning must be a string or null.')
         group = self._component_guid(rhino_group_id) if rhino_group_id else ''
         if not callable(native_apply):
             raise ValueError('Native Component registration is required.')
@@ -500,26 +532,29 @@ class ComponentsStore:
                     group = prior['rhino_group_id']
                 if ids is None and not group:
                     raise ValueError('Omitting object_ids requires an existing Rhino group binding.')
+                if name is None and not group:
+                    raise ValueError('Creating a Rhino group requires a name.')
                 if group:
                     owner = connection.execute('SELECT component_id FROM _component_records WHERE model_path=? AND rhino_group_id=?', (model_path,group)).fetchone()
                     if owner and owner[0] != handle:
                         raise ValueError('The Rhino group is already registered as another component.')
-                scenes = self._component_scene_ids(connection, scene_ids if scene_ids is not None else (prior['scene_ids'] if prior else []))
+                scenes = prior['scene_ids'] if prior else []
                 children = self._component_child_ids(connection,handle,model_path,
                     child_component_ids if child_component_ids is not None else (prior['child_component_ids'] if prior else []))
-                if not scenes:
-                    raise ValueError('A component must belong to at least one scene.')
                 if ids is not None and not ids and not children:
                     raise ValueError('A Component needs a direct object or existing child Component.')
+                prior_children = set(prior['child_component_ids'] if prior else [])
+                allowed = set(children) | prior_children | set(self._component_ancestor_ids(connection, handle))
+                expected = self._component_write_proofs(connection, allowed | ({handle} if prior else set()))
                 attempted = True
                 reply = self._component_native(native_apply,dict(type='design_component',action='upsert',
                     expected_model_path=model_path,component_id=handle,rhino_group_id=group,name=name,
-                    object_ids=ids,scene_ids=scenes,child_component_ids=children))
+                    object_ids=ids,expected_scene_ids=scenes,expected_related=expected,child_component_ids=children))
                 item = self._component_snapshot(connection,reply.get('component'),model_path)
                 if ids is None and (item['availability'] != 'present'
                                     or not 1 <= len(item['effective_object_ids']) <= 4096):
                     raise ValueError('Group inference needs a present group with 1 to 4096 current members.')
-                if (item['component_id'] != handle or item['name'] != name
+                if (item['component_id'] != handle or (name is not None and item['name'] != name)
                         or (ids is not None and item['object_ids'] != ids)
                         or item['scene_ids'] != scenes or item['child_component_ids'] != children
                         or (group and item['rhino_group_id'] != group)
@@ -528,13 +563,30 @@ class ComponentsStore:
                 related = reply.get('affected_components') or []
                 if not isinstance(related,list):
                     raise ValueError('affected_components must be a list.')
-                allowed = set(children) | set(prior['child_component_ids'] if prior else []) | set(self._component_ancestor_ids(connection,handle))
                 if any(not isinstance(r,dict) or r.get('component_id') not in allowed for r in related):
                     raise ValueError('Native response contains unrelated affected Components.')
-                changed_children = set(children) ^ set(prior['child_component_ids'] if prior else [])
+                changed_children = set(children) ^ prior_children
                 if not changed_children.issubset(r.get('component_id') for r in related):
                     raise ValueError('Native response omitted changed child Component proof.')
+                for row in related:
+                    related_id = row['component_id']
+                    proof = expected[related_id]
+                    parent = proof['parent_component_id']
+                    if related_id in changed_children:
+                        parent = handle if related_id in children else None
+                    if (self._component_scene_ids(connection, row.get('scene_ids')) != proof['scene_ids']
+                            or row.get('availability', 'present') != proof['availability']
+                            or row.get('parent_component_id') != parent):
+                        raise ValueError(f'Native registration differs for {related_id}; align it before editing.')
                 _, revisions = self._component_apply_snapshots(connection, {handle: item}, model_path, 'upsert_component', related=related)
+                if meaning is not MEANING_OMITTED and meaning != item['meaning']:
+                    # Meaning is project metadata. A meaning-only edit leaves geometry summaries valid.
+                    connection.execute('UPDATE ontological_holons SET meaning=?,updated_at=? WHERE ontological_id=?',
+                                       (meaning, _utc_now(), handle))
+                    item['meaning'] = meaning
+                    for scene_id in set(scenes) - revisions.keys():
+                        revisions[scene_id] = self._record_revision(connection, scene_id, 'update_holon_meaning',
+                                                                    {'component_id': handle})
                 result = dict(self._component_read(connection,handle), **{k:v for k,v in item.items() if k not in {'status'}})
                 result.update(live_verified=True,geometry_available=True,scene_revisions=revisions)
                 result.pop('geometry_digest',None)
@@ -544,6 +596,70 @@ class ComponentsStore:
         except Exception as exc:
             if attempted:
                 raise ComponentReconciliationError(handle,model_path,str(exc)) from exc
+            raise
+
+    def change_component_membership(self, model_path, component_id, scene_id, operation, *, native_apply):
+        """Change one explicit Scene relation after the document confirms the same transition."""
+        model_path = self._component_model_path(model_path)
+        component_id = self._component_handle(component_id)
+        if operation not in ('add', 'remove'):
+            raise ValueError('Scene membership operation must be add or remove.')
+        attempted = False
+        try:
+            with self._connect() as connection:
+                connection.execute('BEGIN IMMEDIATE')
+                scene_id, = self._component_scene_ids(connection, [scene_id])
+                prior = self._component_read(connection, component_id)
+                if prior is None or prior['model_path'] != model_path:
+                    raise KeyError(f'Unknown Component in this model: {component_id}')
+                if prior['availability'] == 'unregistered':
+                    failure = _NativeRejected('The stored Holon binding is inactive. Synchronize the Holon before another write.')
+                    failure.native_result = dict(error_code=MEMBERSHIP_MISMATCH, mutation_applied=False,
+                                                 requires_reconciliation=True)
+                    raise failure
+
+                scenes = prior['scene_ids']
+                updated = set(scenes)
+                if operation == 'add':
+                    updated.add(scene_id)
+                else:
+                    updated.discard(scene_id)
+                changed = sorted(updated) != scenes
+                group_id = prior['rhino_group_id']
+                scope = set(self._component_descendant_ids(connection, component_id))
+                scope.update(self._component_ancestor_ids(connection, component_id))
+                expected = self._component_write_proofs(connection, scope)
+                attempted = True
+                reply = self._component_native(native_apply, dict(type='design_component', action=CHANGE_MEMBERSHIP,
+                    expected_model_path=model_path, component_id=component_id, rhino_group_id=group_id,
+                    scene_id=scene_id, operation=operation, expected_scene_ids=scenes, expected_related=expected))
+                if (reply.get('component_id') != component_id or reply.get('scene_id') != scene_id
+                        or reply.get('operation') != operation or reply.get('changed') is not changed
+                        or reply.get('mutation_applied') is not changed
+                        or self._component_model_path(reply.get('model_path')) != model_path
+                        or self._component_guid(reply.get('rhino_group_id')) != group_id
+                        or self._component_scene_ids(connection, reply.get('scene_ids')) != sorted(updated)):
+                    raise ValueError('Native Scene membership acknowledgement differs from the requested change.')
+
+                if changed:
+                    if operation == 'add':
+                        connection.execute('INSERT INTO ontological_scene_context(ontological_id,scene_id) VALUES(?,?)',
+                                           (component_id, scene_id))
+                    else:
+                        connection.execute('DELETE FROM ontological_scene_context WHERE ontological_id=? AND scene_id=?',
+                                           (component_id, scene_id))
+                    self._component_canonical_scene_links(connection, model_path, scene_scope=scene_id)
+                    revision = self._record_revision(connection, scene_id, CHANGE_MEMBERSHIP,
+                                                     {'component_id': component_id, 'operation': operation})
+                else:
+                    revision = connection.execute('SELECT revision FROM scenes WHERE scene_id=?', (scene_id,)).fetchone()[0]
+                return dict(scene_id=scene_id, component_id=component_id, operation=operation,
+                            changed=changed, mutation_applied=changed, revision=revision)
+        except _NativeRejected:
+            raise
+        except Exception as exc:
+            if attempted:
+                raise ComponentReconciliationError(component_id, model_path, str(exc)) from exc
             raise
 
     def align_components(self, model_path, component_ids=None, scene_id='', native_inspect=None, expected_groups=None):

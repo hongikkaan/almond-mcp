@@ -69,18 +69,19 @@ the generated **[construction spec register](construction-spec-register.md)**
 ## The workflow
 
 ```
-get_construction_guidance(material="Wood", structure_type="beam", span_m=4.5)
-        │  pick a system; size members from depth/spacing rules
+research_01-get_construction_guidance tool(material="Wood", structure_type="beam", span_m=4.5, field_groups=["rules"])
+        │  pick a system_id and size members from depth/spacing rules
         ▼
-execute_rhino_script          — generate members at real sections/spacings
+script_02-run_rhino tool      — generate members at real sections/spacings
         ▼
-assign_material(guids, "wood-oak",
+model_01-assign_material tool(guids, "wood-oak",
                 floor="2F", structural_role="joist",
                 construction_system="wood-joist-floor")
-        │  records Floor in the attributes UserDictionary and structural_role
-        │  and construction_reference in User Text. A missing detail key gets one space.
+        │  pass the selected system_id as construction_system
+        │  records Floor in the attributes UserDictionary and structural_role,
+        │  material_id and construction_system in User Text
         ▼
-validate_structure(guids, "beam", load_kn, "Wood")
+analysis_02-validate_structure tool(guids, "beam", load_kn, "Wood")
         │  Karamba pathway as before, PLUS construction_check appended:
         │  which curated systems cover this structure_type/material,
         │  fits_span per system, suggested depths, and a warning when the
@@ -92,3 +93,5 @@ validate_structure(guids, "beam", load_kn, "Wood")
 solver passes it.
 
 ````
+
+`construction_assembly`는 여러 구법이 함께 구성하는 조립체의 이름이다.

@@ -81,6 +81,7 @@ class StoreDatabase:
                 CREATE TABLE IF NOT EXISTS scenes (
                     scene_id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
                     units TEXT NOT NULL,
                     revision INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
@@ -191,6 +192,9 @@ class StoreDatabase:
                 """
             )
             store._initialize_validation_runs(connection)
+            scene_columns = {row["name"] for row in connection.execute("PRAGMA table_info(scenes)")}
+            if "description" not in scene_columns:
+                connection.execute("ALTER TABLE scenes ADD COLUMN description TEXT NOT NULL DEFAULT ''")
             asset_columns = {
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(assets)")

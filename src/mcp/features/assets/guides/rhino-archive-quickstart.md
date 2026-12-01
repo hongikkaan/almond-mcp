@@ -15,7 +15,7 @@ Search registered models and included source files, inspect available drawing pa
 
 ## Place a model
 
-1. Save the finished model as a **3DM** and register it with Almond's `asset_04-register` tool. Enter a name and a short asset ID. Add category, tags, or a brief description when they are known. For another model format, open or import it into Rhino and save it as a 3DM before registration. Click **Reload** in the Rhino panel to see it.
+1. Save the finished model as a **3DM** and register it with Almond's `asset_04-register` tool. Enter a name, short asset ID, and category. Pick a suggested category or enter a new one. Add tags and a brief description if useful. For another model format, open or import it into Rhino and save it as a 3DM before registration. Click **Reload** in the Rhino panel to see it.
 2. Finish other Rhino commands. Click **Verify & place** (or **Place** for a verified record), then pick a point; object snaps and keyboard entry work.
    You can also drag the card into a viewport and release there. Esc cancels; releasing outside a viewport cancels after a short timeout. Measured bounds, when available, provide an orange size preview.
 3. The source origin lands at that point, aligned to world axes. Source units are converted to document units without recentering the source geometry.
