@@ -9,7 +9,7 @@ internal static class MetadataQueryCases
     internal static void Run(string path)
     {
         const string key = "construction_reference";
-        string[] states = [null, "", " ", "A-12"];
+        string[] states = [null, "", " ", "A-12", " \t\r\n ", " 볼트 M16 "];
         var ids = new List<Guid>();
         using (var file = new File3dm())
         {
@@ -46,7 +46,7 @@ internal static class MetadataQueryCases
                 MetadataSdkBoundary.DictionaryOf(wall.Attributes).Set("floor", "legacy");
                 MetadataSdkBoundary.DictionaryOf(wall.Geometry).Set("Floor", "geometry");
             }
-            else
+            else if (value != states[4] && value != states[5])
             {
                 var attributes = MetadataSdkBoundary.DictionaryOf(wall.Attributes);
                 attributes.Set("Floor", value);
@@ -62,22 +62,27 @@ internal static class MetadataQueryCases
         CheckText("""[{"key":"construction_reference","any_of":[" "]}]""", ids[2]);
         CheckText("""{"include":[{"key":"construction_reference","any_of":["A-12"]}]}""", ids[3]);
         CheckText("""{"exclude":[{"key":"construction_reference"}]}""", ids[0]);
-        CheckText("""{"include":[{"key":"construction_reference"}]}""", ids[1], ids[2], ids[3]);
+        CheckText("""{"include":[{"key":"construction_reference"}]}""", ids[1], ids[2], ids[3], ids[4], ids[5]);
         CheckText("""{"include":[{"key":"construction_reference"},{"key":"construction_detail"}],"include_mode":"all"}""", ids[2], ids[3]);
-        CheckText("""{"include":[{"key":"construction_reference"},{"key":"unknown"}],"include_mode":"any"}""", ids[1], ids[2], ids[3]);
-        CheckText("""{"exclude":[{"key":"construction_reference"},{"key":"construction_detail"}],"exclude_mode":"all"}""", ids[0], ids[1]);
+        CheckText("""{"include":[{"key":"construction_reference"},{"key":"unknown"}],"include_mode":"any"}""", ids[1], ids[2], ids[3], ids[4], ids[5]);
+        CheckText("""{"exclude":[{"key":"construction_reference"},{"key":"construction_detail"}],"exclude_mode":"all"}""", ids[0], ids[1], ids[4], ids[5]);
         CheckText("""{"exclude":[{"key":"construction_reference"},{"key":"construction_detail"}],"exclude_mode":"any"}""", ids[0]);
+        CheckText("""[{"key":"construction_reference","value_state":"missing"}]""", ids[0]);
+        CheckText("""[{"key":"construction_reference","value_state":"blank"}]""", ids[1], ids[2], ids[4]);
+        CheckText("""{"include":[{"key":"construction_reference","value_state":"populated"}]}""", ids[3], ids[5]);
+        CheckText("""[{"key":"construction_reference","any_of":[" 볼트 M16 "]}]""", ids[5]);
+        CheckText("""[{"key":"construction_reference","any_of":["볼트 M16"]}]""");
 
         CheckDictionary("""[{"source":"attributes","key":"Floor","any_of":[""]}]""", ids[1]);
         CheckDictionary("""[{"source":"attributes","key":"Floor","any_of":[" "]}]""", ids[2]);
         CheckDictionary("""[{"source":"attributes","key":"Floor","any_of":["A-12"]}]""", ids[3]);
-        CheckDictionary("""{"exclude":[{"source":"attributes","key":"Floor"}]}""", ids[0]);
+        CheckDictionary("""{"exclude":[{"source":"attributes","key":"Floor"}]}""", ids[0], ids[4], ids[5]);
         CheckDictionary("""{"include":[{"source":"geometry","key":"Floor"}]}""", ids[0]);
         CheckDictionary("""[{"source":"attributes","key":"floor","any_of":["legacy"]}]""", ids[0]);
         CheckDictionary("""{"include":[{"source":"attributes","key":"storey","any_of":[2]}]}""", ids[1], ids[2], ids[3]);
         CheckDictionary("""[{"source":"attributes","key":"storey","any_of":["2"]}]""");
         CheckDictionary("""{"include":[{"source":"attributes","key":"Floor"},{"source":"geometry","key":"Marker"}],"include_mode":"all"}""", ids[2], ids[3]);
-        CheckDictionary("""{"exclude":[{"source":"attributes","key":"Floor"},{"source":"geometry","key":"Floor"}],"exclude_mode":"any"}""");
+        CheckDictionary("""{"exclude":[{"source":"attributes","key":"Floor"},{"source":"geometry","key":"Floor"}],"exclude_mode":"any"}""", ids[4], ids[5]);
 
         void CheckDictionary(string json, params Guid[] expected) => Check(null, JToken.Parse(json), expected);
         void CheckText(string json, params Guid[] expected) => Check(JToken.Parse(json), null, expected);

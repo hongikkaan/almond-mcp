@@ -38,6 +38,10 @@ Imported와 Generated 모델은 같은 ID 공간에서 조회·등록·배치한
 
 `asset_02-place` tool은 성공 시 `status: "executed"`와 배치한 Rhino 객체의 `rhino_guid`를 반환한다. 공유 블록 정의를 갱신한 경우 영향을 받은 기존 인스턴스 수를 확인할 수 있다. PAT 해치 패턴을 요청하면 문서 변경 전에 `asset_requires_hatch_import`를 반환한다. 같은 ID를 `drawing_04-import_hatches` tool에 전달해 가져온다.
 
+두 배치 도구는 `space="ModelSpace"` 또는 `space="PageSpace"`를 요구한다. PageSpace만 Layout MainViewport의 `layout_id`가 필요하며 3D 자산은 ModelSpace 전용이다. 예를 들어 시트의 `(12, 15, 0)`에 2D 도면을 놓으려면 `space="PageSpace"`, 대상 `layout_id`, `x=12`, `y=15`, `z=0`을 전달한다. 삽입점은 지정 공간의 좌표와 문서 단위를 그대로 사용한다. 현재 탭이나 Detail로 대체·변환하지 않는다. 지원하지 않는 Bridge나 잘못된 Layout은 가져오기 전에 거절한다. 성공 응답은 같은 객체 ID의 실제 소속 `space`를 반환하며 PageSpace에만 `layout_id`를 포함한다.
+
+PageSpace에서는 래스터의 mm 또는 벡터 블록 정의의 단위를 Layout 단위로 환산한 뒤 `scale`을 적용한다. 삽입점과 공유 블록 정의는 바꾸지 않는다. 표준 단위를 확인할 수 없으면 임의로 환산하지 않고 배치를 거절한다. 삽입·소속 미확인이고 더 구체적인 사유가 없으면 `asset_placement_unconfirmed`를 반환한다. 재시도 전에 Rhino의 실제 변경을 확인한다.
+
 3DM이 아닌 외부 모델은 Rhino에서 가져와 3DM으로 저장한 후 `asset_04-register` tool로 등록한다. 이미 완료된 자산 준비 작업은 `preparation_job`으로 연결할 수 있다. 등록 시 작업의 최종 3DM 해시·이름·ID를 검토 기록과 대조한다.
 
 `asset_04-register` tool은 완성한 3DM, 이름, 자산 ID, 비어 있지 않은 분류를 받는다. 태그와 설명은 선택 항목이다. 입력 도움말에서 기존 분류를 확인할 수 있다. 대소문자만 다른 분류는 기존 표기를 사용하며, 새 분류는 발행 후 도움말에 나타난다. 같은 ID를 바꾸려면 `replace_existing=true`를 지정한다.

@@ -13,6 +13,7 @@ OBJECT_FIELDS = frozenset({
     "visible", "selected", "hidden", "locked", "bounds", "groups", "user_dictionary", "user_text",
     "geometry_valid", "solid", "manifold", "volume", "faces", "face_count",
 })
+TEXT_VALUE_STATE_VERSION = 10
 LEGACY_GROUP_HINT = (
     "Top-level model objects only. scope=groups uses the distinct model-space members of the requested groups; "
     "other group relations do not expand the set. Block contents require result_mode=hierarchy."
@@ -164,11 +165,13 @@ def query(send, *, scope, ids, filters, include_geometry, offset, limit, expecte
         if any(key in filters.get("group", {}) for key in ("include_mode", "exclude_mode")):
             required_version = 8
         shows_text = "user_text" in (fields or [])
-        text_terms = metadata_terms(filters.get("user_text"))
+        text_terms = list(metadata_terms(filters.get("user_text")))
         dictionary_terms = metadata_terms(filters.get("user_dictionary"))
         if (shows_text or any("any_of" not in term or "" in term["any_of"] for term in text_terms)
                 or any("any_of" not in term for term in dictionary_terms)):
             required_version = 9
+        if any("value_state" in term for term in text_terms):
+            required_version = TEXT_VALUE_STATE_VERSION
         raw = dispatch(send, payload, expected_model_path, required_version=required_version)
         value = json.loads(raw)
         if isinstance(value, dict):

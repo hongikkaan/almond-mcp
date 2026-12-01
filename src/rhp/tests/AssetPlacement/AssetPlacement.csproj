@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- The unused RhinoCommon hatch importer is represented by the SDK double. -->
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Rhino3dm" Version="8.35.0" />
+    <Compile Include="../../../mcp/features/assets/native/FurnitureAssetManager.cs" />
+    <Compile Include="../../../mcp/features/assets/native/PlacementDestination.cs" />
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(MSBuildBinPath)/Newtonsoft.Json.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>

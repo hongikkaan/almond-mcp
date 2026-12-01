@@ -76,6 +76,8 @@ def test_cantilever_report(tmp_path, call_tool):
                           stability="off", structure_type="canopy", detail=True)
     assert result["status"] == "indicative" and result["passed"] is None
     assert result["execution_status"] == "completed" and result["review_status"] == "partial_pass"
+    assert result["results"]["analysis_method"] == "native"
+    assert result["message"].splitlines()[0] == "Requested: Native / Actual: Almond native / Verdict: Partial pass."
     # Euler–Bernoulli displacement of a fixed cantilever with a tip load, in mm.
     inertia_m4 = breadth_m * depth_m**3 / 12
     expected_mm = 1000 * tip_load_kn * length_m**3 / (3 * elasticity_kn_m2 * inertia_m4)
@@ -92,6 +94,7 @@ def test_cantilever_report(tmp_path, call_tool):
 
     run, = AlmondStore(database).list_validation_runs()
     assert run["result"]["passed"] is None
+    assert "message" not in run["result"] and run["result"]["checks"] == result["checks"]
     assert run["analysis"]["inputs"]["model"] == model
     assert run["request"]["self_weight"] is False
 
@@ -173,6 +176,10 @@ def test_invalid_model_has_no_run(tmp_path, call_tool):
     assert result["status"] == "error"
     assert "run_id" not in result
     assert AlmondStore(database).list_validation_runs() == []
+    assert result["message"].splitlines() == [
+        "Requested: Native / Actual: No calculation result / Verdict: Not assessed.",
+        "No line members found for the given GUIDs.",
+    ]
     report = tmp_path / "invalid.md"
     assert call_tool(server, EXPORT, path=str(report))[1]["status"] == "error"
     assert not report.exists()
@@ -216,6 +223,7 @@ def test_auto_preserves_shell_only_fallback_but_native_reports_issue(tmp_path, c
     assert explicit.is_error and native["invalid_objects"] == [dict(issue, reason="unsupported")]
     _, fallback = call_tool(server, VALIDATE, guids=[guid], engine="auto")
     assert fallback["results"]["analysis_method"] == "api"
+    assert fallback["message"] == "Requested: Auto / Actual: Karamba API / Verdict: Pass."
     assert any("Fell back" in warning for warning in fallback["warnings"])
     _, drawing = call_tool(server, VISUALIZE, guids=[guid], engine="auto")
     assert drawing["analysis_method"] == "api" and any("Fell back" in w for w in drawing["warnings"])
@@ -423,6 +431,73 @@ def test_explicit_karamba_needs_no_export(tmp_path, call_tool, tool, kind):
                           guids=[BEAM_ID], engine="karamba")
     assert result["status"] == "pass"
     assert (result if tool == VISUALIZE else result["results"])["analysis_method"] == "api"
+    if tool == VALIDATE:
+        assert result["message"] == "Requested: Karamba / Actual: Karamba API / Verdict: Pass."
+
+
+@pytest.mark.parametrize(("method", "confidence", "status", "utilization", "actual", "verdict_label"), [
+    ("rule_based", "low", "pass", 0.4, "Rule-based estimate (not FEA)", "Estimate verdict"),
+    ("rule_based", "low", "fail", 1.2, "Rule-based estimate (not FEA)", "Estimate verdict"),
+    ("template", "medium", "fail", 1.2, "Audited template", "Verdict"),
+])
+def test_karamba_request_labels_fallback(tmp_path, call_tool, method, confidence, status, utilization, actual,
+                                        verdict_label):
+    database = tmp_path / "project.sqlite3"
+    metrics = {"analysis_method": method, "max_deflection_mm": 1.2,
+               "deflection_limit_mm": 8.0, "utilization_ratio": utilization}
+    verdict = "Configured checks satisfied." if status == "pass" else "Utilization exceeds 1.0."
+    reply = {"status": status, "passed": status == "pass", "confidence": confidence, "results": metrics,
+             "verdict": verdict, "warnings": ["Karamba API unavailable."]}
+    expected_inputs = {"type": "validate", "guids": [BEAM_ID], "structure_type": "beam",
+                       "load_kn": 3.0, "material": "Timber"}
+
+    def bridge(raw, **_options):
+        assert json.loads(raw) == expected_inputs
+        return json.dumps(reply)
+
+    transport, result = call_tool(analysis_server(database, bridge), VALIDATE,
+                                  guids=[BEAM_ID], engine="karamba", load_kn=3.0, material="Timber")
+    assert not transport.is_error
+    assert {key: result[key] for key in reply if key != "verdict"} == {
+        key: value for key, value in reply.items() if key != "verdict"
+    }
+    run, = AlmondStore(database).list_validation_runs(run_id=result["run_id"])
+    assert run["request"]["engine"] == "karamba" and run["request"]["load_kn"] == 3.0
+    assert run["analysis"]["engine"] == method
+    assert run["analysis"]["inputs"] == dict(expected_inputs, fixed_rotations=True, self_weight=True)
+    assert run["result"] == reply
+    assert next(iter(result)) == "message"
+    assert result["message"].splitlines() == [
+        f"Requested: Karamba / Actual: {actual} / {verdict_label}: {status.capitalize()}.", verdict,
+    ]
+
+
+@pytest.mark.parametrize(("status", "verdict"), [
+    ("unavailable", "Karamba could not solve this setup. No estimate was substituted."),
+    ("error", "No valid geometry found for the given GUIDs."),
+])
+def test_karamba_without_result_ignores_default_method(tmp_path, call_tool, status, verdict):
+    database = tmp_path / "project.sqlite3"
+
+    def bridge(raw, **_options):
+        assert json.loads(raw) == {"type": "validate", "guids": [BEAM_ID], "structure_type": "beam",
+                                   "load_kn": 3.0, "material": "Timber", "self_weight": False}
+        # The bridge initializes this method before it attempts a calculation.
+        return json.dumps({"status": status, "passed": False, "verdict": verdict, "results": {
+            "analysis_method": "rule_based", "max_deflection_mm": 0, "displacement_available": False,
+            "utilization_ratio": 0, "utilization_available": False,
+        }})
+
+    transport, result = call_tool(analysis_server(database, bridge), VALIDATE,
+                                  guids=[BEAM_ID], engine="karamba", load_kn=3.0, material="Timber",
+                                  self_weight=False)
+    assert transport.is_error == (status == "error")
+    assert result["status"] == status and result["passed"] is False
+    assert "run_id" not in result and AlmondStore(database).list_validation_runs() == []
+    assert result["message"].splitlines() == [
+        "Requested: Karamba / Actual: No calculation result / Verdict: Not assessed.", verdict,
+    ]
+    assert result["results"] == {}
 
 
 def test_explicit_support_must_reach_an_analysis_node(tmp_path, call_tool):

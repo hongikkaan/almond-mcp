@@ -227,27 +227,26 @@ namespace RhinoAlmondBridge
                             CheckCurrentPair(doc, keepHandle, trimHandle, keep, trim);
                             var current = doc.Objects.FindId(trim.RootId);
                             RequireEditable(doc, current);
-                            var result = new Dictionary<string, object> {
-                                ["edited"] = true, ["keep_id"] = keep.RootId.ToString("D"), ["trim_id"] = trim.RootId.ToString("D"),
-                                ["previous_geometry_crc"] = before,
-                                ["operation"] = "subtract_keep_from_trim", ["geometry_kind"] = replacement.GetType().Name,
-                                ["object_id_preserved"] = true
-                            };
                             bool replaced = replacement is Mesh mesh ? doc.Objects.Replace(trim.RootId, mesh)
                                 : doc.Objects.Replace(trim.RootId, (Brep)replacement);
                             if (!replaced) throw new InvalidOperationException("Rhino did not replace the trimmed object.");
-                            uint? written = doc.Objects.FindId(trim.RootId)?.Geometry.DataCRC(0);
+                            var writtenTrim = doc.Objects.FindId(trim.RootId);
+                            uint? written = writtenTrim?.Geometry.DataCRC(0);
                             if (written != after)
                             {
                                 throw new InvalidOperationException("The changed document geometry could not be confirmed.");
                             }
-                            result["geometry_crc"] = written.Value;
                             Clear(doc);
-                            return result;
+                            return new Dictionary<string, object> {
+                                ["edited"] = true, ["keep_id"] = keep.RootId.ToString("D"), ["trim_id"] = writtenTrim.Id.ToString("D"),
+                                ["previous_geometry_crc"] = before, ["geometry_crc"] = written.Value,
+                                ["operation"] = "subtract_keep_from_trim", ["geometry_kind"] = replacement.GetType().Name,
+                                ["object_id_preserved"] = true
+                            };
                         }));
                         if ((string)response["status"] == "success" && response["result"] is JObject receipt)
                         {
-                            Recheck(doc, keepHandle, trimHandle, keep, receipt, response);
+                            Recheck(doc, keep, receipt, response);
                         }
                         return response;
                     }
@@ -383,12 +382,17 @@ namespace RhinoAlmondBridge
             finally { sk?.Dispose(); st?.Dispose(); }
         }
 
-        private static void Recheck(RhinoDoc doc, JObject keepHandle, JObject trimHandle,
-            IntersectionAnalysis.Member keep, JObject receipt, JObject response)
+        private static void Recheck(RhinoDoc doc, IntersectionAnalysis.Member keep, JObject receipt, JObject response)
         {
             IntersectionAnalysis.Scope sk = null, st = null;
             try
             {
+                // Read the written pair from this document, not from the pre-cut snapshots.
+                var keepHandle = new JObject {
+                    ["object_id"] = (string)receipt["keep_id"],
+                    ["path"] = new JArray(keep.Path.Select(id => id.ToString("D")))
+                };
+                var trimHandle = new JObject { ["object_id"] = (string)receipt["trim_id"], ["path"] = new JArray() };
                 var currentKeep = IntersectionAnalysis.ResolveHandle(doc, keepHandle, out sk);
                 var currentTrim = IntersectionAnalysis.ResolveHandle(doc, trimHandle, out st);
                 if (currentKeep.Fingerprint != keep.Fingerprint ||

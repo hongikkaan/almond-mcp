@@ -9,6 +9,7 @@ from almond_mcp.features.planning.output import (
     encode, phase_detail, plan_detail, step_detail, update_ack,
 )
 from almond_mcp.features.planning.requests import CreateRequest, GetRequest, ListRequest, UpdateRequest
+from almond_mcp.features.planning.store import StepPrerequisiteError
 from almond_mcp.tool_declarations import public_tool
 
 import json
@@ -109,6 +110,8 @@ def register(mcp, context):
                 depends_on=request.depends_on, status=request.status, artifact_refs=request.artifact_refs,
                 title=request.title, previous_id=request.previous_id, parent_plan=request.parent_plan,
                 child_plan=request.child_plan, loop_no=request.loop_no), "plan"))
+        except StepPrerequisiteError as exc:
+            return json.dumps(error_payload(str(exc), error_code=exc.code))
         except Exception as exc:
             return json.dumps(error_payload(str(exc)))
 

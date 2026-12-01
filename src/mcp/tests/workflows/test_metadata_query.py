@@ -21,6 +21,10 @@ FLOOR_EMPTY = {**FLOOR, "any_of": [""]}
                           "exclude_mode": "any"}}, 9, None),
     ({"user_dictionary": {"include": [FLOOR_EMPTY]}}, 7, None),
     ({"user_text": [{"key": "construction_detail", "any_of": ["brick"]}]}, 5, None),
+    *[({"user_text": [{"key": "construction_detail", "value_state": state}]}, 10, None)
+      for state in ("missing", "blank", "populated")],
+    ({"user_text": {"include": [{"key": "construction_detail", "value_state": "populated"}]}},
+     9, "unsupported_object_observation"),
     ({"group": {"include": ["A", "B"], "include_mode": "all"}}, 8, None),
     ({"user_text": {"include": TEXT_KEYS}}, 9, "invalid_arguments"),
     ({"user_dictionary": {"exclude": [FLOOR], "exclude_mode": "any"}}, 9, "invalid_arguments"),

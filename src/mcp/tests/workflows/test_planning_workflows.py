@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 from types import SimpleNamespace
 
@@ -181,3 +182,30 @@ def test_lost_step_cleanup_reply(tmp_path, monkeypatch, call_tool):
     _, retry = call_tool(reopened, UPDATE, request={**step, "status": "completed"})
     assert retry["status"] == "no_change"
     assert observed == ["completed"]
+
+
+def test_rejected_step_does_not_clean_rhino(tmp_path, monkeypatch, call_tool):
+    database = tmp_path / "project.sqlite3"
+    monkeypatch.setenv("ALMOND_MODEL_PATH", str(tmp_path / "entrance.3dm"))
+    requests = []
+
+    def bridge(raw, **_):
+        requests.append(json.loads(raw)["type"])
+        raise AssertionError("A blocked Step must not contact Rhino")
+
+    server = planning_server(database, _send_and_receive=bridge)
+    plan, first = create_step(call_tool, server)
+    current = AlmondStore(database).execute_looping(plan["plan_id"])
+    second = {**first, "step_id": current["steps"][1]["step_id"], "loop_no": current["loop_no"]}
+    def attempt(status):
+        reopened = planning_server(database, _send_and_receive=bridge)
+        return call_tool(reopened, UPDATE, request={**second, "status": status, "takeaways": "Not yet"})[1]
+
+    statuses = ("running", "completed")
+    with ThreadPoolExecutor(max_workers=len(statuses)) as workers:
+        for result in workers.map(attempt, statuses):
+            assert result["error_code"] == "step_predecessor_incomplete" and first["step_id"] in result["message"]
+    assert not requests
+    _, saved = call_tool(planning_server(database), GET, request={**second, "include_details": True})
+    assert saved["status"] == "pending" and saved["revision"] == current["revision"]
+    assert not saved["step"]["takeaways"]

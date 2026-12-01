@@ -1,5 +1,5 @@
 {
-  "ALMOND A4 Hidden": [
+  "Hidden": [
     {
       "length": 3,
       "is_solid": true
@@ -9,7 +9,7 @@
       "is_solid": false
     }
   ],
-  "ALMOND A4 DashDot": [
+  "DashDot": [
     {
       "length": 6,
       "is_solid": true

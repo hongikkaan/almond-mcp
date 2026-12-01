@@ -16,7 +16,7 @@ from almond_mcp import managed_paths
 from almond_mcp.features.assets import asset_passport
 from almond_mcp.features.assets import drawing_assets, drafting, model_index
 from almond_mcp.features.assets.library_index import asset_categories
-from almond_mcp.features.assets.mutation import send_placement, unresolved
+from almond_mcp.features.assets.mutation import PlacementSpace, placement_rejected as _placement_rejected, send_placement
 from almond_mcp.features.exchange import exchange
 from almond_mcp.features.exchange.tools import Exchange
 
@@ -59,20 +59,14 @@ def _asset_guide(asset: dict, *, registered: bool) -> str | None:
             return _refresh_guide(asset_id)
         if asset["model_status"] != "ready":
             return None
-        return f'{place} and the floor. Use floor="" if the floor is unset.'
-    return f"{place} to place this asset."
-
-
-def _placement_rejected(error_code: str, message: str, **fields) -> dict:
-    return {**error_payload(message, error_code=error_code),
-            "mutation_state": "not_started", "mutation_applied": False, **fields}
+        return f'{place}, space="ModelSpace", and floor. Use floor="" if the floor is unset.'
+    return (f'{place} and the intended space: space="ModelSpace" or space="PageSpace". '
+            'For PageSpace only, also pass the Layout MainViewport ID as layout_id.')
 
 
 def _placement_result(asset_id: str, reply: dict) -> dict:
     guid = reply.get("object_guid")
     known_guid = isinstance(guid, str) and bool(guid)
-    if reply["status"] == "success" and not known_guid:
-        reply = unresolved("Rhino acknowledged placement without an instance GUID.", reply=reply)
 
     result = {key: reply[key] for key in (
         "definition_refreshed", "affected_existing_instances", "mutation_state", "mutation_applied",
@@ -81,7 +75,8 @@ def _placement_result(asset_id: str, reply: dict) -> dict:
     if known_guid:
         result["rhino_guid"] = guid
     if reply["status"] == "success":
-        return {**result, "status": "executed"}
+        destination = {key: reply[key] for key in ("space", "layout_id") if key in reply}
+        return {**result, **destination, "status": "executed"}
 
     state = reply.get("mutation_state")
     error_code = reply.get("error_code")
@@ -95,7 +90,7 @@ def _placement_result(asset_id: str, reply: dict) -> dict:
             message = message.replace("refresh_asset(asset_id)", public_tool_name("refresh_asset") + " tool")
     else:
         error_code = error_code or "asset_placement_unconfirmed"
-        inspection = (f"Use {public_tool_name('get_objects')} tool to inspect Rhino object {guid}."
+        inspection = (f"In Rhino, locate object {guid} and check its actual space, including ModelSpace and Layouts."
                       if known_guid else "Inspect the Rhino document for any inserted instance or updated block definition.")
         result["next_step_guide"] = f"{inspection} Verify the placement before retrying."
     return {**result, **error_payload(message, error_code=error_code)}
@@ -488,6 +483,8 @@ def register(mcp, context):
     @public_tool(mcp)
     def place_drawing_asset(
         asset_id: str,
+        space: PlacementSpace,
+        layout_id: str | None = None,
         x: float = 0,
         y: float = 0,
         z: float = 0,
@@ -508,6 +505,8 @@ def register(mcp, context):
         if not asset.get("file_available"):
             return _placement_rejected("asset_file_missing", f"Drawing asset file is missing for {asset_id}.")
         is_model = asset["asset_dimension"] == "3d"
+        if is_model and space != "ModelSpace":
+            return _placement_rejected("invalid_placement_destination", "Place 3D model assets in ModelSpace only.")
         if is_model and floor is None:
             return _placement_rejected("asset_floor_required", 'Provide floor for a 3D model asset. Use "" for an empty floor.')
         if not is_model and floor is not None:
@@ -518,23 +517,10 @@ def register(mcp, context):
             return _placement_rejected("invalid_arguments", "Placement values must be finite numbers.")
         if scale <= 0 or scale > 100:
             return _placement_rejected("invalid_arguments", "scale must be greater than 0 and no more than 100.")
-        if is_model:
-            try:
-                observed = json.loads(context._send_and_receive(b'{"type":"get_rhino_context","sections":[],"selection_limit":0}'))
-                capabilities = observed.get("capabilities", {})
-                if observed.get("status") != "success" or capabilities.get("drawing_asset_linked", 0) < 1:
-                    return _placement_rejected("linked_asset_unsupported",
-                        "Load a Bridge with drawing_asset_linked=1 before placing a 3DM model asset.")
-                if capabilities.get("drawing_asset_instance_floor", 0) < 1:
-                    return _placement_rejected("asset_floor_unsupported",
-                        "Load a Bridge with 3D asset instance Floor support before placement.")
-            except Exception as exc:
-                return _placement_rejected("linked_asset_not_started", f"Could not check Rhino placement capabilities: {exc}")
-
         result = send_placement(
             context._send_and_receive, asset_id=asset_id, asset=asset, position=(x, y, z),
             rotation_degrees=rotation_degrees, scale=scale, library_id="model_assets",
-            action="Drawing asset placement", floor=floor,
+            action="Drawing asset placement", floor=floor, space=space, layout_id=layout_id,
             extra_metadata={
                 "warehouse_url": asset.get("warehouse_url"),
                 "match_status": asset.get("match_status"),

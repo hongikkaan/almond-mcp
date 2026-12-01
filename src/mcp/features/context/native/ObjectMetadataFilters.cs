@@ -13,6 +13,9 @@ namespace RhinoAlmondBridge
         const int MaxMetadataConditions = 16;
         const int MaxDictionaryValues = 4096;
         const int MaxSideTerms = 64;
+        internal const int TextValueStateVersion = 10;
+        const string ValueState = "value_state";
+        const string Missing = "missing", Blank = "blank", Populated = "populated";
         static readonly string[] FilterSides = { "include", "exclude" };
 
         enum MetadataSource { Text, Dictionary }
@@ -40,7 +43,7 @@ namespace RhinoAlmondBridge
             }
             if (!(token is JObject sides))
             {
-                ValidateMetadataValues(token, key, source);
+                ValidateMetadataValues(token, key, source, shape);
                 return;
             }
 
@@ -64,30 +67,35 @@ namespace RhinoAlmondBridge
                     throw new ArgumentException($"{path}.{side} requires 1..{MaxSideTerms} conditions.");
                 }
                 ValidateSideMode(mode, list.Count, path + "." + side);
-                if (list.Count == 1 && list[0] is JObject value && value["any_of"] != null)
+                if (list.Count == 1 && list[0] is JObject value && (value["any_of"] != null || value[ValueState] != null))
                 {
-                    ValidateMetadataValues(list, key, source);
+                    ValidateMetadataValues(list, key, source, shape);
                 }
                 else if (shape != MetadataShape.KeysOrValues || list.Any(term => !ValidMetadataTerm(term, source, MetadataTerm.Key)))
                 {
-                    throw new ArgumentException($"{path}.{side} requires key-only conditions or one any_of comparison.");
+                    throw new ArgumentException($"{path}.{side} requires key-only conditions or one value comparison.");
                 }
             }
         }
 
-        static void ValidateMetadataValues(JToken token, string key, MetadataSource source)
+        static void ValidateMetadataValues(JToken token, string key, MetadataSource source, MetadataShape shape = MetadataShape.Values)
         {
             if (!(token is JArray conditions) || conditions.Count > MaxMetadataConditions)
             {
                 throw new ArgumentException($"filters.{key} must be an array of up to {MaxMetadataConditions} conditions.");
             }
 
-            if (conditions.Any(term => !ValidMetadataTerm(term, source, MetadataTerm.Value)))
+            if (conditions.Any(term => !ValidMetadataTerm(term, source, MetadataTerm.Value) &&
+                !(source == MetadataSource.Text && shape == MetadataShape.KeysOrValues && ValidTextState(term))))
             {
                 string format = source == MetadataSource.Text ? "key and string" : "source=attributes|geometry, key and scalar";
                 throw new ArgumentException($"Each {key} condition requires {format} any_of values (1..{MaxSideTerms}).");
             }
         }
+
+        static bool ValidTextState(JToken token) => token is JObject { Count: 2 } term &&
+            term["key"]?.Type == JTokenType.String && !String.IsNullOrEmpty((string)term["key"]) &&
+            term[ValueState]?.Type == JTokenType.String && ((string)term[ValueState] is Missing or Blank or Populated);
 
         static bool ValidMetadataTerm(JToken token, MetadataSource source, MetadataTerm kind)
         {
@@ -128,8 +136,7 @@ namespace RhinoAlmondBridge
             if (userText != null && !(userText is JArray { Count: 0 }))
             {
                 var text = AttributeUserText.Read(obj.Attributes);
-                if (!MatchesMetadata(userText, term => text.TryGetValue((string)term["key"], out var actual) &&
-                    (!(term["any_of"] is JArray expected) || expected.Values<string>().Contains(actual, StringComparer.Ordinal))))
+                if (!MatchesMetadata(userText, term => MatchesText(text, term)))
                 {
                     return false;
                 }
@@ -144,6 +151,18 @@ namespace RhinoAlmondBridge
             var geometry = new Lazy<ArchivableDictionary>(() => ExistingDictionary(obj.Geometry));
             return MatchesMetadata(userDictionary, term => MatchesDictionary(
                 (string)term["source"] == "attributes" ? attributes.Value : geometry.Value, term));
+        }
+
+        static bool MatchesText(IReadOnlyDictionary<string, string> text, JToken term)
+        {
+            bool exists = text.TryGetValue((string)term["key"], out var actual);
+            return (string)term[ValueState] switch
+            {
+                Missing => !exists,
+                Blank => exists && String.IsNullOrWhiteSpace(actual),
+                Populated => exists && !String.IsNullOrWhiteSpace(actual),
+                _ => exists && (!(term["any_of"] is JArray expected) || expected.Values<string>().Contains(actual, StringComparer.Ordinal))
+            };
         }
 
         static bool Scalar(JToken token) => token.Type == JTokenType.String || token.Type == JTokenType.Boolean ||

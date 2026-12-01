@@ -589,7 +589,9 @@ class ProjectRuntime(Middleware):
                     or any(char not in "0123456789abcdef" for char in caller_request_id)):
                 raise ValueError("Invalid internal caller request identity; no operation was started.")
         try:
+            # These tools use explicit Plan/Step IDs. Do not recover selection before their guards.
             selection = (self.workspace.current() if self.workspace is not None and
+                         name not in {"set_working_plan", "update_planning"} and
                          (name not in NATIVE_ONLY_TOOLS or name in WORKSPACE_NATIVE_TOOLS)
                          else {"artifact_dir": ""})
             args, work, capture_save_error = self._prepare_arguments(name, args, operation_dir, capture_save_error, selection)

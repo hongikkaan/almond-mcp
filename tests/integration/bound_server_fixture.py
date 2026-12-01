@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import sys
+from uuid import UUID
 
 from PIL import Image
 
@@ -28,6 +29,7 @@ ANALYSIS_COLUMN = "01020304-0000-0000-0000-000000000007"
 ANALYSIS_SHELL = "01020304-0000-0000-0000-000000000008"
 HOLON_GROUP_ID = "01020304-0000-0000-0000-000000000004"
 ASSET_INSTANCE = "01020304-0000-0000-0000-000000000002"
+METADATA_IDS = [f"01020304-0000-0000-0000-00000000001{index}" for index in range(4)]
 
 
 def extract_asset(operation):
@@ -50,6 +52,7 @@ def extract_asset(operation):
 def native_transport(model, token, session):
     sequence = 0
     holons = {}
+    placed_definitions = set()
 
     def respond(_transport, payload, **_options):
         nonlocal sequence
@@ -83,7 +86,7 @@ def native_transport(model, token, session):
                     "view_capture": 1, "display_mode_menu": 1, "context_sections": 2, "face_edit_batch": 2,
                     "drawing_asset_extract": 4, "drawing_asset_linked": 1, "drawing_asset_instance_floor": 1,
                     "design_components": 1, "component_registry": 2, "component_scene_membership": 1,
-                    "object_observation": 4,
+                    "object_observation": 10, "asset_placement_space": 1, "step_temp_cleanup": 1,
                 }}
                 sections = operation.get("sections", [])
                 if "document" in sections:
@@ -106,11 +109,35 @@ def native_transport(model, token, session):
                     value["display_modes"] = [{"id": DISPLAY_MODE_ID, "name": "Fixture mode"}]
             case "drawing_asset_extract":
                 value = extract_asset(operation)
-            case "place_drawing_asset":
-                assert operation["floor"] == "2F"
-                value = {"status": "success", "object_guid": ASSET_INSTANCE}
-                if operation["position"][0] < 0:
-                    value.update(status="error", mutation_state="partial", message="Fixture partial placement")
+            case "place_drawing_asset" | "place_diagram_asset":
+                key = operation["type"], operation["asset_id"]
+                layout = operation.get("layout_id")
+                if key[0] == "place_diagram_asset":
+                    with (model.parent / "fixture-diagram-calls.jsonl").open("a", encoding="utf-8") as log:
+                        log.write(json.dumps(operation) + "\n")
+                if operation["file_path"].endswith(".3dm"):
+                    assert operation["floor"] == "2F" and operation["space"] == "ModelSpace"
+                if layout is not None and layout != LAYOUT["id"]:
+                    value = {"status": "error", "error_code": "invalid_placement_destination", "message": "Unknown Layout.",
+                             "mutation_state": "not_started", "mutation_applied": False}
+                elif key[0] == "place_diagram_asset" and operation["position"][0] < 0:
+                    value = {"status": "error", "object_guid": ASSET_INSTANCE, "mutation_state": "unknown",
+                             "message": "Rhino did not confirm the inserted object's space. Inspect Rhino before retrying."}
+                    if operation["position"][0] == -2:
+                        value["error_code"] = "fixture_native_reason"
+                elif operation["position"][0] < 0:
+                    value = {"status": "error", "object_guid": ASSET_INSTANCE, "mutation_state": "partial",
+                             "message": "Fixture partial placement"}
+                else:
+                    guid = ASSET_INSTANCE if operation["file_path"].endswith(".3dm") else str(UUID(int=sequence + 1))
+                    value = {"status": "success", "object_guid": guid, "space": operation["space"],
+                             "definition_created": key not in placed_definitions}
+                    placed_definitions.add(key)
+                    if layout is not None:
+                        value["layout_id"] = LAYOUT["id"]
+            case "cleanup_step_temp":
+                assert Path(operation["expected_model_path"]) == model
+                value = {"status": "success", "cleanup": {"deleted_layers": 0, "deleted_objects": 0}}
             case "design_component" if Path(operation["expected_model_path"]) == model:
                 holon_id = operation["component_id"]
                 scene_ids = set(holons.get(holon_id, {}).get("scene_ids", []))
@@ -137,6 +164,12 @@ def native_transport(model, token, session):
                              "model_path": str(model), "scene_id": scene_id, "operation": change,
                              "scene_ids": sorted(scene_ids), "changed": scene_ids != before,
                              "mutation_applied": scene_ids != before}
+            case "get_rhino_objects" if operation.get("filters", {}).get("user_text"):
+                assert Path(operation["expected_model_path"]) == model and operation["scope"] == "document"
+                term, = operation["filters"]["user_text"]
+                assert term["key"] == "construction_detail"
+                selected = {"missing": METADATA_IDS[:1], "blank": METADATA_IDS[1:3], "populated": METADATA_IDS[3:]}
+                value = {"status": "success", "objects": [{"id": guid} for guid in selected[term["value_state"]]]}
             case "get_rhino_objects" if Path(operation["expected_model_path"]) == model:
                 assert operation["object_ids"] == [EGRESS_EXIT] and operation["scope"] == "document"
                 value = {"status": "success", "objects": [{"id": EGRESS_EXIT}]}

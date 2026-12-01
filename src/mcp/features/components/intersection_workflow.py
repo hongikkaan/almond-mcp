@@ -34,34 +34,39 @@ def _valid_state(state):
     return isinstance(state, str) and len(state) == 64 and all(c in "0123456789abcdef" for c in state)
 
 
-def _post_cut_error(response, handles, state, before, geometry_crc):
+def _post_cut_check(response, handles, state, before, geometry_crc):
     recheck = response.get("recheck")
     try:
         rows = recheck["a"], recheck["b"]
         actual = [handle(row["handle"]) for row in rows]
         trim_row = rows[actual.index(handles[1])]
         overlap = recheck["overlap"]
+        status = overlap["status"]
         if (response.get("recheck_problem") or not _valid_state(state) or state == before
                 or recheck.get("pair_state") != state or _pair_key(actual) != _pair_key(handles)
                 or type(trim_row.get("geometry_crc")) is not int or trim_row["geometry_crc"] != geometry_crc
-                or overlap["status"] not in ("zero_volume", "positive_volume", "unknown")):
+                or status not in ("zero_volume", "positive_volume", "unknown")):
             raise ValueError("Invalid exact-pair recheck.")
+        if status != "unknown":
+            if any(type(row.get("geometry_crc")) is not int for row in rows):
+                raise ValueError("Missing exact-pair geometry CRC.")
+            # Report only the verified pair and measurement, not native review state.
+            pair = {side: {"handle": identity, "geometry_crc": row["geometry_crc"]}
+                    for side, identity, row in zip(("a", "b"), actual, rows)}
+            pair["overlap"] = {key: overlap[key] for key in ("status", "volume_model_units3", "method")
+                               if overlap.get(key) is not None}
+            return pair, None
     except (KeyError, IndexError, TypeError, ValueError, AttributeError):
-        return {**error_payload("절삭은 적용됐으나 같은 쌍의 재검사를 확인하지 못했습니다.",
-                                error_code="intersection_recheck_unconfirmed"),
-                "requires_reconciliation": True,
-                "next_step_guide": "inspect_02-get_objects tool로 현재 형상을 확인하세요. 재절삭하지 마세요."}
-    if overlap["status"] != "unknown":
-        return None
+        error = error_payload("절삭은 적용됐으나 같은 쌍의 재검사를 확인하지 못했습니다.",
+                              error_code="intersection_recheck_unconfirmed")
+        return None, {**error, "requires_reconciliation": True}
     if overlap.get("failure_code") != "boolean_intersection_null":
-        return {**error_payload("절삭은 적용됐으나 같은 쌍의 간섭을 판정하지 못했습니다.",
-                                error_code="intersection_count_incomplete"),
-                "failed_pairs": [recheck], "unsupported_objects": []}
-    operands = ", ".join(" / ".join([entry["object_id"], *entry["path"]]) for entry in handles)
-    return {**error_payload("절삭은 적용됐으나 같은 쌍의 재검사에서 교집합을 확인하지 못했습니다.",
-                            error_code="intersection_recheck_failed"),
-            "failed_pairs": [recheck], "unsupported_objects": [],
-            "next_step_guide": f"inspect_02-get_objects tool로 현재 형상을 확인하세요. 객체·배치 경로: {operands}. 재절삭하지 마세요."}
+        error = error_payload("절삭은 적용됐으나 같은 쌍의 간섭을 판정하지 못했습니다.",
+                              error_code="intersection_count_incomplete")
+    else:
+        error = error_payload("절삭은 적용됐으나 같은 쌍의 재검사에서 교집합을 확인하지 못했습니다.",
+                              error_code="intersection_recheck_failed")
+    return None, {**error, "failed_pairs": [recheck], "unsupported_objects": []}
 
 
 def result(value):
@@ -179,10 +184,13 @@ class Workflow:
                     return result(response)
                 state = detail.pop("recheck_pair_state", None)
                 previous = {"status": "resolved", "number": pending["number"], "choice": choice, **detail}
-                recheck_error = _post_cut_error(response, (keep, trim), state, pending["pair_state"],
-                                                detail["geometry_crc"])
+                recheck, recheck_error = _post_cut_check(
+                    response, (keep, trim), state, pending["pair_state"], detail["geometry_crc"]
+                )
                 if recheck_error:
                     recheck_error = incomplete_intersection(recheck_error, response)
+                else:
+                    previous["recheck"] = recheck
         elif review_id:
             raise ValueError("review_id requires the displayed object number or 'skip'.")
 

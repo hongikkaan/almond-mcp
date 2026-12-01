@@ -22,6 +22,12 @@ class TextCondition(TypedDict):
 
 
 @with_config(ConfigDict(extra="forbid", strict=True))
+class TextState(TypedDict):
+    key: NonemptyName
+    value_state: Literal["missing", "blank", "populated"]
+
+
+@with_config(ConfigDict(extra="forbid", strict=True))
 class DictionaryCondition(TypedDict):
     source: Literal["attributes", "geometry"]
     key: NonemptyName
@@ -60,7 +66,7 @@ class DictionaryKey(TypedDict):
 
 
 TextSide = (Annotated[list[TextKey], Field(min_length=1, max_length=64)]
-            | Annotated[list[TextCondition], Field(min_length=1, max_length=1)])
+            | Annotated[list[TextCondition | TextState], Field(min_length=1, max_length=1)])
 DictionarySide = (Annotated[list[DictionaryKey], Field(min_length=1, max_length=64)]
                   | Annotated[list[DictionaryCondition], Field(min_length=1, max_length=1)])
 
@@ -101,7 +107,7 @@ class FilterFields(TypedDict, total=False):
     group: GroupCondition
     material: NamedCondition
     name_contains: Annotated[str, Field(max_length=256)]
-    user_text: Annotated[list[TextCondition], Field(max_length=16)] | TextSides
+    user_text: Annotated[list[TextCondition | TextState], Field(max_length=16)] | TextSides
     user_dictionary: DictionaryValues | DictionarySides
 
 

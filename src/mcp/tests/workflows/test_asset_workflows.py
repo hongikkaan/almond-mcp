@@ -887,7 +887,7 @@ def test_source_only_asset_requires_conversion(tmp_path, call_tool, root_variabl
 
     server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots, send=unexpected_bridge).mcp
     _, found = call_tool(server, "asset_01-get", asset_id="legacy-chair")
-    _, rejected = call_tool(server, "asset_02-place", asset_id="legacy-chair")
+    _, rejected = call_tool(server, "asset_02-place", asset_id="legacy-chair", space="ModelSpace")
     assert found["asset"]["conversion_target"] == rejected["conversion_target"] == "3dm"
     assert "next_tool" not in found["asset"] and "next_tool" not in rejected
     assert "asset_04-register tool" in rejected["next_step_guide"] == found["next_step_guide"]
@@ -905,9 +905,12 @@ def test_3d_placement_requires_floor_before_contacting_bridge(tmp_path, call_too
         pytest.fail("Missing floor must be rejected before contacting Rhino")
 
     server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots, send=unexpected_bridge).mcp
-    _, result = call_tool(server, "asset_02-place", asset_id="chair")
+    _, result = call_tool(server, "asset_02-place", asset_id="chair", space="ModelSpace")
     assert result["error_code"] == "asset_floor_required"
     assert result["mutation_state"] == "not_started"
+    _, rejected = call_tool(server, "asset_02-place", asset_id="chair", floor="2F",
+                            space="PageSpace", layout_id="00000000-0000-0000-0000-000000000001")
+    assert rejected["error_code"] == "invalid_placement_destination" and not rejected["mutation_applied"]
 
 
 def test_3d_placement_rejects_bridge_without_floor_support(tmp_path, call_tool):
@@ -921,7 +924,7 @@ def test_3d_placement_rejects_bridge_without_floor_support(tmp_path, call_tool):
         return json.dumps({"status": "success", "capabilities": {"drawing_asset_linked": 1}})
 
     server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots, send=bridge).mcp
-    _, result = call_tool(server, "asset_02-place", asset_id="chair", floor="")
+    _, result = call_tool(server, "asset_02-place", asset_id="chair", floor="", space="ModelSpace")
     assert result["error_code"] == "asset_floor_unsupported"
     assert result["mutation_state"] == "not_started"
 
@@ -938,21 +941,22 @@ def test_3d_placement_sends_the_instance_floor(tmp_path, call_tool, floor):
         request = json.loads(payload)
         if request["type"] == "get_rhino_context":
             return json.dumps({"status": "success", "capabilities": {
-                "drawing_asset_linked": 1, "drawing_asset_instance_floor": 1,
+                "drawing_asset_linked": 1, "drawing_asset_instance_floor": 1, "asset_placement_space": 1,
             }})
         assert request["type"] == "place_drawing_asset"
         assert request["floor"] == floor
+        assert request["space"] == "ModelSpace" and "layout_id" not in request
         assert request["file_path"] == str(source)
         assert "floor" not in request["metadata"]
         return json.dumps({
-            "status": "success", "object_guid": "instance-guid", "definition_created": True,
+            "status": "success", "object_guid": "instance-guid", "definition_created": True, "space": "ModelSpace",
             "definition_refreshed": True, "affected_existing_instances": 1, "mutation_state": "completed",
         })
 
     server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots, send=bridge).mcp
-    response, result = call_tool(server, "asset_02-place", asset_id="chair", floor=floor)
+    response, result = call_tool(server, "asset_02-place", asset_id="chair", floor=floor, space="ModelSpace")
     assert response.structured_content == result == {
-        "status": "executed", "rhino_guid": "instance-guid", "definition_refreshed": True,
+        "status": "executed", "rhino_guid": "instance-guid", "definition_refreshed": True, "space": "ModelSpace",
         "affected_existing_instances": 1, "mutation_state": "completed",
     }
 
@@ -961,29 +965,41 @@ def test_3d_placement_sends_the_instance_floor(tmp_path, call_tool, floor):
     ("asset_02-place", "RHINO_MCP_DRAWING_ASSET_DIR", "drawing_assets"),
     ("diagram_03-place", "RHINO_MCP_DIAGRAM_ASSET_DIR", "diagram_assets"),
 ])
-def test_2d_and_diagram_placement_omit_floor(tmp_path, call_tool, tool, root_variable, library):
+@pytest.mark.parametrize("space", ["ModelSpace", "PageSpace"])
+def test_2d_and_diagram_placement_omit_floor(tmp_path, call_tool, tool, root_variable, library, space):
     roots = {variable: tmp_path / name for variable, name in paths.LIBRARY_DIRS.items()}
     root = roots[root_variable]
     manifest(root, library, {"asset_id": "marker", "file": "marker.svg",
                              "dimensions_mm": {"width": 20, "depth": 1, "height": 30}})
     (root / "marker.svg").write_bytes(b"<svg/>")
     requests = []
+    destination = {"space": space}
+    if space == "PageSpace":
+        destination["layout_id"] = "00000000-0000-0000-0000-000000000001"
 
     def bridge(payload, **_):
         request = json.loads(payload)
+        if request["type"] == "get_rhino_context":
+            return json.dumps({"status": "success", "capabilities": {"asset_placement_space": 1}})
         requests.append(request)
-        return json.dumps({"status": "success", "object_guid": "marker-guid", "mutation_state": "completed"})
+        return json.dumps({"status": "success", "object_guid": "marker-guid", "mutation_state": "completed",
+                           **destination})
 
     server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots, send=bridge).mcp
-    _, result = call_tool(server, tool, asset_id="marker")
+    _, result = call_tool(server, tool, asset_id="marker", **destination, x=12, y=15, z=2,
+                          rotation_degrees=30, scale=0.5)
+    assert {key: result[key] for key in destination} == destination
+    assert ("layout_id" in result) == (space == "PageSpace")
     if tool == "asset_02-place":
         assert result["status"] == "executed" and result["rhino_guid"] == "marker-guid"
-        _, rejected = call_tool(server, tool, asset_id="marker", floor="")
+        _, rejected = call_tool(server, tool, asset_id="marker", floor="", **destination)
         assert rejected["error_code"] == "asset_floor_not_applicable"
         assert rejected["mutation_state"] == "not_started"
     else:
         assert result["status"] == "success" and result["object_guid"] == "marker-guid"
     request, = requests
+    assert {key: request[key] for key in destination} == destination
+    assert request["position"] == [12, 15, 2] and request["rotation_degrees"] == 30 and request["scale"] == 0.5
     assert request["type"] == ("place_diagram_asset" if library == "diagram_assets" else "place_drawing_asset")
     assert Path(request["file_path"]).resolve() == (root / "marker.svg").resolve()
     assert "floor" not in request and "floor" not in request["metadata"]
@@ -998,13 +1014,13 @@ def test_stale_placement_returns_refresh(tmp_path, call_tool):
     def bridge(payload, **_):
         if json.loads(payload)["type"] == "get_rhino_context":
             return json.dumps({"status": "success", "capabilities": {
-                "drawing_asset_linked": 1, "drawing_asset_instance_floor": 1,
+                "drawing_asset_linked": 1, "drawing_asset_instance_floor": 1, "asset_placement_space": 1,
             }})
         return json.dumps({"status": "error", "error_code": "asset_needs_refresh",
                            "message": "Source changed", "mutation_state": "not_started"})
 
     server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots, send=bridge).mcp
-    _, result = call_tool(server, "asset_02-place", asset_id="chair", floor="2F")
+    _, result = call_tool(server, "asset_02-place", asset_id="chair", floor="2F", space="ModelSpace")
     assert "asset_03-refresh tool" in result["next_step_guide"] and result["mutation_state"] == "not_started"
 
 
@@ -1022,7 +1038,7 @@ def test_pat_asset_uses_hatch_tool_without_placement(tmp_path, call_tool):
 
     server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots, send=bridge).mcp
     _, details = call_tool(server, "asset_01-get", name="Hatch")
-    _, rejected = call_tool(server, "asset_02-place", asset_id=details["asset"]["asset_id"])
+    _, rejected = call_tool(server, "asset_02-place", asset_id=details["asset"]["asset_id"], space="ModelSpace")
     assert requests == []
     assert not details["asset"]["2d_ready"] and not details["asset"]["3d_ready"]
     assert rejected["error_code"] == "asset_requires_hatch_import" and rejected["mutation_applied"] is False
@@ -1034,7 +1050,7 @@ def test_pat_asset_uses_hatch_tool_without_placement(tmp_path, call_tool):
     assert requests == [{"type": "import_hatch_patterns", "file_path": str(drawing / "pattern.PAT")}]
 
 
-@pytest.mark.parametrize("native_outcome", ["refused", "timeout", "partial", "incomplete_success"])
+@pytest.mark.parametrize("native_outcome", ["refused", "timeout", "partial", "incomplete_success", "old_bridge", "wrong_destination"])
 def test_placement_preserves_recovery_evidence(tmp_path, call_tool, native_outcome):
     roots = {variable: tmp_path / name for variable, name in paths.LIBRARY_DIRS.items()}
     drawing = roots["RHINO_MCP_DRAWING_ASSET_DIR"]
@@ -1043,7 +1059,13 @@ def test_placement_preserves_recovery_evidence(tmp_path, call_tool, native_outco
     requests = []
 
     def bridge(payload, **_):
-        requests.append(json.loads(payload))
+        request = json.loads(payload)
+        requests.append(request["type"])
+        if request["type"] == "get_rhino_context":
+            capabilities = {} if native_outcome == "old_bridge" else {"asset_placement_space": 1}
+            return json.dumps({"status": "success", "capabilities": capabilities})
+        if native_outcome == "wrong_destination":
+            return json.dumps({"status": "success", "object_guid": "placed-instance", "space": "PageSpace"})
         if native_outcome == "refused":
             raise ConnectionRefusedError
         if native_outcome == "timeout":
@@ -1055,8 +1077,15 @@ def test_placement_preserves_recovery_evidence(tmp_path, call_tool, native_outco
                            "imported_guids": ["placed-instance"]})
 
     server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots, send=bridge).mcp
-    response, result = call_tool(server, "asset_02-place", asset_id="marker")
-    assert len(requests) == 1 and response.structured_content == result and result["status"] == "error"
+    response, result = call_tool(server, "asset_02-place", asset_id="marker", space="ModelSpace")
+    expected = ["get_rhino_context"]
+    if native_outcome != "old_bridge":
+        expected.append("place_drawing_asset")
+    assert requests == expected and response.structured_content == result and result["status"] == "error"
+    if native_outcome == "old_bridge":
+        assert result["error_code"] == "asset_space_unsupported"
+        assert result["mutation_state"] == "not_started" and result["mutation_applied"] is False
+        return
     if native_outcome == "refused":
         assert result["error_code"] == "asset_placement_not_started"
         assert result["mutation_state"] == "not_started" and result["mutation_applied"] is False
@@ -1068,7 +1097,10 @@ def test_placement_preserves_recovery_evidence(tmp_path, call_tool, native_outco
     if native_outcome == "partial":
         assert result["mutation_state"] == "partial" and result["rhino_guid"] == "placed-instance"
         assert result["imported_guids"] == ["placed-instance"] and result["affected_existing_instances"] == 1
-        assert "inspect_02-get_objects tool" in result["next_step_guide"]
+        assert "placed-instance" in result["next_step_guide"] and "Layouts" in result["next_step_guide"]
+    elif native_outcome == "wrong_destination":
+        assert result["mutation_state"] == "unknown" and result["rhino_guid"] == "placed-instance"
+        assert "space" not in result and "layout_id" not in result
     else:
         assert result["mutation_state"] == "unknown" and "rhino_guid" not in result
 

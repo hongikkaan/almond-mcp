@@ -2,8 +2,8 @@
 
 beyond와 RhinoTerminal의 `tools/list`에서 읽은 설명과 입출력 스키마다. 공통 값은 한 번만 표시한다. 각 해시는 도구를 이름순으로 정렬하고 객체 키를 정렬한 뒤, 공백과 유니코드 이스케이프 없이 UTF-8 JSON으로 직렬화한 전체 배열에서 계산한다.
 
-- beyond 도구 72개, 선언 SHA-256 `3dc5fb291f2ea5e3c108f5bd47d6fb27022974d1f2ac74a4fbcaf68e2359905d`
-- RhinoTerminal 도구 67개, 선언 SHA-256 `b657dd26a07217cdd84a04847d911b99a5672b6fa45f275ec1b9affe1ea5ddee`
+- beyond 도구 72개, 선언 SHA-256 `f71267f2d28c805cff9691b44f6dd1cbf0464a7cbd2ad70d62ffe0c0af2bc626`
+- RhinoTerminal 도구 67개, 선언 SHA-256 `26ffb524d8195f6d3417f336c486137260fab38850e21a42a0e3456e7c3e963d`
 
 ### 1. analysis_01-list_design_codes
 
@@ -185,6 +185,8 @@ beyond와 RhinoTerminal의 `tools/list`에서 읽은 설명과 입출력 스키�
 
 ```txt
 Rhino 구조 형상을 해석하고 설계기준을 검토한다. Native 해석은 요청한 GUID 중 누락되거나 처리할 수 없는 객체가 있으면 계산 전에 GUID와 사유를 반환한다. 완료 결과는 처짐·내력 등의 항목별 판정과 근거를 구분한다. 실제 엔진과 적용 입력은 실행 이력에 기록한다.
+
+`message` 첫 줄에서 요청한 엔진, 실제 계산 방법, 판정을 구분한다. `status`가 `error` 또는 `unavailable`이면 미산출·미판정으로 표시하고 초기 `results.analysis_method`는 반환하지 않는다. Native가 불안정을 판정한 경우에는 처짐 수치가 없어도 실제 방법(`native`)과 실패 판정을 유지한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -2589,7 +2591,7 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. Native 해석�
 
 목록에 표시된 전체 이름 또는 정확한 ID로 조회한다. 이름은 앞뒤 공백을 제거한 뒤 대소문자를 구분하지 않고 비교한다. 이름이 여러 자산에 일치하면 후보의 ID를 반환한다.
 
-`next_step_guide`는 반환된 `asset_id`를 어느 도구에 전달할지 안내한다. 배치 가능한 모델·도면은 asset_02-place tool, PAT 해치 패턴은 drawing_04-import_hatches tool을 사용한다. 먼저 원본 변환·등록이나 갱신이 필요하면 그 절차를 안내한다.
+`next_step_guide`는 반환된 `asset_id`를 어느 도구에 전달할지 안내한다. 배치 가능한 모델·도면은 asset_02-place tool을 사용하며 3D는 ModelSpace와 Floor, 2D는 지정 공간과 PageSpace에만 Layout MainViewport ID를 안내한다. PAT 해치 패턴은 drawing_04-import_hatches tool을 사용한다. 먼저 원본 변환·등록이나 갱신이 필요하면 그 절차를 안내한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -3014,6 +3016,8 @@ Rhino 구조 형상을 해석하고 설계기준을 검토한다. Native 해석�
 ```txt
 모델·2D 도면을 Rhino 문서에 블록으로 배치. 3DM은 원본에 연결되며 정의를 갱신하면 같은 정의를 사용하는 기존 배치에 반영. 3D 배치의 층은 블록 인스턴스에 저장.
 
+`space`를 반드시 지정한다. 3D는 ModelSpace 전용이며 2D는 두 공간을 지원한다. 지정 공간의 좌표·문서 단위를 그대로 쓰며 현재 탭을 목적지로 쓰거나 Detail을 통해 변환하지 않는다. 응답은 같은 객체 ID에서 확인한 `space`와 PageSpace의 `layout_id`를 반환한다.
+
 원본 변환·등록이나 asset_03-refresh tool 실행이 먼저 필요하면 `next_step_guide`에 해당 절차를 반환한다.
 
 PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requires_hatch_import"`를 반환한다. `next_step_guide`는 같은 `asset_id`로 drawing_04-import_hatches tool을 호출하도록 안내한다.
@@ -3024,6 +3028,34 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
 ```json
 {
   "additionalProperties": false,
+  "not": {
+    "allOf": [
+      {
+        "not": {
+          "properties": {
+            "layout_id": false,
+            "space": {
+              "const": "ModelSpace",
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "not": {
+          "properties": {
+            "space": {
+              "const": "PageSpace",
+              "type": "string"
+            }
+          },
+          "required": [
+            "layout_id"
+          ]
+        }
+      }
+    ]
+  },
   "properties": {
     "asset_id": {
       "description": "asset_01-get tool이 반환한 asset_id.",
@@ -3039,6 +3071,10 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
       "description": "3D 자산에만 필수. 미정이면 \"\" 입력. 2D 자산은 생략.",
       "type": "string"
     },
+    "layout_id": {
+      "description": "PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다.",
+      "type": "string"
+    },
     "rotation_degrees": {
       "default": 0,
       "description": "월드 Z축 기준. · 기본값 0",
@@ -3046,30 +3082,38 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
     },
     "scale": {
       "default": 1,
-      "description": "균일 배치 축척(0 초과 100 이하). · 기본값 1",
+      "description": "균일 배치 축척(0 초과 100 이하). PageSpace에서 1은 페이지 단위로 환산한 원래 크기. · 기본값 1",
       "exclusiveMinimum": 0,
       "maximum": 100,
       "type": "number"
     },
+    "space": {
+      "enum": [
+        "ModelSpace",
+        "PageSpace"
+      ],
+      "type": "string"
+    },
     "x": {
       "default": 0,
-      "description": "원본 기준점의 월드 좌표(문서 단위). · 기본값 0",
+      "description": "원본 기준점의 지정 공간 좌표(해당 문서 단위). · 기본값 0",
       "type": "number"
     },
     "y": {
       "default": 0,
-      "description": "원본 기준점의 월드 좌표(문서 단위). · 기본값 0",
+      "description": "원본 기준점의 지정 공간 좌표(해당 문서 단위). · 기본값 0",
       "type": "number"
     },
     "z": {
       "default": 0,
-      "description": "원본 기준점의 월드 좌표(문서 단위). · 기본값 0",
+      "description": "원본 기준점의 지정 공간 좌표(해당 문서 단위). · 기본값 0",
       "type": "number"
     }
   },
   "required": [
     "connection_id",
-    "asset_id"
+    "asset_id",
+    "space"
   ],
   "type": "object"
 }
@@ -3082,6 +3126,34 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
 ```json
 {
   "additionalProperties": false,
+  "not": {
+    "allOf": [
+      {
+        "not": {
+          "properties": {
+            "layout_id": false,
+            "space": {
+              "const": "ModelSpace",
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "not": {
+          "properties": {
+            "space": {
+              "const": "PageSpace",
+              "type": "string"
+            }
+          },
+          "required": [
+            "layout_id"
+          ]
+        }
+      }
+    ]
+  },
   "properties": {
     "asset_id": {
       "description": "asset_01-get tool이 반환한 asset_id.",
@@ -3091,6 +3163,10 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
       "description": "3D 자산에만 필수. 미정이면 \"\" 입력. 2D 자산은 생략.",
       "type": "string"
     },
+    "layout_id": {
+      "description": "PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다.",
+      "type": "string"
+    },
     "rotation_degrees": {
       "default": 0,
       "description": "월드 Z축 기준. · 기본값 0",
@@ -3098,29 +3174,37 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
     },
     "scale": {
       "default": 1,
-      "description": "균일 배치 축척(0 초과 100 이하). · 기본값 1",
+      "description": "균일 배치 축척(0 초과 100 이하). PageSpace에서 1은 페이지 단위로 환산한 원래 크기. · 기본값 1",
       "exclusiveMinimum": 0,
       "maximum": 100,
       "type": "number"
     },
+    "space": {
+      "enum": [
+        "ModelSpace",
+        "PageSpace"
+      ],
+      "type": "string"
+    },
     "x": {
       "default": 0,
-      "description": "원본 기준점의 월드 좌표(문서 단위). · 기본값 0",
+      "description": "원본 기준점의 지정 공간 좌표(해당 문서 단위). · 기본값 0",
       "type": "number"
     },
     "y": {
       "default": 0,
-      "description": "원본 기준점의 월드 좌표(문서 단위). · 기본값 0",
+      "description": "원본 기준점의 지정 공간 좌표(해당 문서 단위). · 기본값 0",
       "type": "number"
     },
     "z": {
       "default": 0,
-      "description": "원본 기준점의 월드 좌표(문서 단위). · 기본값 0",
+      "description": "원본 기준점의 지정 공간 좌표(해당 문서 단위). · 기본값 0",
       "type": "number"
     }
   },
   "required": [
-    "asset_id"
+    "asset_id",
+    "space"
   ],
   "type": "object"
 }
@@ -3153,6 +3237,7 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
           },
           "type": "array"
         },
+        "layout_id": false,
         "mutation_applied": {
           "anyOf": [
             {
@@ -3173,7 +3258,11 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
           "type": "boolean"
         },
         "rhino_guid": {
-          "description": "삽입한 블록 GUID. inspect_02-get_objects tool에서 재사용한다.",
+          "description": "삽입한 블록 GUID. ModelSpace 배치만 inspect_02-get_objects tool에서 재사용한다.",
+          "type": "string"
+        },
+        "space": {
+          "const": "ModelSpace",
           "type": "string"
         },
         "status": {
@@ -3183,7 +3272,72 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
       },
       "required": [
         "status",
-        "rhino_guid"
+        "rhino_guid",
+        "space"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "affected_existing_instances": {
+          "type": "integer"
+        },
+        "conversion_target": {
+          "const": "3dm",
+          "description": "배치 전에 원본을 변환해 등록해야 하는 형식.",
+          "type": "string"
+        },
+        "definition_refreshed": {
+          "type": "boolean"
+        },
+        "imported_guids": {
+          "description": "부분 적용 확인에 사용하는 Rhino 객체 GUID.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "layout_id": {
+          "description": "PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다.",
+          "type": "string"
+        },
+        "mutation_applied": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null이면 변경 적용 여부 미확인."
+        },
+        "mutation_state": {
+          "description": "unknown·partial이면 문서에 변경이 남아 있을 수 있음.",
+          "type": "string"
+        },
+        "requires_reconciliation": {
+          "description": "true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지.",
+          "type": "boolean"
+        },
+        "rhino_guid": {
+          "description": "삽입한 블록 GUID. ModelSpace 배치만 inspect_02-get_objects tool에서 재사용한다.",
+          "type": "string"
+        },
+        "space": {
+          "const": "PageSpace",
+          "type": "string"
+        },
+        "status": {
+          "const": "executed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "rhino_guid",
+        "space",
+        "layout_id"
       ],
       "type": "object"
     },
@@ -3273,6 +3427,15 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
       },
       "type": "array"
     },
+    "layout_id": {
+      "anyOf": [
+        false,
+        {
+          "description": "PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다.",
+          "type": "string"
+        }
+      ]
+    },
     "message": {
       "type": "string"
     },
@@ -3301,13 +3464,20 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
     "rhino_guid": {
       "anyOf": [
         {
-          "description": "삽입한 블록 GUID. inspect_02-get_objects tool에서 재사용한다.",
+          "description": "삽입한 블록 GUID. ModelSpace 배치만 inspect_02-get_objects tool에서 재사용한다.",
           "type": "string"
         },
         {
           "type": "string"
         }
       ]
+    },
+    "space": {
+      "enum": [
+        "ModelSpace",
+        "PageSpace"
+      ],
+      "type": "string"
     },
     "status": {
       "enum": [
@@ -4333,6 +4503,8 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
 
 ```txt
 현재 모델 뷰를 PNG로 캡처한다. 대상을 지정하면 실제 선택과 카메라가 바뀌며 isolate와 display_mode도 작업 화면에 적용된다. 고정 크기는 width·height와 scale_percent=100을 함께 지정한다.
+
+현재 화면만 캡처하며 객체의 저장 공간을 확인하지 않는다. 활성 Detail을 포함한 Layout 탭은 지원하지 않는다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -4808,6 +4980,8 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
 
 ```txt
 Named View는 저장된 카메라로 캡처한다. Layout은 용지와 Detail의 인쇄 설정을 사용하므로 픽셀 크기·표시 모드·Detail 레이블을 생략한다.
+
+Layout은 현재 탭과 관계없이 명시한 시트를 캡처하며, 이미지가 개별 객체의 실제 저장 공간을 증명하지는 않는다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -5048,6 +5222,8 @@ Named View는 저장된 카메라로 캡처한다. Layout은 용지와 Detail의
 
 ```txt
 활성 원근 모델 뷰를 회전하거나 확대한다. rotate에는 mode와 0이 아닌 yaw_deg 또는 pitch_deg를, zoom에는 양수 factor를 사용한다. 결과는 capture_03-current_view tool에 대상 없이 호출해 확인한다.
+
+조작하는 것은 현재 뷰이며, 객체가 속한 ModelSpace 또는 Layout의 PageSpace는 바뀌지 않는다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -7504,6 +7680,8 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 
 ```txt
 도면 라이브러리의 SVG·DWG·DXF를 Rhino 블록으로 배치한다. 결과는 `object_guid`와 `bounds`로 확인한다.
+
+`space`를 반드시 지정한다. 지정 공간의 좌표·문서 단위를 그대로 쓰며 현재 탭을 목적지로 쓰거나 Detail을 통해 변환하지 않는다. 응답은 같은 객체 ID에서 확인한 `space`와 PageSpace의 `layout_id`를 반환한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -7511,6 +7689,34 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 ```json
 {
   "additionalProperties": false,
+  "not": {
+    "allOf": [
+      {
+        "not": {
+          "properties": {
+            "layout_id": false,
+            "space": {
+              "const": "ModelSpace",
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "not": {
+          "properties": {
+            "space": {
+              "const": "PageSpace",
+              "type": "string"
+            }
+          },
+          "required": [
+            "layout_id"
+          ]
+        }
+      }
+    ]
+  },
   "properties": {
     "asset_id": {
       "description": "목록·검색이 반환한 asset_id.",
@@ -7522,16 +7728,27 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
       "pattern": "^[0-9a-f]{32}$",
       "type": "string"
     },
+    "layout_id": {
+      "description": "PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다.",
+      "type": "string"
+    },
     "rotation_degrees": {
       "description": "월드 Z축 기준 각도. 기본값 0°.",
       "type": "number"
     },
     "scale": {
-      "description": "양수인 균일 축척. 기본값 1은 문서 단위로 환산한 원래 크기.",
+      "description": "양수인 균일 축척. PageSpace에서 1은 페이지 단위로 환산한 원래 크기. 기본값 1.",
       "type": "number"
     },
+    "space": {
+      "enum": [
+        "ModelSpace",
+        "PageSpace"
+      ],
+      "type": "string"
+    },
     "x": {
-      "description": "삽입점 x·y·z는 Rhino 문서 단위. 기본값은 원점.",
+      "description": "삽입점 x·y·z는 지정 공간의 좌표와 문서 단위. 기본값은 원점.",
       "type": "number"
     },
     "y": {
@@ -7543,7 +7760,8 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
   },
   "required": [
     "connection_id",
-    "asset_id"
+    "asset_id",
+    "space"
   ],
   "type": "object"
 }
@@ -7556,9 +7774,41 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 ```json
 {
   "additionalProperties": false,
+  "not": {
+    "allOf": [
+      {
+        "not": {
+          "properties": {
+            "layout_id": false,
+            "space": {
+              "const": "ModelSpace",
+              "type": "string"
+            }
+          }
+        }
+      },
+      {
+        "not": {
+          "properties": {
+            "space": {
+              "const": "PageSpace",
+              "type": "string"
+            }
+          },
+          "required": [
+            "layout_id"
+          ]
+        }
+      }
+    ]
+  },
   "properties": {
     "asset_id": {
       "description": "목록·검색이 반환한 asset_id.",
+      "type": "string"
+    },
+    "layout_id": {
+      "description": "PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다.",
       "type": "string"
     },
     "rotation_degrees": {
@@ -7566,11 +7816,18 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
       "type": "number"
     },
     "scale": {
-      "description": "양수인 균일 축척. 기본값 1은 문서 단위로 환산한 원래 크기.",
+      "description": "양수인 균일 축척. PageSpace에서 1은 페이지 단위로 환산한 원래 크기. 기본값 1.",
       "type": "number"
     },
+    "space": {
+      "enum": [
+        "ModelSpace",
+        "PageSpace"
+      ],
+      "type": "string"
+    },
     "x": {
-      "description": "삽입점 x·y·z는 Rhino 문서 단위. 기본값은 원점.",
+      "description": "삽입점 x·y·z는 지정 공간의 좌표와 문서 단위. 기본값은 원점.",
       "type": "number"
     },
     "y": {
@@ -7581,7 +7838,8 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
     }
   },
   "required": [
-    "asset_id"
+    "asset_id",
+    "space"
   ],
   "type": "object"
 }
@@ -7597,6 +7855,291 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
     "result": {
       "contentMediaType": "application/json",
       "contentSchema": {
+        "anyOf": [
+          {
+            "properties": {
+              "block_definition": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bounds": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "max": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "type": "array"
+                      },
+                      "min": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "min",
+                      "max"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "definition_created": {
+                "type": "boolean"
+              },
+              "error_code": {
+                "description": "삽입·소속 미확인이고 더 구체적인 사유가 없으면 asset_placement_unconfirmed.",
+                "type": "string"
+              },
+              "layout_id": false,
+              "message": {
+                "type": "string"
+              },
+              "mutation_applied": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "null이면 변경 적용 여부 미확인."
+              },
+              "mutation_state": {
+                "description": "unknown·partial이면 문서에 변경이 남아 있을 수 있음.",
+                "type": "string"
+              },
+              "object_guid": {
+                "type": "string"
+              },
+              "requires_reconciliation": {
+                "description": "true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지.",
+                "type": "boolean"
+              },
+              "space": {
+                "const": "ModelSpace",
+                "type": "string"
+              },
+              "status": {
+                "const": "success",
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "object_guid",
+              "space"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "block_definition": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bounds": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "max": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "type": "array"
+                      },
+                      "min": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "min",
+                      "max"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "definition_created": {
+                "type": "boolean"
+              },
+              "error_code": {
+                "description": "삽입·소속 미확인이고 더 구체적인 사유가 없으면 asset_placement_unconfirmed.",
+                "type": "string"
+              },
+              "layout_id": {
+                "description": "PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다.",
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "mutation_applied": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "null이면 변경 적용 여부 미확인."
+              },
+              "mutation_state": {
+                "description": "unknown·partial이면 문서에 변경이 남아 있을 수 있음.",
+                "type": "string"
+              },
+              "object_guid": {
+                "type": "string"
+              },
+              "requires_reconciliation": {
+                "description": "true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지.",
+                "type": "boolean"
+              },
+              "space": {
+                "const": "PageSpace",
+                "type": "string"
+              },
+              "status": {
+                "const": "success",
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "object_guid",
+              "space",
+              "layout_id"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "block_definition": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "bounds": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "max": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "type": "array"
+                      },
+                      "min": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "min",
+                      "max"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "definition_created": {
+                "type": "boolean"
+              },
+              "error_code": {
+                "description": "삽입·소속 미확인이고 더 구체적인 사유가 없으면 asset_placement_unconfirmed.",
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "mutation_applied": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "null이면 변경 적용 여부 미확인."
+              },
+              "mutation_state": {
+                "description": "unknown·partial이면 문서에 변경이 남아 있을 수 있음.",
+                "type": "string"
+              },
+              "object_guid": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "requires_reconciliation": {
+                "description": "true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지.",
+                "type": "boolean"
+              },
+              "status": {
+                "const": "error",
+                "type": "string"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          }
+        ],
         "properties": {
           "block_definition": {
             "anyOf": [
@@ -7644,7 +8187,17 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
             "type": "boolean"
           },
           "error_code": {
+            "description": "삽입·소속 미확인이고 더 구체적인 사유가 없으면 asset_placement_unconfirmed.",
             "type": "string"
+          },
+          "layout_id": {
+            "anyOf": [
+              false,
+              {
+                "description": "PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다.",
+                "type": "string"
+              }
+            ]
           },
           "message": {
             "type": "string"
@@ -7672,17 +8225,30 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
               {
                 "type": "null"
               }
-            ],
-            "description": "inspect_02-get_objects tool과 Scene 구성원 입력에 전달할 블록 GUID."
+            ]
           },
           "requires_reconciliation": {
             "description": "true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지.",
             "type": "boolean"
           },
+          "space": {
+            "enum": [
+              "ModelSpace",
+              "PageSpace"
+            ],
+            "type": "string"
+          },
           "status": {
+            "enum": [
+              "success",
+              "error"
+            ],
             "type": "string"
           }
         },
+        "required": [
+          "status"
+        ],
         "type": "object"
       },
       "type": "string"
@@ -10264,6 +10830,8 @@ outline은 중첩 블록 구조를 조회한다. resolve-block은 경로 끝의 
 
 ```txt
 objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 레이어·객체 유형·형상 유형별 개수를 반환한다. 다음 행 페이지에는 snapshot과 next_offset, 면 편집에는 최상위 객체 ID·geometry_crc·face_index를 사용한다.
+
+활성 뷰나 Layout의 Detail은 화면 기준 범위에 영향을 주지만, 조회 대상은 모델 객체이며 해당 Layout의 PageSpace 객체는 포함하지 않는다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -10859,26 +11427,52 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
               "anyOf": [
                 {
                   "items": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "any_of": {
-                        "items": {
-                          "type": "string"
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "any_of": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "maxItems": 64,
+                            "minItems": 1,
+                            "type": "array"
+                          },
+                          "key": {
+                            "minLength": 1,
+                            "type": "string"
+                          }
                         },
-                        "maxItems": 64,
-                        "minItems": 1,
-                        "type": "array"
+                        "required": [
+                          "key",
+                          "any_of"
+                        ],
+                        "type": "object"
                       },
-                      "key": {
-                        "minLength": 1,
-                        "type": "string"
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "key": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "value_state": {
+                            "enum": [
+                              "missing",
+                              "blank",
+                              "populated"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "key",
+                          "value_state"
+                        ],
+                        "type": "object"
                       }
-                    },
-                    "required": [
-                      "key",
-                      "any_of"
-                    ],
-                    "type": "object"
+                    ]
                   },
                   "maxItems": 16,
                   "type": "array"
@@ -10941,26 +11535,52 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
                       "anyOf": [
                         {
                           "items": {
-                            "additionalProperties": false,
-                            "properties": {
-                              "any_of": {
-                                "items": {
-                                  "type": "string"
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "any_of": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "maxItems": 64,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  "key": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
                                 },
-                                "maxItems": 64,
-                                "minItems": 1,
-                                "type": "array"
+                                "required": [
+                                  "key",
+                                  "any_of"
+                                ],
+                                "type": "object"
                               },
-                              "key": {
-                                "minLength": 1,
-                                "type": "string"
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "key": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "value_state": {
+                                    "enum": [
+                                      "missing",
+                                      "blank",
+                                      "populated"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "value_state"
+                                ],
+                                "type": "object"
                               }
-                            },
-                            "required": [
-                              "key",
-                              "any_of"
-                            ],
-                            "type": "object"
+                            ]
                           },
                           "maxItems": 1,
                           "minItems": 1,
@@ -10997,26 +11617,52 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
                       "anyOf": [
                         {
                           "items": {
-                            "additionalProperties": false,
-                            "properties": {
-                              "any_of": {
-                                "items": {
-                                  "type": "string"
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "any_of": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "maxItems": 64,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  "key": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
                                 },
-                                "maxItems": 64,
-                                "minItems": 1,
-                                "type": "array"
+                                "required": [
+                                  "key",
+                                  "any_of"
+                                ],
+                                "type": "object"
                               },
-                              "key": {
-                                "minLength": 1,
-                                "type": "string"
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "key": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "value_state": {
+                                    "enum": [
+                                      "missing",
+                                      "blank",
+                                      "populated"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "value_state"
+                                ],
+                                "type": "object"
                               }
-                            },
-                            "required": [
-                              "key",
-                              "any_of"
-                            ],
-                            "type": "object"
+                            ]
                           },
                           "maxItems": 1,
                           "minItems": 1,
@@ -11053,7 +11699,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
                   "type": "object"
                 }
               ],
-              "description": "키 존재 예시는 include: [{key: \"construction_detail\"}]. 빈값 비교에는 any_of: [\"\"]를 붙인다."
+              "description": "키만 쓰면 값과 관계없이 존재를 확인한다. any_of는 공백까지 정확히 비교한다.\n예: [{key: \"construction_detail\", value_state: \"populated\"}]. missing은 키 없음, blank는 빈 문자열 또는 공백·탭·줄바꿈뿐, populated는 공백 아닌 문자가 있음."
             }
           },
           "type": "object"
@@ -11747,26 +12393,52 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
               "anyOf": [
                 {
                   "items": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "any_of": {
-                        "items": {
-                          "type": "string"
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "any_of": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "maxItems": 64,
+                            "minItems": 1,
+                            "type": "array"
+                          },
+                          "key": {
+                            "minLength": 1,
+                            "type": "string"
+                          }
                         },
-                        "maxItems": 64,
-                        "minItems": 1,
-                        "type": "array"
+                        "required": [
+                          "key",
+                          "any_of"
+                        ],
+                        "type": "object"
                       },
-                      "key": {
-                        "minLength": 1,
-                        "type": "string"
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "key": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "value_state": {
+                            "enum": [
+                              "missing",
+                              "blank",
+                              "populated"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "key",
+                          "value_state"
+                        ],
+                        "type": "object"
                       }
-                    },
-                    "required": [
-                      "key",
-                      "any_of"
-                    ],
-                    "type": "object"
+                    ]
                   },
                   "maxItems": 16,
                   "type": "array"
@@ -11829,26 +12501,52 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
                       "anyOf": [
                         {
                           "items": {
-                            "additionalProperties": false,
-                            "properties": {
-                              "any_of": {
-                                "items": {
-                                  "type": "string"
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "any_of": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "maxItems": 64,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  "key": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
                                 },
-                                "maxItems": 64,
-                                "minItems": 1,
-                                "type": "array"
+                                "required": [
+                                  "key",
+                                  "any_of"
+                                ],
+                                "type": "object"
                               },
-                              "key": {
-                                "minLength": 1,
-                                "type": "string"
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "key": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "value_state": {
+                                    "enum": [
+                                      "missing",
+                                      "blank",
+                                      "populated"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "value_state"
+                                ],
+                                "type": "object"
                               }
-                            },
-                            "required": [
-                              "key",
-                              "any_of"
-                            ],
-                            "type": "object"
+                            ]
                           },
                           "maxItems": 1,
                           "minItems": 1,
@@ -11885,26 +12583,52 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
                       "anyOf": [
                         {
                           "items": {
-                            "additionalProperties": false,
-                            "properties": {
-                              "any_of": {
-                                "items": {
-                                  "type": "string"
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "any_of": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "maxItems": 64,
+                                    "minItems": 1,
+                                    "type": "array"
+                                  },
+                                  "key": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
                                 },
-                                "maxItems": 64,
-                                "minItems": 1,
-                                "type": "array"
+                                "required": [
+                                  "key",
+                                  "any_of"
+                                ],
+                                "type": "object"
                               },
-                              "key": {
-                                "minLength": 1,
-                                "type": "string"
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "key": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "value_state": {
+                                    "enum": [
+                                      "missing",
+                                      "blank",
+                                      "populated"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "key",
+                                  "value_state"
+                                ],
+                                "type": "object"
                               }
-                            },
-                            "required": [
-                              "key",
-                              "any_of"
-                            ],
-                            "type": "object"
+                            ]
                           },
                           "maxItems": 1,
                           "minItems": 1,
@@ -11941,7 +12665,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
                   "type": "object"
                 }
               ],
-              "description": "키 존재 예시는 include: [{key: \"construction_detail\"}]. 빈값 비교에는 any_of: [\"\"]를 붙인다."
+              "description": "키만 쓰면 값과 관계없이 존재를 확인한다. any_of는 공백까지 정확히 비교한다.\n예: [{key: \"construction_detail\", value_state: \"populated\"}]. missing은 키 없음, blank는 빈 문자열 또는 공백·탭·줄바꿈뿐, populated는 공백 아닌 문자가 있음."
             }
           },
           "type": "object"
@@ -13124,7 +13848,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
 **beyond · RhinoTerminal**
 
 ```txt
-같은 검사 범위의 간섭과 완전 중복을 한 쌍씩 검토한다. 미판정 쌍은 건너뛰고 검토가 끝날 때 건수를 알린다. 간섭은 왼쪽에 주변 상황, 오른쪽에 Isolate 후 두 객체를 다시 선택해 Zoom Selected와 축소 두 번을 적용한 모습을 보여준다. 완전 중복은 왼쪽 위 0, 아래 1의 레이어·메타데이터·소속과 오른쪽 이미지를 함께 보여준다. 잠금이나 숨김으로 격리할 수 없는 경우에는 가능한 범위의 캡처와 객체 정보로 비교한다. 완전 중복의 삭제 대상은 직접 선택한다. Scene이나 Holon이 직접 참조하는 객체는 참조처를 표시하고 삭제를 차단한다. 비교 시 실제 카메라와 선택이 바뀔 수 있다. 절삭 후 같은 쌍의 교집합 계산이 null이면 previous_result와 next_step_guide를 확인한다.
+같은 검사 범위의 간섭과 완전 중복을 한 쌍씩 검토한다. 미판정 쌍은 건너뛰고 검토가 끝날 때 건수를 알린다. 간섭은 왼쪽에 주변 상황, 오른쪽에 Isolate 후 두 객체를 다시 선택해 Zoom Selected와 축소 두 번을 적용한 모습을 보여준다. 완전 중복은 왼쪽 위 0, 아래 1의 레이어·메타데이터·소속과 오른쪽 이미지를 함께 보여준다. 잠금이나 숨김으로 격리할 수 없는 경우에는 가능한 범위의 캡처와 객체 정보로 비교한다. 완전 중복의 삭제 대상은 직접 선택한다. Scene이나 Holon이 직접 참조하는 객체는 참조처를 표시하고 삭제를 차단한다. 비교 시 실제 카메라와 선택이 바뀔 수 있다. 절삭한 쌍은 같은 응답의 `previous_result.recheck`에서 확인한다. 재검사를 확인하지 못하면 `previous_result`의 편집 증거와 응답의 오류를 확인한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -13896,6 +14620,98 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
         },
         "keep_id": {
           "type": "string"
+        },
+        "recheck": {
+          "description": "절삭 직후 같은 쌍의 확인된 판정. 최상위 overlap은 다음 검토 쌍에 대한 값이다.",
+          "properties": {
+            "a": {
+              "properties": {
+                "geometry_crc": {
+                  "type": "integer"
+                },
+                "handle": {
+                  "properties": {
+                    "object_id": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "object_id",
+                    "path"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "handle",
+                "geometry_crc"
+              ],
+              "type": "object"
+            },
+            "b": {
+              "properties": {
+                "geometry_crc": {
+                  "type": "integer"
+                },
+                "handle": {
+                  "properties": {
+                    "object_id": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "object_id",
+                    "path"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "handle",
+                "geometry_crc"
+              ],
+              "type": "object"
+            },
+            "overlap": {
+              "properties": {
+                "method": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "zero_volume",
+                    "positive_volume"
+                  ],
+                  "type": "string"
+                },
+                "volume_model_units3": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "status"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "a",
+            "b",
+            "overlap"
+          ],
+          "type": "object"
         },
         "removed_id": {
           "type": "string"
@@ -16775,6 +17591,8 @@ Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset`
 ```txt
 현재 연결의 산출물 작업 대상으로 Plan과 선택적인 Step 지정. 작업 실행과 Plan·Step 상태 변경은 별도.
 
+첫 Step을 제외하면 같은 Plan·최신 Loop의 직전 Step이 완료되어야 선택할 수 있다. 직전 Step에 저장된 결론과 판단 이유는 `previous_step`으로 넘긴다.
+
 최초 선택에서 산출물 경로를 정하면 리비전이 증가할 수 있음. 이후 같은 경로 재사용. `artifact_dir`은 Loop 시작 전 Plan 루트, 시작 후 현재 회차 폴더.
 ```
 
@@ -16894,6 +17712,18 @@ Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset`
     "plan_id": {
       "type": "string"
     },
+    "previous_step": {
+      "description": "같은 회차의 직전 Step에 값이 저장된 메모만 원문 그대로 반환.",
+      "properties": {
+        "design_rationale": {
+          "type": "string"
+        },
+        "takeaways": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "revision": {
       "type": "integer"
     },
@@ -16917,6 +17747,8 @@ Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset`
 
 ```txt
 Phase·Plan 작업 정보 또는 Step 상태·입출력 참조·판단 기록 수정. Plan·Step은 현재 회차만 수정 가능.
+
+첫 Step을 제외하면 같은 Plan·최신 Loop의 직전 Step이 `completed`여야 이 Step을 `running` 또는 `completed`로 지정할 수 있다.
 
 `depends_on`, `input_refs`, `output_refs`는 `add`/`remove` 패치. 나머지 대상·산출물·상하위 관계 배열은 전체 교체. 생략·`null`은 기존 값 유지, 교체 배열의 `[]`는 전체 삭제.
 

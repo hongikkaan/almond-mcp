@@ -20,6 +20,10 @@ INSPECTION_STEP_NAMES = {
 }
 
 
+class StepPrerequisiteError(ValueError):
+    code = "step_predecessor_incomplete"
+
+
 class PlanningStore(LoopingStore):
     """Planning rules using the facade's shared connection and component reader."""
 
@@ -750,11 +754,29 @@ class PlanningStore(LoopingStore):
             raise KeyError(f"Unknown step_id: {step_id}")
         return row
 
-    def read_step_completion(self, plan_id, step_id, expected_revision, loop_no):
+    def _ready_predecessor(self, connection, plan_id, step_id, loop_no):
+        # Only the nearest earlier definition in this Plan owns the prerequisite.
+        previous = connection.execute("""
+            SELECT prev.step_id, steps.status, steps.takeaways, steps.design_rationale
+            FROM generation_plan_steps target
+            JOIN generation_plan_steps prev ON prev.plan_id = target.plan_id AND prev.position < target.position
+            LEFT JOIN generation_loop_steps steps ON steps.plan_id = prev.plan_id
+                AND steps.step_id = prev.step_id AND steps.loop_no = ?
+            WHERE target.plan_id = ? AND target.step_id = ?
+            ORDER BY prev.position DESC LIMIT 1
+        """, (loop_no, plan_id, step_id)).fetchone()
+        if previous is not None and previous["status"] != "completed":
+            raise StepPrerequisiteError(f"Complete previous Step {previous['step_id']} in Plan {plan_id}, Loop {loop_no}, "
+                                        "with plan_12-update tool (target=step, status=completed), then retry.")
+        return previous
+
+    def read_step_completion(self, plan_id, step_id, expected_revision, loop_no, *, requested_status=None):
         """Read current Plan and Step acknowledgement fields for completion."""
         with self._connect() as connection:
             connection.execute("BEGIN")
             row = self._read_step_update(connection, plan_id, step_id, expected_revision, loop_no)
+            if requested_status == "completed":
+                self._ready_predecessor(connection, plan_id, step_id, row["loop_no"])
 
         plan = {"plan_id": row["plan_id"], "status": row["plan_status"],
                 "loop_no": row["loop_no"], "revision": row["revision"]}
@@ -797,6 +819,8 @@ class PlanningStore(LoopingStore):
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             step = self._read_step_update(connection, plan_id, step_id, expected_revision, loop_no, for_edit=True)
+            if status in {"running", "completed"}:
+                self._ready_predecessor(connection, plan_id, step_id, step["loop_no"])
             current_inputs = _decode(step["input_refs_json"], [])
             current_outputs = _decode(step["output_refs_json"], [])
 

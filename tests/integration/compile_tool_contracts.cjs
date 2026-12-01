@@ -312,22 +312,21 @@ function tightenMetadata(schema) {
   list.maxItems = 16;
   comparison.minProperties = 1;
   const sides = ['include', 'exclude'];
-  const tests = [list.items];
+  const tests = [...(list.items.anyOf ?? [list.items])];
   for (const side of sides) {
     const shape = comparison.properties[side];
     for (const option of shape.anyOf ?? [shape]) {
-      const fields = option.items.properties;
-      fields.key.minLength = 1;
-      if (fields.any_of) {
-        tests.push(option.items);
-      } else {
+      tests.push(...(option.items.anyOf ?? [option.items]));
+      if (option.maxItems !== 1) {
         Object.assign(option, {minItems: 1, maxItems: 64});
       }
     }
   }
   for (const test of tests) {
     test.properties.key.minLength = 1;
-    Object.assign(test.properties.any_of, {minItems: 1, maxItems: 64});
+    if (test.properties.any_of) {
+      Object.assign(test.properties.any_of, {minItems: 1, maxItems: 64});
+    }
   }
   if (comparison.properties.include_mode) {
     comparison.allOf = sides.map(sideMode);

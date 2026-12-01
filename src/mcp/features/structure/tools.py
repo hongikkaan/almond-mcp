@@ -1,7 +1,7 @@
 """MCP tools and bridge helpers for structural validation and overlays."""
 from almond_mcp.tool_response import error_payload
 from almond_mcp.query_output import query_output, validate_field_groups
-from almond_mcp.features.structure.output import GROUPS, project, validation_result
+from almond_mcp.features.structure.output import GROUPS, project, validation_display, validation_result
 from almond_mcp.tool_declarations import public_tool
 import json
 import math
@@ -78,6 +78,10 @@ def register(mcp, context):
         engine = (engine or "auto").lower()
         if engine not in ("auto", "native", "karamba"):
             return json.dumps(error_payload("engine must be 'auto', 'native' or 'karamba'."))
+
+        def present(result):
+            return json.dumps(validation_display(result, engine))
+
         request = {
             "type": "validate",
             "guids": guids,
@@ -102,7 +106,7 @@ def register(mcp, context):
         spec = None
         floor, err = _floor_spec(floor_load_kn_m2, floor_dead_kn_m2, engine)
         if err:
-            return json.dumps(error_payload(err))
+            return present(error_payload(err))
         try:
             code = native_structure.design_profile(design_basis, design_code, uls=uls_combination)
             if (connections or "rigid").lower() not in native_structure.CONNECTIONS:
@@ -110,13 +114,13 @@ def register(mcp, context):
             if (stability or "auto").lower() not in ("auto", "off"):
                 raise ValueError("stability must be 'auto' or 'off'.")
         except ValueError as e:
-            return json.dumps(error_payload(str(e)))
+            return present(error_payload(str(e)))
         if asset_loads:
             if engine == "karamba":
-                return json.dumps(error_payload("asset_loads needs the native engine (engine='auto' or 'native')."))
+                return present(error_payload("asset_loads needs the native engine (engine='auto' or 'native')."))
             spec, err = _asset_load_spec()
             if err:
-                return json.dumps(error_payload(err))
+                return present(error_payload(err))
         if engine == "native" or (engine == "auto" and structure_type.lower() not in KARAMBA_ONLY_TYPES):
             result, note = _native_validation(guids, structure_type, load_kn, material, fixed_supports,
                                               self_weight, span_m, engine=engine, asset_spec=spec,
@@ -124,20 +128,20 @@ def register(mcp, context):
                                               connections=connections, stability=stability, detail=detail,
                                               fabrication=fabrication, history=native_inputs)
             if isinstance(result, str):          # Native input/analysis error; do not switch engines.
-                return result
+                return present(json.loads(result))
         if result is None:
             try:
                 response = context._send_and_receive(json.dumps(request).encode('utf-8'), timeout=60.0)
             except socket.timeout:
-                return json.dumps(error_payload("Structural validation timed out (>60s)."))
+                return present(error_payload("Structural validation timed out (>60s)."))
             except ConnectionRefusedError:
-                return json.dumps(error_payload("Connection refused. Is the RhinoAlmondBridge plugin loaded in Rhino?"))
+                return present(error_payload("Connection refused. Is the RhinoAlmondBridge plugin loaded in Rhino?"))
             except Exception as e:
-                return json.dumps(error_payload(f"Bridge error: {e}"))
+                return present(error_payload(f"Bridge error: {e}"))
             try:
                 result = json.loads(response)
             except Exception:
-                return json.dumps(error_payload("The bridge returned an invalid structural result."))
+                return present(error_payload("The bridge returned an invalid structural result."))
             if note and isinstance(result, dict):
                 result.setdefault("warnings", []).append(note)
             if (spec or floor) and isinstance(result, dict):
@@ -195,7 +199,7 @@ def register(mcp, context):
                 )
         except Exception:
             pass
-        return json.dumps(validation_result(result))
+        return present(result)
 
 
     def _asset_load_spec():

@@ -97,6 +97,38 @@ def test_retiring_one_connection_keeps_the_other_and_shared_work(tmp_path):
         assert second.artifact_path() == drawing.parent
 
 
+def test_step_selection_uses_immediate_current_predecessor(tmp_path):
+    _, paths = _connect(tmp_path, "Study.3dm", "A")
+    store = AlmondStore(paths["state_db"])
+    workspace = Workspace(paths, store)
+    plan_id = store.create_plan(goal="Review the entrance")["plan_id"]
+    loop = workspace.execute_looping(plan_id)
+    first, second, third = [row["step_id"] for row in loop["steps"][:3]]
+    selected = workspace.select(plan_id, first)
+    assert "previous_step" not in selected
+
+    with pytest.raises(ValueError, match=first):
+        workspace.select(plan_id, second)
+    assert workspace.current()["step_id"] == first
+    assert store.get_plan(plan_id)["revision"] == selected["revision"]
+
+    original = "  볼트 M16\n\tKeep dimensions  "
+    store.update_plan_step(plan_id, first, "completed", takeaways=original)
+    assert workspace.select(plan_id, second)["previous_step"] == {"takeaways": original}
+    store.update_plan_step(plan_id, second, "completed", design_rationale="Use the existing wall.")
+    store.update_plan_step(plan_id, first, "paused")
+    assert workspace.select(plan_id, third)["previous_step"] == {"design_rationale": "Use the existing wall."}
+
+    next_loop = workspace.execute_looping(plan_id)
+    with pytest.raises(ValueError):
+        workspace.select(plan_id, second, loop_no=loop["loop_no"])
+    with pytest.raises(ValueError, match=first):
+        workspace.select(plan_id, second, loop_no=next_loop["loop_no"])
+    store.update_plan_step(plan_id, first, "completed")
+    assert "previous_step" not in workspace.select(plan_id, second)
+    assert store.get_step(plan_id, first, loop_no=loop["loop_no"])["step"]["takeaways"] == original
+
+
 def test_conflicting_artifact_rename_preserves_both_folders_and_references(tmp_path):
     _, paths = _connect(tmp_path, "Study.3dm", "A")
     store = AlmondStore(paths["state_db"])

@@ -1114,32 +1114,72 @@
         },
         "scale": {
           "type": "number",
-          "description": "균일 배치 축척(0 초과 100 이하). · 기본값 1",
+          "description": "균일 배치 축척(0 초과 100 이하). PageSpace에서 1은 페이지 단위로 환산한 원래 크기. · 기본값 1",
           "default": 1,
           "exclusiveMinimum": 0,
           "maximum": 100
         },
         "x": {
           "type": "number",
-          "description": "원본 기준점의 월드 좌표(문서 단위). · 기본값 0",
+          "description": "원본 기준점의 지정 공간 좌표(해당 문서 단위). · 기본값 0",
           "default": 0
         },
         "y": {
           "type": "number",
-          "description": "원본 기준점의 월드 좌표(문서 단위). · 기본값 0",
+          "description": "원본 기준점의 지정 공간 좌표(해당 문서 단위). · 기본값 0",
           "default": 0
         },
         "z": {
           "type": "number",
-          "description": "원본 기준점의 월드 좌표(문서 단위). · 기본값 0",
+          "description": "원본 기준점의 지정 공간 좌표(해당 문서 단위). · 기본값 0",
           "default": 0
+        },
+        "space": {
+          "type": "string",
+          "enum": [
+            "ModelSpace",
+            "PageSpace"
+          ]
+        },
+        "layout_id": {
+          "type": "string",
+          "description": "PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다."
         }
       },
       "required": [
-        "asset_id"
+        "asset_id",
+        "space"
       ],
       "type": "object",
-      "additionalProperties": false
+      "additionalProperties": false,
+      "not": {
+        "allOf": [
+          {
+            "not": {
+              "properties": {
+                "space": {
+                  "type": "string",
+                  "const": "ModelSpace"
+                },
+                "layout_id": false
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "space": {
+                  "type": "string",
+                  "const": "PageSpace"
+                }
+              },
+              "required": [
+                "layout_id"
+              ]
+            }
+          }
+        ]
+      }
     },
     "outputSchema": {
       "properties": {
@@ -1154,10 +1194,26 @@
           "anyOf": [
             {
               "type": "string",
-              "description": "삽입한 블록 GUID. inspect_02-get_objects tool에서 재사용한다."
+              "description": "삽입한 블록 GUID. ModelSpace 배치만 inspect_02-get_objects tool에서 재사용한다."
             },
             {
               "type": "string"
+            }
+          ]
+        },
+        "space": {
+          "type": "string",
+          "enum": [
+            "ModelSpace",
+            "PageSpace"
+          ]
+        },
+        "layout_id": {
+          "anyOf": [
+            false,
+            {
+              "type": "string",
+              "description": "PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다."
             }
           ]
         },
@@ -1222,7 +1278,75 @@
             },
             "rhino_guid": {
               "type": "string",
-              "description": "삽입한 블록 GUID. inspect_02-get_objects tool에서 재사용한다."
+              "description": "삽입한 블록 GUID. ModelSpace 배치만 inspect_02-get_objects tool에서 재사용한다."
+            },
+            "space": {
+              "type": "string",
+              "const": "ModelSpace"
+            },
+            "layout_id": false,
+            "definition_refreshed": {
+              "type": "boolean"
+            },
+            "affected_existing_instances": {
+              "type": "integer"
+            },
+            "mutation_applied": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "null이면 변경 적용 여부 미확인."
+            },
+            "mutation_state": {
+              "type": "string",
+              "description": "unknown·partial이면 문서에 변경이 남아 있을 수 있음."
+            },
+            "imported_guids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "부분 적용 확인에 사용하는 Rhino 객체 GUID."
+            },
+            "conversion_target": {
+              "type": "string",
+              "const": "3dm",
+              "description": "배치 전에 원본을 변환해 등록해야 하는 형식."
+            },
+            "requires_reconciliation": {
+              "type": "boolean",
+              "description": "true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지."
+            }
+          },
+          "required": [
+            "status",
+            "rhino_guid",
+            "space"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "executed"
+            },
+            "rhino_guid": {
+              "type": "string",
+              "description": "삽입한 블록 GUID. ModelSpace 배치만 inspect_02-get_objects tool에서 재사용한다."
+            },
+            "space": {
+              "type": "string",
+              "const": "PageSpace"
+            },
+            "layout_id": {
+              "type": "string",
+              "description": "PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다."
             },
             "definition_refreshed": {
               "type": "boolean"
@@ -1264,7 +1388,9 @@
           },
           "required": [
             "status",
-            "rhino_guid"
+            "rhino_guid",
+            "space",
+            "layout_id"
           ]
         },
         {
@@ -2699,6 +2825,98 @@
             },
             "geometry_crc": {
               "type": "integer"
+            },
+            "recheck": {
+              "type": "object",
+              "properties": {
+                "a": {
+                  "type": "object",
+                  "properties": {
+                    "handle": {
+                      "type": "object",
+                      "properties": {
+                        "object_id": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "object_id",
+                        "path"
+                      ]
+                    },
+                    "geometry_crc": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "handle",
+                    "geometry_crc"
+                  ]
+                },
+                "b": {
+                  "type": "object",
+                  "properties": {
+                    "handle": {
+                      "type": "object",
+                      "properties": {
+                        "object_id": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "object_id",
+                        "path"
+                      ]
+                    },
+                    "geometry_crc": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "handle",
+                    "geometry_crc"
+                  ]
+                },
+                "overlap": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "zero_volume",
+                        "positive_volume"
+                      ]
+                    },
+                    "volume_model_units3": {
+                      "type": "number"
+                    },
+                    "method": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              },
+              "required": [
+                "a",
+                "b",
+                "overlap"
+              ],
+              "description": "절삭 직후 같은 쌍의 확인된 판정. 최상위 overlap은 다음 검토 쌍에 대한 값이다."
             }
           }
         },
@@ -4193,26 +4411,52 @@
                     {
                       "type": "array",
                       "items": {
-                        "type": "object",
-                        "properties": {
-                          "key": {
-                            "type": "string",
-                            "minLength": 1
-                          },
-                          "any_of": {
-                            "type": "array",
-                            "items": {
-                              "type": "string"
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "any_of": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                },
+                                "minItems": 1,
+                                "maxItems": 64
+                              }
                             },
-                            "minItems": 1,
-                            "maxItems": 64
+                            "required": [
+                              "key",
+                              "any_of"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "value_state": {
+                                "type": "string",
+                                "enum": [
+                                  "missing",
+                                  "blank",
+                                  "populated"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "value_state"
+                            ],
+                            "additionalProperties": false
                           }
-                        },
-                        "required": [
-                          "key",
-                          "any_of"
-                        ],
-                        "additionalProperties": false
+                        ]
                       },
                       "maxItems": 16
                     },
@@ -4226,26 +4470,52 @@
                               "minItems": 1,
                               "maxItems": 1,
                               "items": {
-                                "type": "object",
-                                "properties": {
-                                  "key": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "any_of": {
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "key": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "any_of": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 64
+                                      }
                                     },
-                                    "minItems": 1,
-                                    "maxItems": 64
+                                    "required": [
+                                      "key",
+                                      "any_of"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "key": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "value_state": {
+                                        "type": "string",
+                                        "enum": [
+                                          "missing",
+                                          "blank",
+                                          "populated"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "key",
+                                      "value_state"
+                                    ],
+                                    "additionalProperties": false
                                   }
-                                },
-                                "required": [
-                                  "key",
-                                  "any_of"
-                                ],
-                                "additionalProperties": false
+                                ]
                               }
                             },
                             {
@@ -4275,26 +4545,52 @@
                               "minItems": 1,
                               "maxItems": 1,
                               "items": {
-                                "type": "object",
-                                "properties": {
-                                  "key": {
-                                    "type": "string",
-                                    "minLength": 1
-                                  },
-                                  "any_of": {
-                                    "type": "array",
-                                    "items": {
-                                      "type": "string"
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "key": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "any_of": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "minItems": 1,
+                                        "maxItems": 64
+                                      }
                                     },
-                                    "minItems": 1,
-                                    "maxItems": 64
+                                    "required": [
+                                      "key",
+                                      "any_of"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "key": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "value_state": {
+                                        "type": "string",
+                                        "enum": [
+                                          "missing",
+                                          "blank",
+                                          "populated"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "key",
+                                      "value_state"
+                                    ],
+                                    "additionalProperties": false
                                   }
-                                },
-                                "required": [
-                                  "key",
-                                  "any_of"
-                                ],
-                                "additionalProperties": false
+                                ]
                               }
                             },
                             {
@@ -4386,7 +4682,7 @@
                       ]
                     }
                   ],
-                  "description": "키 존재 예시는 include: [{key: \"construction_detail\"}]. 빈값 비교에는 any_of: [\"\"]를 붙인다."
+                  "description": "키만 쓰면 값과 관계없이 존재를 확인한다. any_of는 공백까지 정확히 비교한다.\n예: [{key: \"construction_detail\", value_state: \"populated\"}]. missing은 키 없음, blank는 빈 문자열 또는 공백·탭·줄바꿈뿐, populated는 공백 아닌 문자가 있음."
                 },
                 "user_dictionary": {
                   "anyOf": [
@@ -6547,24 +6843,64 @@
         },
         "scale": {
           "type": "number",
-          "description": "양수인 균일 축척. 기본값 1은 문서 단위로 환산한 원래 크기."
+          "description": "양수인 균일 축척. PageSpace에서 1은 페이지 단위로 환산한 원래 크기. 기본값 1."
         },
         "x": {
           "type": "number",
-          "description": "삽입점 x·y·z는 Rhino 문서 단위. 기본값은 원점."
+          "description": "삽입점 x·y·z는 지정 공간의 좌표와 문서 단위. 기본값은 원점."
         },
         "y": {
           "type": "number"
         },
         "z": {
           "type": "number"
+        },
+        "space": {
+          "type": "string",
+          "enum": [
+            "ModelSpace",
+            "PageSpace"
+          ]
+        },
+        "layout_id": {
+          "type": "string",
+          "description": "PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다."
         }
       },
       "required": [
-        "asset_id"
+        "asset_id",
+        "space"
       ],
       "type": "object",
-      "additionalProperties": false
+      "additionalProperties": false,
+      "not": {
+        "allOf": [
+          {
+            "not": {
+              "properties": {
+                "space": {
+                  "type": "string",
+                  "const": "ModelSpace"
+                },
+                "layout_id": false
+              }
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "space": {
+                  "type": "string",
+                  "const": "PageSpace"
+                }
+              },
+              "required": [
+                "layout_id"
+              ]
+            }
+          }
+        ]
+      }
     },
     "outputSchema": {
       "properties": {
@@ -6574,6 +6910,39 @@
           "contentSchema": {
             "type": "object",
             "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "success",
+                  "error"
+                ]
+              },
+              "object_guid": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "space": {
+                "type": "string",
+                "enum": [
+                  "ModelSpace",
+                  "PageSpace"
+                ]
+              },
+              "layout_id": {
+                "anyOf": [
+                  false,
+                  {
+                    "type": "string",
+                    "description": "PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다."
+                  }
+                ]
+              },
               "definition_created": {
                 "type": "boolean"
               },
@@ -6620,7 +6989,8 @@
                 ]
               },
               "error_code": {
-                "type": "string"
+                "type": "string",
+                "description": "삽입·소속 미확인이고 더 구체적인 사유가 없으면 asset_placement_unconfirmed."
               },
               "message": {
                 "type": "string"
@@ -6640,25 +7010,299 @@
                 "type": "string",
                 "description": "unknown·partial이면 문서에 변경이 남아 있을 수 있음."
               },
-              "object_guid": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "inspect_02-get_objects tool과 Scene 구성원 입력에 전달할 블록 GUID."
-              },
               "requires_reconciliation": {
                 "type": "boolean",
                 "description": "true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지."
-              },
-              "status": {
-                "type": "string"
               }
-            }
+            },
+            "required": [
+              "status"
+            ],
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "const": "success"
+                  },
+                  "object_guid": {
+                    "type": "string"
+                  },
+                  "space": {
+                    "type": "string",
+                    "const": "ModelSpace"
+                  },
+                  "layout_id": false,
+                  "definition_created": {
+                    "type": "boolean"
+                  },
+                  "block_definition": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "bounds": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "min": {
+                            "type": "array",
+                            "minItems": 3,
+                            "maxItems": 3,
+                            "items": {
+                              "type": "number"
+                            }
+                          },
+                          "max": {
+                            "type": "array",
+                            "minItems": 3,
+                            "maxItems": 3,
+                            "items": {
+                              "type": "number"
+                            }
+                          }
+                        },
+                        "required": [
+                          "min",
+                          "max"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "error_code": {
+                    "type": "string",
+                    "description": "삽입·소속 미확인이고 더 구체적인 사유가 없으면 asset_placement_unconfirmed."
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "mutation_applied": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null이면 변경 적용 여부 미확인."
+                  },
+                  "mutation_state": {
+                    "type": "string",
+                    "description": "unknown·partial이면 문서에 변경이 남아 있을 수 있음."
+                  },
+                  "requires_reconciliation": {
+                    "type": "boolean",
+                    "description": "true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지."
+                  }
+                },
+                "required": [
+                  "status",
+                  "object_guid",
+                  "space"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "const": "success"
+                  },
+                  "object_guid": {
+                    "type": "string"
+                  },
+                  "space": {
+                    "type": "string",
+                    "const": "PageSpace"
+                  },
+                  "layout_id": {
+                    "type": "string",
+                    "description": "PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다."
+                  },
+                  "definition_created": {
+                    "type": "boolean"
+                  },
+                  "block_definition": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "bounds": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "min": {
+                            "type": "array",
+                            "minItems": 3,
+                            "maxItems": 3,
+                            "items": {
+                              "type": "number"
+                            }
+                          },
+                          "max": {
+                            "type": "array",
+                            "minItems": 3,
+                            "maxItems": 3,
+                            "items": {
+                              "type": "number"
+                            }
+                          }
+                        },
+                        "required": [
+                          "min",
+                          "max"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "error_code": {
+                    "type": "string",
+                    "description": "삽입·소속 미확인이고 더 구체적인 사유가 없으면 asset_placement_unconfirmed."
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "mutation_applied": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null이면 변경 적용 여부 미확인."
+                  },
+                  "mutation_state": {
+                    "type": "string",
+                    "description": "unknown·partial이면 문서에 변경이 남아 있을 수 있음."
+                  },
+                  "requires_reconciliation": {
+                    "type": "boolean",
+                    "description": "true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지."
+                  }
+                },
+                "required": [
+                  "status",
+                  "object_guid",
+                  "space",
+                  "layout_id"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "const": "error"
+                  },
+                  "object_guid": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "definition_created": {
+                    "type": "boolean"
+                  },
+                  "block_definition": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "bounds": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "min": {
+                            "type": "array",
+                            "minItems": 3,
+                            "maxItems": 3,
+                            "items": {
+                              "type": "number"
+                            }
+                          },
+                          "max": {
+                            "type": "array",
+                            "minItems": 3,
+                            "maxItems": 3,
+                            "items": {
+                              "type": "number"
+                            }
+                          }
+                        },
+                        "required": [
+                          "min",
+                          "max"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "error_code": {
+                    "type": "string",
+                    "description": "삽입·소속 미확인이고 더 구체적인 사유가 없으면 asset_placement_unconfirmed."
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "mutation_applied": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null이면 변경 적용 여부 미확인."
+                  },
+                  "mutation_state": {
+                    "type": "string",
+                    "description": "unknown·partial이면 문서에 변경이 남아 있을 수 있음."
+                  },
+                  "requires_reconciliation": {
+                    "type": "boolean",
+                    "description": "true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지."
+                  }
+                },
+                "required": [
+                  "status"
+                ]
+              }
+            ]
           }
         }
       },
@@ -14579,6 +15223,18 @@
         },
         "plan_id": {
           "type": "string"
+        },
+        "previous_step": {
+          "type": "object",
+          "properties": {
+            "takeaways": {
+              "type": "string"
+            },
+            "design_rationale": {
+              "type": "string"
+            }
+          },
+          "description": "같은 회차의 직전 Step에 값이 저장된 메모만 원문 그대로 반환."
         },
         "revision": {
           "type": "integer"

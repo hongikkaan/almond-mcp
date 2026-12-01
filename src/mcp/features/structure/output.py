@@ -7,6 +7,21 @@ GROUPS = {
     "audit": {"created_at", "updated_at"},
 }
 
+_METHOD_LABELS = {
+    "native": "Almond native",
+    "api": "Karamba API",
+    "template": "Audited template",
+    "rule_based": "Rule-based estimate (not FEA)",
+}
+
+_VERDICT_LABELS = {
+    "pass": "Pass",
+    "fail": "Fail",
+    "partial_pass": "Partial pass",
+    "indicative": "Indicative only",
+    "incomplete": "Incomplete",
+}
+
 def project(payload: dict, groups: list[str] | None) -> dict:
     if requires_full_evidence(payload):
         return payload
@@ -37,3 +52,30 @@ def validation_result(payload):
             metrics.pop("per_element_utilization", None)
         result["results"] = metrics
     return result
+
+
+def validation_display(payload, engine):
+    """Put the actual method and its verdict first in the live response only."""
+    result = validation_result(payload)
+    if not isinstance(result, dict):
+        return result
+
+    status = result.get("status")
+    metrics = result.get("results")
+    method = metrics.get("analysis_method") if isinstance(metrics, dict) else None
+    actual = _METHOD_LABELS.get(method, "Not confirmed") if isinstance(method, str) else "Not confirmed"
+    review = result.get("review_status") or status
+    verdict = _VERDICT_LABELS.get(review, "Not assessed") if isinstance(review, str) else "Not assessed"
+    verdict_label = "Estimate verdict" if method == "rule_based" else "Verdict"
+
+    if status in ("error", "unavailable"):
+        # Both backends can initialize a method before producing a calculation result.
+        if isinstance(metrics, dict):
+            metrics.pop("analysis_method", None)
+        actual, verdict, verdict_label = "No calculation result", "Not assessed", "Verdict"
+
+    message = f"Requested: {engine.capitalize()} / Actual: {actual} / {verdict_label}: {verdict}."
+    detail = result.pop("message", None) or result.get("verdict")
+    if detail:
+        message += f"\n{detail}"
+    return {"message": message, **result}

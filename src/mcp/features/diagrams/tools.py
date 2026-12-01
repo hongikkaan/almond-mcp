@@ -2,7 +2,7 @@
 from almond_mcp.tool_response import error_payload
 from almond_mcp.query_output import query_output, validate_field_groups
 from almond_mcp.features.diagrams.output import GROUPS, project
-from almond_mcp.features.assets.mutation import send_placement
+from almond_mcp.features.assets.mutation import PlacementSpace, send_placement
 from almond_mcp.features.assets.store import AssetResult
 from almond_mcp.tool_declarations import public_tool
 
@@ -75,6 +75,8 @@ def register(mcp, context):
     @public_tool(mcp)
     def place_diagram_asset(
         asset_id: str,
+        space: PlacementSpace,
+        layout_id: str | None = None,
         x: float = 0,
         y: float = 0,
         z: float = 0,
@@ -91,7 +93,7 @@ def register(mcp, context):
         return json.dumps(send_placement(
             context._send_and_receive, asset_id=asset_id, asset=asset, position=(x, y, z),
             rotation_degrees=rotation_degrees, scale=scale, library_id="diagram_assets",
-            action="Diagram asset placement",
+            action="Diagram asset placement", space=space, layout_id=layout_id,
         ))
 
     return {

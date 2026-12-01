@@ -11,6 +11,7 @@ from fastmcp import FastMCP
 from PIL import Image
 
 from almond_mcp.features.components import tools
+from almond_mcp.features.components.intersection_workflow import Workflow
 from almond_mcp.retrieval_store import AlmondStore
 
 
@@ -25,9 +26,11 @@ BEFORE = "1" * 64
 AFTER = "2" * 64
 
 
-@pytest.mark.parametrize("recheck", ["null", "other_occurrence", "other_instance", "changed", "zero", "missing", "old_target_geometry"])
-def test_block_cutter_recheck(tmp_path, monkeypatch, call_tool, recheck):
-    monkeypatch.setenv("ALMOND_MODEL_PATH", str(tmp_path / "Atrium.3dm"))
+@pytest.mark.parametrize("recheck", ["null", "other_occurrence", "other_instance", "changed", "zero", "missing",
+                                     "old_target_geometry", "positive", "next_review_failed", "next_capture_failed"])
+def test_block_cutter_recheck(tmp_path, monkeypatch, recheck):
+    model = tmp_path / "Atrium.3dm"
+    monkeypatch.setenv("ALMOND_MODEL_PATH", str(model))
     monkeypatch.setenv("ALMOND_PROJECT_ROOT", str(tmp_path))
     monkeypatch.setenv("ALMOND_ARTIFACT_DIR", "design")
     raster = io.BytesIO()
@@ -38,6 +41,8 @@ def test_block_cutter_recheck(tmp_path, monkeypatch, call_tool, recheck):
     confirmations = []
     receipt = {"edited": True, "keep_id": CUTTER["object_id"], "trim_id": TARGET["object_id"],
                "previous_geometry_crc": 21, "geometry_crc": 22}
+    positive = recheck in ("positive", "next_review_failed", "next_capture_failed")
+    next_overlap = {"status": "positive_volume", "volume_model_units3": 8}
 
     def pair_row(candidate, state, overlap):
         a, b = (TARGET, candidate) if cut else (candidate, TARGET)
@@ -52,8 +57,13 @@ def test_block_cutter_recheck(tmp_path, monkeypatch, call_tool, recheck):
             case "get_rhino_context":
                 return json.dumps({"status": "success", "capabilities": {"intersection_review": 3}})
             case "intersection_review":
-                return json.dumps({"status": "success", "image": picture, "pair_state": BEFORE, "pair_kind": "overlap",
-                                   "objects": [{"number": 1, "handle": CUTTER}, {"number": 2, "handle": TARGET}]})
+                if cut and recheck == "next_review_failed":
+                    return json.dumps({"status": "error", "error_code": "invalid_intersection_comparison"})
+                image = {**picture, "data": "not a PNG"} if cut and recheck == "next_capture_failed" else picture
+                first, second = (TARGET, OTHER_INSTANCE) if cut else (CUTTER, TARGET)
+                return json.dumps({"status": "success", "image": image, "pair_state": BEFORE, "pair_kind": "overlap",
+                                   "objects": [{"number": 1, "handle": first}, {"number": 2, "handle": second}],
+                                   "overlap": next_overlap})
             case "intersection_resolve":
                 cut.append(request)
                 candidate = CUTTER
@@ -68,6 +78,9 @@ def test_block_cutter_recheck(tmp_path, monkeypatch, call_tool, recheck):
                     state = "3" * 64
                 elif recheck == "zero":
                     overlap = {"status": "zero_volume", "volume_model_units3": 0}
+                elif positive:
+                    overlap = {"status": "positive_volume", "volume_model_units3": 0.25,
+                               "method": "boolean_intersection", "boolean_intersection_performed": True}
                 # Reported operand order can reverse after replacement.
                 pair = pair_row(candidate, state, overlap)
                 confirmations.append(pair)
@@ -76,44 +89,63 @@ def test_block_cutter_recheck(tmp_path, monkeypatch, call_tool, recheck):
                 return json.dumps({"status": "success", "result": {**receipt, "recheck_pair_state": AFTER},
                                    "recheck": pair})
             case "get_object_intersections":
-                if cut and recheck != "zero":
+                if cut and recheck != "zero" and not positive:
                     pytest.fail("The missing or failed exact recheck must be reported before a new scope scan.")
                 pair = confirmations[0] if cut else pair_row(CUTTER, BEFORE, {"status": "positive_volume"})
+                if cut and positive:
+                    pair = pair_row(OTHER_INSTANCE, BEFORE, next_overlap)
                 return json.dumps({"status": "success", "scope_state": "scope", "offset": 0,
                                    "pairs": [{**pair, "pair_index": 0}], "unsupported_objects": [],
                                    "pagination_complete": True})
         pytest.fail(f"Unexpected native operation: {request}")
 
-    server = FastMCP("Intersection resolution")
-    tools.register(server, SimpleNamespace(_send_and_receive=bridge))
-    review, comparison = call_tool(server, "intersect_02-resolve",
-                                   object_ids=[CUTTER["object_id"], TARGET["object_id"], OTHER_INSTANCE["object_id"]],
-                                   include_block=True)
+    # Exercise the workflow before the separately owned public schema projection.
+    workflow = Workflow(bridge, lambda: pytest.fail("A cut does not use the retrieval store."))
+    review = workflow.execute(ids=[CUTTER["object_id"], TARGET["object_id"], OTHER_INSTANCE["object_id"]],
+                              include_block=True)
     assert not review.is_error
-    review_id = comparison["review_id"]
+    review_id = review.structured_content["review_id"]
 
-    rejected, evidence = call_tool(server, "intersect_02-resolve", review_id=review_id, choice=1)
-    assert rejected.is_error and evidence["error_code"] == "unsupported_block_subtraction"
+    rejected = workflow.execute(review_id=review_id, choice=1)
+    assert rejected.is_error and rejected.structured_content["error_code"] == "unsupported_block_subtraction"
     assert not cut
 
-    output, evidence = call_tool(server, "intersect_02-resolve", review_id=review_id, choice=2)
+    output = workflow.execute(review_id=review_id, choice=2)
+    evidence = output.structured_content
     attempt, = cut
+    assert attempt["expected_model_path"] == str(model)
     assert attempt["keep"] == CUTTER and attempt["trim"] == TARGET and attempt["pair_state"] == BEFORE
     assert evidence["previous_result"]["status"] == "resolved"
-    assert evidence["previous_result"]["geometry_crc"] == 22
-    if recheck == "zero":
-        assert not output.is_error and evidence["state"] == "completed"
+    for key in ("edited", "keep_id", "trim_id", "geometry_crc"):
+        assert evidence["previous_result"][key] == receipt[key]
+    assert "next_step_guide" not in evidence
+    if recheck == "zero" or positive:
+        assert evidence["previous_result"]["recheck"] == {
+            "a": {"handle": TARGET, "geometry_crc": 22},
+            "b": {"handle": CUTTER, "geometry_crc": 7},
+            "overlap": {"status": "positive_volume", "volume_model_units3": 0.25, "method": "boolean_intersection"}
+            if positive else {"status": "zero_volume", "volume_model_units3": 0},
+        }
+        if recheck == "zero":
+            assert not output.is_error and evidence["state"] == "completed"
+        elif recheck == "positive":
+            assert not output.is_error and evidence["state"] == "awaiting_choice"
+            assert evidence["overlap"] == next_overlap
+            assert [row["handle"] for row in evidence["objects"]] == [TARGET, OTHER_INSTANCE]
+        else:
+            expected_error = ("invalid_intersection_comparison" if recheck == "next_review_failed"
+                              else "invalid_intersection_image")
+            assert output.is_error and evidence["error_code"] == expected_error
     elif recheck == "null":
         assert output.is_error and evidence["failed_pairs"] == confirmations
         assert evidence["error_code"] == "intersection_recheck_failed"
-        assert "inspect_02-get_objects" in evidence["next_step_guide"]
-        assert CUTTER["object_id"] in evidence["next_step_guide"]
-        assert TARGET["object_id"] in evidence["next_step_guide"]
     else:
         assert output.is_error and evidence["failed_pairs"] is None
         assert evidence["error_code"] == "intersection_recheck_unconfirmed"
         assert evidence["requires_reconciliation"]
-    repeated, _ = call_tool(server, "intersect_02-resolve", review_id=review_id, choice=2)
+    if recheck != "zero" and not positive:
+        assert "recheck" not in evidence["previous_result"]
+    repeated = workflow.execute(review_id=review_id, choice=2)
     assert repeated.is_error and len(cut) == 1
 
 
@@ -203,6 +235,7 @@ def test_review_continues_past_unassessed_pair(tmp_path, monkeypatch, call_tool,
     assert not reply.is_error and complete["state"] == "completed"
     assert complete["assessment"] == "incomplete" and complete["unassessed_pairs"] == 1
     assert complete["skipped_pairs"] == 1
+    assert "recheck" not in complete["previous_result"]
 
 
 @pytest.mark.parametrize("choice", [0, 1])
@@ -370,6 +403,7 @@ def test_duplicate_choice(tmp_path, monkeypatch, call_tool, choice, protected):
     else:
         assert not reply.is_error and evidence["state"] == "completed"
         assert evidence["previous_result"]["status"] == "removed"
+        assert "recheck" not in evidence["previous_result"]
         assert objects == {keep}
     repeated, _ = call_tool(server, "intersect_02-resolve", review_id=review_id, choice=choice)
     assert repeated.is_error and len(native_removals) == 1

@@ -47,18 +47,20 @@ namespace RhinoAlmondBridge
             );
         }
 
+        private enum PlacementMode { Direct, Protocol, PanelCommand }
+
         public FurniturePlacementResult Place(FurniturePlacementRequest request) =>
-            Place(RhinoDoc.ActiveDoc, request);
+            PlaceCore(RhinoDoc.ActiveDoc, request, PlacementMode.Direct);
 
         internal FurniturePlacementResult Place(RhinoDoc doc, FurniturePlacementRequest request) =>
-            PlaceCore(doc, request, false);
+            PlaceCore(doc, request, PlacementMode.Protocol);
 
         // The native panel command owns its command Undo record. This is deliberately
         // not a request field: MCP callers cannot opt out of the fixed mutation guard.
         internal FurniturePlacementResult PlaceInCommand(RhinoDoc doc, FurniturePlacementRequest request) =>
-            PlaceCore(doc, request, true);
+            PlaceCore(doc, request, PlacementMode.PanelCommand);
 
-        private FurniturePlacementResult PlaceCore(RhinoDoc doc, FurniturePlacementRequest request, bool commandUndo)
+        private FurniturePlacementResult PlaceCore(RhinoDoc doc, FurniturePlacementRequest request, PlacementMode mode)
         {
             var result = new FurniturePlacementResult
             {
@@ -88,6 +90,7 @@ namespace RhinoAlmondBridge
 
             uint undoRecord = 0;
             bool mutationStarted = false;
+            bool commandUndo = mode == PlacementMode.PanelCommand;
             try
             {
                 if (doc.IsReadOnly || (!commandUndo && doc.UndoRecordingIsActive) || doc.UndoActive || doc.RedoActive)
@@ -98,7 +101,25 @@ namespace RhinoAlmondBridge
                 if (!Double.IsFinite(request.Scale) || request.Scale <= 0 || !Double.IsFinite(request.RotationDegrees))
                     throw new ArgumentException("Placement scale must be finite and positive; rotation must be finite.");
                 string definitionName = BuildDefinitionName(request.AssetId);
-                bool linkedModel = String.Equals(Path.GetExtension(fullPath), ".3dm", StringComparison.OrdinalIgnoreCase);
+                string extension = Path.GetExtension(fullPath);
+                bool linkedModel = String.Equals(extension, ".3dm", StringComparison.OrdinalIgnoreCase);
+                bool raster = RasterExtensions.Contains(extension);
+                PlacementDestination? destination = null;
+                if (mode == PlacementMode.Protocol)
+                {
+                    try
+                    {
+                        destination = PlacementDestination.Resolve(request.Space, request.LayoutId,
+                            linkedModel ? PlacementAssetKind.Model : PlacementAssetKind.Drawing,
+                            id => doc.Views.GetPageViews()?.Any(page => page.MainViewport.Id == id) == true);
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        result.ErrorCode = "invalid_placement_destination";
+                        result.Message = ex.Message;
+                        return result;
+                    }
+                }
                 string sourceHash = null;
                 UnitSystem sourceUnits = doc.ModelUnitSystem;
                 if (linkedModel)
@@ -129,8 +150,19 @@ namespace RhinoAlmondBridge
                 var definition = FindDefinition(doc, definitionName);
                 if (linkedModel && definition != null)
                     RequireLinkedDefinition(definition, fullPath, sourceUnits);
+
+                bool onPage = destination?.Space == ActiveSpace.PageSpace;
+                double unitScale = onPage && (raster || definition != null)
+                    ? PageScale(raster ? UnitSystem.Millimeters : definition.UnitSystem, doc.PageUnitSystem)
+                    : 1.0;
+                if (onPage && !raster && definition == null)
+                {
+                    // Check the destination before import; read the new definition's units afterward.
+                    RequirePhysicalUnits(doc.PageUnitSystem);
+                }
                 // Verify the Floor value on detached attributes before changing the document.
                 var attributes = BuildInstanceAttributes(request);
+                destination?.Apply(attributes);
                 if (request.Floor != null)
                 {
                     if (!linkedModel)
@@ -153,9 +185,9 @@ namespace RhinoAlmondBridge
                 {
                     definition = linkedModel
                         ? BuildLinkedDefinition(doc, fullPath, definitionName, request.Name, sourceUnits)
-                        : RasterExtensions.Contains(Path.GetExtension(fullPath))
+                        : raster
                         ? BuildRasterDefinition(doc, fullPath, definitionName, request.Name, request.Metadata)
-                        : ImportAsDefinition(doc, fullPath, definitionName, request.Name);
+                        : ImportAsDefinition(doc, fullPath, definitionName, request.Name, destination);
                     definitionCreated = true;
                 }
                 else if (linkedModel && definition.ArchiveFileStatus != InstanceDefinitionArchiveFileStatus.LinkedFileIsUpToDate)
@@ -167,7 +199,6 @@ namespace RhinoAlmondBridge
                     RequireLinkedDefinition(definition, fullPath, sourceUnits);
                     result.DefinitionRefreshed = true;
                 }
-                double unitScale = 1.0;
                 if (linkedModel)
                 {
                     RequireLinkedDefinition(definition, fullPath, sourceUnits);
@@ -177,12 +208,22 @@ namespace RhinoAlmondBridge
                     if (!Double.IsFinite(unitScale) || unitScale <= 0)
                         throw new InvalidOperationException("The linked definition has an invalid unit conversion.");
                 }
+                else if (onPage && !raster && definitionCreated)
+                {
+                    // Scale the stored coordinates, not the source file already handled by import.
+                    unitScale = PageScale(definition.UnitSystem, doc.PageUnitSystem);
+                }
 
                 double angleRadians = RhinoMath.ToRadians(request.RotationDegrees);
                 Transform transform =
                     Transform.Translation(position.X, position.Y, position.Z) *
                     Transform.Rotation(angleRadians, Vector3d.ZAxis, Point3d.Origin) *
                     Transform.Scale(Point3d.Origin, request.Scale * unitScale);
+                if (raster && onPage)
+                {
+                    // Rotate the shared XZ quad into paper XY before applying the placement.
+                    transform *= Transform.Rotation(-Math.PI / 2, Vector3d.XAxis, Point3d.Origin);
+                }
 
                 attributes.LayerIndex = DocumentLayers.Ensure(doc, _layerPath);
                 if (linkedModel)
@@ -197,6 +238,7 @@ namespace RhinoAlmondBridge
                 result.ObjectGuid = objectId.ToString();
                 doc.Views.Redraw();
                 var placedObject = doc.Objects.FindId(objectId);
+                var storedDestination = destination?.ReadBack(placedObject?.Attributes);
                 if (request.Floor != null && (placedObject == null || !MaterialFloor.Matches(placedObject.Attributes, request.Floor)))
                 {
                     throw new InvalidOperationException("Rhino did not retain the instance Floor. Inspect the placed object before retrying.");
@@ -204,7 +246,14 @@ namespace RhinoAlmondBridge
 
                 BoundingBox bounds = placedObject?.Geometry?.GetBoundingBox(true) ?? BoundingBox.Empty;
 
-                result.Status = "success";
+                if (storedDestination is PlacementDestination stored)
+                {
+                    result.Space = stored.Space.ToString();
+                    if (stored.Space == ActiveSpace.PageSpace)
+                    {
+                        result.LayoutId = stored.LayoutId.ToString("D");
+                    }
+                }
                 result.Message = definitionCreated
                     ? $"{_displayName} imported and placed as a new block definition."
                     : $"{_displayName} placed using the existing block definition.";
@@ -220,6 +269,7 @@ namespace RhinoAlmondBridge
                     result.MetadataScope = "source_at_placement";
                 }
                 result.MutationState = "completed";
+                result.Status = "success";
                 return result;
             }
             catch (Exception ex)
@@ -237,6 +287,26 @@ namespace RhinoAlmondBridge
                 if (undoRecord != 0)
                     doc.EndUndoRecord(undoRecord);
             }
+        }
+
+        private static void RequirePhysicalUnits(UnitSystem units)
+        {
+            if (units is UnitSystem.None or UnitSystem.Unset or UnitSystem.CustomUnits)
+            {
+                throw new InvalidOperationException("Page placement requires known standard units for the block definition and the Layout.");
+            }
+        }
+
+        private static double PageScale(UnitSystem from, UnitSystem to)
+        {
+            RequirePhysicalUnits(from);
+            RequirePhysicalUnits(to);
+            double scale = RhinoMath.UnitScale(from, to);
+            if (!Double.IsFinite(scale) || scale <= 0)
+            {
+                throw new InvalidOperationException("The block definition has an invalid conversion to Layout units.");
+            }
+            return scale;
         }
 
         private static string FileHash(string path)
@@ -337,23 +407,30 @@ namespace RhinoAlmondBridge
             RhinoDoc doc,
             string filePath,
             string definitionName,
-            string description)
+            string description,
+            PlacementDestination? destination)
         {
             string extension = Path.GetExtension(filePath);
-            var beforeIds = new HashSet<Guid>(doc.Objects.Select(obj => obj.Id));
-            string escapedPath = filePath.Replace("\"", "\"\"");
-            bool imported = RhinoApp.RunScript($"_-Import \"{escapedPath}\" _Enter", false);
-            if (!imported)
+            // The MCP route imports into the bound document, not the globally active one.
+            IEnumerable<RhinoObject> Objects() => destination.HasValue
+                ? doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true })
+                : doc.Objects;
+            var beforeIds = new HashSet<Guid>(Objects().Select(obj => obj.Id));
+            bool imported = destination.HasValue
+                ? doc.Import(filePath)
+                : RhinoApp.RunScript($"_-Import \"{filePath.Replace("\"", "\"\"")}\" _Enter", false);
+            if (!imported && !destination.HasValue)
+            {
                 throw new InvalidOperationException($"Rhino's {extension} importer did not complete.");
-
-            var importedObjects = doc.Objects
-                .Where(obj => !beforeIds.Contains(obj.Id) && !obj.IsDeleted)
-                .ToList();
-            if (importedObjects.Count == 0)
-                throw new InvalidOperationException($"{extension} import created no Rhino objects.");
+            }
+            var importedObjects = Objects().Where(obj => !beforeIds.Contains(obj.Id) && !obj.IsDeleted).ToList();
 
             try
             {
+                if (!imported || importedObjects.Count == 0)
+                {
+                    throw new InvalidOperationException($"{extension} import created no usable Rhino objects.");
+                }
                 var geometry = new List<GeometryBase>();
                 var attributes = new List<ObjectAttributes>();
                 BoundingBox bounds = BoundingBox.Empty;
@@ -365,7 +442,14 @@ namespace RhinoAlmondBridge
                     if (duplicate == null)
                         continue;
                     geometry.Add(duplicate);
-                    attributes.Add(importedObject.Attributes.Duplicate());
+                    var copy = importedObject.Attributes.Duplicate();
+                    if (destination.HasValue)
+                    {
+                        // A reusable definition never inherits a staging viewport.
+                        copy.Space = ActiveSpace.ModelSpace;
+                        copy.ViewportId = Guid.Empty;
+                    }
+                    attributes.Add(copy);
 
                     BoundingBox objectBounds = duplicate.GetBoundingBox(true);
                     if (objectBounds.IsValid)
@@ -631,6 +715,12 @@ namespace RhinoAlmondBridge
         [JsonProperty("position")]
         public double[] Position { get; set; }
 
+        [JsonProperty("space")]
+        internal string Space { get; set; }
+
+        [JsonProperty("layout_id")]
+        internal string LayoutId { get; set; }
+
         [JsonProperty("rotation_degrees")]
         public double RotationDegrees { get; set; }
 
@@ -657,6 +747,12 @@ namespace RhinoAlmondBridge
 
         [JsonProperty("object_guid")]
         public string ObjectGuid { get; set; }
+
+        [JsonProperty("space", NullValueHandling = NullValueHandling.Ignore)]
+        internal string Space { get; set; }
+
+        [JsonProperty("layout_id", NullValueHandling = NullValueHandling.Ignore)]
+        internal string LayoutId { get; set; }
 
         [JsonProperty("block_definition")]
         public string BlockDefinition { get; set; }

@@ -2,6 +2,7 @@
 import json
 
 from almond_mcp.features.planning.output import update_ack
+from almond_mcp.features.planning.store import StepPrerequisiteError
 from almond_mcp.managed_paths import bound_model_path
 from almond_mcp.tool_response import error_payload
 
@@ -44,12 +45,14 @@ def update_step(store, request, send):
     model_path = None
     if request.status == "completed":
         plan, step = store.read_step_completion(request.plan_id, request.step_id,
-                                               request.expected_revision, request.loop_no)
+                                               request.expected_revision, request.loop_no, requested_status=request.status)
         fields.update(expected_revision=plan["revision"], loop_no=plan["loop_no"])
         if step["status"] != "completed":
             model_path = bound_model_path()
     try:
         update = store.edit_step(request.plan_id, request.step_id, **fields)
+    except StepPrerequisiteError:
+        raise
     except Exception as exc:
         if model_path is None:
             raise

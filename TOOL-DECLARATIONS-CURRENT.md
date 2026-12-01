@@ -563,6 +563,8 @@ declare const tools: {
 
 현재 연결의 산출물 작업 대상으로 Plan과 선택적인 Step 지정. 작업 실행과 Plan·Step 상태 변경은 별도.
 
+첫 Step을 제외하면 같은 Plan·최신 Loop의 직전 Step이 완료되어야 선택할 수 있다. 직전 Step에 저장된 결론과 판단 이유는 `previous_step`으로 넘긴다.
+
 최초 선택에서 산출물 경로를 정하면 리비전이 증가할 수 있음. 이후 같은 경로 재사용. `artifact_dir`은 Loop 시작 전 Plan 루트, 시작 후 현재 회차 폴더.
 
 ```ts
@@ -585,6 +587,8 @@ declare const tools: {
     message?: string;
     plan_artifact_dir?: string;
     plan_id?: string;
+    // 같은 회차의 직전 Step에 값이 저장된 메모만 원문 그대로 반환.
+    previous_step?: { takeaways?: string; design_rationale?: string };
     revision?: Integer;
     status?: string;
     step_id?: string;
@@ -595,6 +599,8 @@ declare const tools: {
 ### plan_12-update
 
 Phase·Plan 작업 정보 또는 Step 상태·입출력 참조·판단 기록 수정. Plan·Step은 현재 회차만 수정 가능.
+
+첫 Step을 제외하면 같은 Plan·최신 Loop의 직전 Step이 `completed`여야 이 Step을 `running` 또는 `completed`로 지정할 수 있다.
 
 `depends_on`, `input_refs`, `output_refs`는 `add`/`remove` 패치. 나머지 대상·산출물·상하위 관계 배열은 전체 교체. 생략·`null`은 기존 값 유지, 교체 배열의 `[]`는 전체 삭제.
 
@@ -924,6 +930,8 @@ declare const tools: {
 
 objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 레이어·객체 유형·형상 유형별 개수를 반환한다. 다음 행 페이지에는 snapshot과 next_offset, 면 편집에는 최상위 객체 ID·geometry_crc·face_index를 사용한다.
 
+활성 뷰나 Layout의 Detail은 화면 기준 범위에 영향을 주지만, 조회 대상은 모델 객체이며 해당 Layout의 PageSpace 객체는 포함하지 않는다.
+
 ```ts
 type XYZ = [number, number, number];
 type Bounds = { min: XYZ; max: XYZ };
@@ -940,6 +948,7 @@ type ObjectField = "id" | "name" | "layer_path" | "object_type" | "geometry_kind
   | "geometry_valid" | "solid" | "manifold" | "volume" | "faces" | "face_count";
 type TextKey = { key: string };
 type TextTest = { key: string; any_of: string[] };
+type TextState = { key: string; value_state: "missing" | "blank" | "populated" };
 type DictionaryKey = { source: "attributes" | "geometry"; key: string };
 type DictionaryTest = { source: "attributes" | "geometry"; key: string; any_of: Array<string | boolean | number> };
 // 배열은 최대 16개 조건을 모두 만족해야 한다. include·exclude는 각각 조건 하나다.
@@ -973,8 +982,9 @@ declare const tools: {
       layer?: Terms; block?: Terms; material?: Terms; name?: Terms; object_type?: Terms;
       name_contains?: string;
       group?: Terms & { include_mode?: "any" | "all"; exclude_mode?: "any" | "all" };
-      // 키 존재 예시는 include: [{key: "construction_detail"}]. 빈값 비교에는 any_of: [""]를 붙인다.
-      user_text?: InspectMetadataFilter<TextTest, TextKey>;
+      // 키만 쓰면 값과 관계없이 존재를 확인한다. any_of는 공백까지 정확히 비교한다.
+      // 예: [{key: "construction_detail", value_state: "populated"}]. missing은 키 없음, blank는 빈 문자열 또는 공백·탭·줄바꿈뿐, populated는 공백 아닌 문자가 있음.
+      user_text?: InspectMetadataFilter<TextTest | TextState, TextKey>;
       // 속성 Floor 키 부재 예시는 exclude: [{source: "attributes", key: "Floor"}]. 빈값 비교에는 any_of: [""]를 붙인다.
       user_dictionary?: InspectMetadataFilter<DictionaryTest, DictionaryKey>;
     } | null;
@@ -1283,13 +1293,14 @@ declare const tools: {
 
 ### intersect_02-resolve
 
-같은 검사 범위의 간섭과 완전 중복을 한 쌍씩 검토한다. 미판정 쌍은 건너뛰고 검토가 끝날 때 건수를 알린다. 간섭은 왼쪽에 주변 상황, 오른쪽에 Isolate 후 두 객체를 다시 선택해 Zoom Selected와 축소 두 번을 적용한 모습을 보여준다. 완전 중복은 왼쪽 위 0, 아래 1의 레이어·메타데이터·소속과 오른쪽 이미지를 함께 보여준다. 잠금이나 숨김으로 격리할 수 없는 경우에는 가능한 범위의 캡처와 객체 정보로 비교한다. 완전 중복의 삭제 대상은 직접 선택한다. Scene이나 Holon이 직접 참조하는 객체는 참조처를 표시하고 삭제를 차단한다. 비교 시 실제 카메라와 선택이 바뀔 수 있다. 절삭 후 같은 쌍의 교집합 계산이 null이면 previous_result와 next_step_guide를 확인한다.
+같은 검사 범위의 간섭과 완전 중복을 한 쌍씩 검토한다. 미판정 쌍은 건너뛰고 검토가 끝날 때 건수를 알린다. 간섭은 왼쪽에 주변 상황, 오른쪽에 Isolate 후 두 객체를 다시 선택해 Zoom Selected와 축소 두 번을 적용한 모습을 보여준다. 완전 중복은 왼쪽 위 0, 아래 1의 레이어·메타데이터·소속과 오른쪽 이미지를 함께 보여준다. 잠금이나 숨김으로 격리할 수 없는 경우에는 가능한 범위의 캡처와 객체 정보로 비교한다. 완전 중복의 삭제 대상은 직접 선택한다. Scene이나 Holon이 직접 참조하는 객체는 참조처를 표시하고 삭제를 차단한다. 비교 시 실제 카메라와 선택이 바뀔 수 있다. 절삭한 쌍은 같은 응답의 `previous_result.recheck`에서 확인한다. 재검사를 확인하지 못하면 `previous_result`의 편집 증거와 응답의 오류를 확인한다.
 
 ```ts
 type IntersectionDirectReferences = {
   scenes?: Array<{ scene_id: string; name?: string }>;
   holons?: Array<{ holon_id: string; name?: string }>;
 };
+type RecheckedIntersectionMember = { handle: { object_id: string; path: string[] }; geometry_crc: Integer };
 declare const tools: {
   mcp__rhino__intersect_02_resolve(args: {
     connection_id: string;
@@ -1318,7 +1329,15 @@ declare const tools: {
     next_step_guide?: string;
     review_id?: string;
     image_file?: { path?: string; status?: string };
-    previous_result?: { status?: "resolved" | "skipped" | "removed"; edited?: boolean; trim_id?: string; removed_id?: string; keep_id?: string; geometry_crc?: Integer };
+    previous_result?: {
+      status?: "resolved" | "skipped" | "removed"; edited?: boolean; trim_id?: string; removed_id?: string;
+      keep_id?: string; geometry_crc?: Integer;
+      // 절삭 직후 같은 쌍의 확인된 판정. 최상위 overlap은 다음 검토 쌍에 대한 값이다.
+      recheck?: {
+        a: RecheckedIntersectionMember; b: RecheckedIntersectionMember;
+        overlap: { status: "zero_volume" | "positive_volume"; volume_model_units3?: number; method?: string };
+      };
+    };
     pair_kind?: "overlap" | "duplicate";
     mutation_state?: string;
     requires_reconciliation?: boolean;
@@ -1554,35 +1573,41 @@ declare const tools: {
 
 도면 라이브러리의 SVG·DWG·DXF를 Rhino 블록으로 배치한다. 결과는 `object_guid`와 `bounds`로 확인한다.
 
+`space`를 반드시 지정한다. 지정 공간의 좌표·문서 단위를 그대로 쓰며 현재 탭을 목적지로 쓰거나 Detail을 통해 변환하지 않는다. 응답은 같은 객체 ID에서 확인한 `space`와 PageSpace의 `layout_id`를 반환한다.
+
 ```ts
+type PlacementDestination = { space: "ModelSpace"; layout_id?: never } | {
+  space: "PageSpace";
+  // PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다.
+  layout_id: string;
+};
 declare const tools: {
-  mcp__rhino__diagram_03_place(args: {
+  mcp__rhino__diagram_03_place(args: ConditionalInput<{
     connection_id: string;
     // 목록·검색이 반환한 asset_id.
     asset_id: string;
     // 월드 Z축 기준 각도. 기본값 0°.
     rotation_degrees?: number;
-    // 양수인 균일 축척. 기본값 1은 문서 단위로 환산한 원래 크기.
+    // 양수인 균일 축척. PageSpace에서 1은 페이지 단위로 환산한 원래 크기. 기본값 1.
     scale?: number;
-    // 삽입점 x·y·z는 Rhino 문서 단위. 기본값은 원점.
+    // 삽입점 x·y·z는 지정 공간의 좌표와 문서 단위. 기본값은 원점.
     x?: number;
     y?: number;
     z?: number;
-  }): Promise<JsonResult<{
+  } & PlacementDestination>): Promise<JsonResult<(({ status: "success"; object_guid: string } & PlacementDestination) |
+    { status: "error"; object_guid?: string | null }) & {
     definition_created?: boolean;
     block_definition?: string | null;
     bounds?: Bounds | null;
+    // 삽입·소속 미확인이고 더 구체적인 사유가 없으면 asset_placement_unconfirmed.
     error_code?: string;
     message?: string;
     // null이면 변경 적용 여부 미확인.
     mutation_applied?: boolean | null;
     // unknown·partial이면 문서에 변경이 남아 있을 수 있음.
     mutation_state?: string;
-    // inspect_02-get_objects tool과 Scene 구성원 입력에 전달할 블록 GUID.
-    object_guid?: string | null;
     // true이면 Rhino 문서의 실제 변경 상태를 확인. 자동 재실행 금지.
     requires_reconciliation?: boolean;
-    status?: string;
   }>>;
 };
 ```
@@ -1658,6 +1683,8 @@ declare const tools: {
 ### analysis_02-validate_structure
 
 Rhino 구조 형상을 해석하고 설계기준을 검토한다. Native 해석은 요청한 GUID 중 누락되거나 처리할 수 없는 객체가 있으면 계산 전에 GUID와 사유를 반환한다. 완료 결과는 처짐·내력 등의 항목별 판정과 근거를 구분한다. 실제 엔진과 적용 입력은 실행 이력에 기록한다.
+
+`message` 첫 줄에서 요청한 엔진, 실제 계산 방법, 판정을 구분한다. `status`가 `error` 또는 `unavailable`이면 미산출·미판정으로 표시하고 초기 `results.analysis_method`는 반환하지 않는다. Native가 불안정을 판정한 경우에는 처짐 수치가 없어도 실제 방법(`native`)과 실패 판정을 유지한다.
 
 ```ts
 type StructuralOptions = {
@@ -2460,6 +2487,8 @@ declare const tools: {
 
 현재 모델 뷰를 PNG로 캡처한다. 대상을 지정하면 실제 선택과 카메라가 바뀌며 isolate와 display_mode도 작업 화면에 적용된다. 고정 크기는 width·height와 scale_percent=100을 함께 지정한다.
 
+현재 화면만 캡처하며 객체의 저장 공간을 확인하지 않는다. 활성 Detail을 포함한 Layout 탭은 지원하지 않는다.
+
 ```ts
 type FocusCamera = {
   // 좌표와 프러스텀 경계는 문서 단위.
@@ -2536,6 +2565,8 @@ declare const tools: {
 
 Named View는 저장된 카메라로 캡처한다. Layout은 용지와 Detail의 인쇄 설정을 사용하므로 픽셀 크기·표시 모드·Detail 레이블을 생략한다.
 
+Layout은 현재 탭과 관계없이 명시한 시트를 캡처하며, 이미지가 개별 객체의 실제 저장 공간을 증명하지는 않는다.
+
 ```ts
 declare const tools: {
   mcp__rhino__capture_04_defined_view(args: {
@@ -2570,6 +2601,8 @@ declare const tools: {
 ### capture_05-manipulate_view
 
 활성 원근 모델 뷰를 회전하거나 확대한다. rotate에는 mode와 0이 아닌 yaw_deg 또는 pitch_deg를, zoom에는 양수 factor를 사용한다. 결과는 capture_03-current_view tool에 대상 없이 호출해 확인한다.
+
+조작하는 것은 현재 뷰이며, 객체가 속한 ModelSpace 또는 Layout의 PageSpace는 바뀌지 않는다.
 
 ```ts
 declare const tools: {
@@ -2997,7 +3030,7 @@ declare const tools: {
 
 목록에 표시된 전체 이름 또는 정확한 ID로 조회한다. 이름은 앞뒤 공백을 제거한 뒤 대소문자를 구분하지 않고 비교한다. 이름이 여러 자산에 일치하면 후보의 ID를 반환한다.
 
-`next_step_guide`는 반환된 `asset_id`를 어느 도구에 전달할지 안내한다. 배치 가능한 모델·도면은 asset_02-place tool, PAT 해치 패턴은 drawing_04-import_hatches tool을 사용한다. 먼저 원본 변환·등록이나 갱신이 필요하면 그 절차를 안내한다.
+`next_step_guide`는 반환된 `asset_id`를 어느 도구에 전달할지 안내한다. 배치 가능한 모델·도면은 asset_02-place tool을 사용하며 3D는 ModelSpace와 Floor, 2D는 지정 공간과 PageSpace에만 Layout MainViewport ID를 안내한다. PAT 해치 패턴은 drawing_04-import_hatches tool을 사용한다. 먼저 원본 변환·등록이나 갱신이 필요하면 그 절차를 안내한다.
 
 ```ts
 type ModelAsset = {
@@ -3045,13 +3078,15 @@ declare const tools: {
 
 모델·2D 도면을 Rhino 문서에 블록으로 배치. 3DM은 원본에 연결되며 정의를 갱신하면 같은 정의를 사용하는 기존 배치에 반영. 3D 배치의 층은 블록 인스턴스에 저장.
 
+`space`를 반드시 지정한다. 3D는 ModelSpace 전용이며 2D는 두 공간을 지원한다. 지정 공간의 좌표·문서 단위를 그대로 쓰며 현재 탭을 목적지로 쓰거나 Detail을 통해 변환하지 않는다. 응답은 같은 객체 ID에서 확인한 `space`와 PageSpace의 `layout_id`를 반환한다.
+
 원본 변환·등록이나 asset_03-refresh tool 실행이 먼저 필요하면 `next_step_guide`에 해당 절차를 반환한다.
 
 PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requires_hatch_import"`를 반환한다. `next_step_guide`는 같은 `asset_id`로 drawing_04-import_hatches tool을 호출하도록 안내한다.
 
 ```ts
 declare const tools: {
-  mcp__rhino__asset_02_place(args: {
+  mcp__rhino__asset_02_place(args: ConditionalInput<{
     connection_id: string;
     // asset_01-get tool이 반환한 asset_id.
     asset_id: string;
@@ -3059,20 +3094,20 @@ declare const tools: {
     floor?: string;
     // 월드 Z축 기준. · 기본값 0
     rotation_degrees?: number;
-    // 균일 배치 축척(0 초과 100 이하). · 기본값 1
+    // 균일 배치 축척(0 초과 100 이하). PageSpace에서 1은 페이지 단위로 환산한 원래 크기. · 기본값 1
     scale?: number;
-    // 원본 기준점의 월드 좌표(문서 단위). · 기본값 0
+    // 원본 기준점의 지정 공간 좌표(해당 문서 단위). · 기본값 0
     x?: number;
-    // 원본 기준점의 월드 좌표(문서 단위). · 기본값 0
+    // 원본 기준점의 지정 공간 좌표(해당 문서 단위). · 기본값 0
     y?: number;
-    // 원본 기준점의 월드 좌표(문서 단위). · 기본값 0
+    // 원본 기준점의 지정 공간 좌표(해당 문서 단위). · 기본값 0
     z?: number;
-  }): Promise<CallToolResult<(
-    | {
+  } & PlacementDestination>): Promise<CallToolResult<(
+    | ({
         status: "executed";
-        // 삽입한 블록 GUID. inspect_02-get_objects tool에서 재사용한다.
+        // 삽입한 블록 GUID. ModelSpace 배치만 inspect_02-get_objects tool에서 재사용한다.
         rhino_guid: string;
-      }
+      } & PlacementDestination)
     | ({ status: "error"; rhino_guid?: string } & AssetError)
   ) & {
     definition_refreshed?: boolean;

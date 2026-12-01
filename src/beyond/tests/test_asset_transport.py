@@ -34,6 +34,8 @@ def test_asset_worker_response_loss(tmp_path, monkeypatch, tool, code, applied):
 
             monkeypatch.setattr(target.worker, "call", drop_receipt)
             args = {"asset_id": "fixture"}
+            if tool == "asset_02-place":
+                args["space"] = "ModelSpace"
             if tool == "asset_04-register":
                 args.update({"name": "Fixture", "source_3dm": "fixture.3dm", "category": "Site"})
             result = await broker.call(tool, {**args, "connection_id": connection["connection_id"]})
@@ -53,7 +55,7 @@ GUID = "01020304-0000-0000-0000-000000000001"
 
 
 @pytest.mark.parametrize(("tool", "body"), [
-    ("asset_02-place", {"status": "executed", "rhino_guid": GUID}),
+    ("asset_02-place", {"status": "executed", "rhino_guid": GUID, "space": "PageSpace", "layout_id": GUID}),
     ("asset_02-place", {
         "status": "error", "rhino_guid": GUID, "error_code": "asset_placement_unconfirmed",
         "message": "Rhino inserted an object but did not complete placement.", "mutation_state": "partial",
@@ -71,9 +73,12 @@ def test_asset_receipt_is_preserved_when_connection_cleanup_is_unconfirmed(tmp_p
         async with broker_for(tmp_path / "host", [target]) as broker:
             connection = await value(broker, ATTACH, **target.attach_args)
             conn_id = connection["connection_id"]
+            args = {"asset_id": "fixture"}
+            if tool == "asset_02-place":
+                args.update(space="PageSpace", layout_id=GUID)
 
             async def acknowledge(name, arguments):
-                assert name == tool and arguments == {"asset_id": "fixture"}
+                assert name == tool and arguments == args
                 result = json_result(body, tool)
                 result.is_error = body["status"] == "error"
                 return result
@@ -83,7 +88,7 @@ def test_asset_receipt_is_preserved_when_connection_cleanup_is_unconfirmed(tmp_p
 
             monkeypatch.setattr(target.worker, "call", acknowledge)
             monkeypatch.setattr(target.worker, "state", unconfirmed)
-            result = await broker.call(tool, {"connection_id": conn_id, "asset_id": "fixture"})
+            result = await broker.call(tool, {"connection_id": conn_id, **args})
             assert result.is_error == (body["status"] == "error")
             assert result.structured_content == body
             assert broker.connections[conn_id].state == "unconfirmed"

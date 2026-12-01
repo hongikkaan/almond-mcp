@@ -222,15 +222,20 @@ def test_asset_structured_stdio_roundtrip(tmp_path, route):
             details = await call("asset_01-get", selection)
             assert details["asset"]["volume_m3"] == 0.1215
 
-            placed = await call("asset_02-place", {**selection, "floor": "2F"})
+            guide = details["next_step_guide"]
+            assert all(value in guide for value in ('asset_02-place tool', 'space="ModelSpace"', 'floor=""'))
+            assert "PageSpace" not in guide and "layout_id" not in guide
+            destination = {"asset_id": details["asset"]["asset_id"], "floor": "2F", "space": "ModelSpace"}
+            placed = await call("asset_02-place", destination)
             assert placed["status"] == "executed" and placed["rhino_guid"] == ASSET_INSTANCE
-            partial = await call("asset_02-place", {**selection, "floor": "2F", "x": -1}, error=True)
+            assert placed["space"] == "ModelSpace" and "layout_id" not in placed
+            partial = await call("asset_02-place", {**destination, "x": -1}, error=True)
             assert partial["rhino_guid"] == ASSET_INSTANCE and partial["mutation_applied"] is None
             assert partial["requires_reconciliation"] and partial["mutation_state"] == "partial"
 
             admission_failure_marker = project / "fixture-admission-failure"
             admission_failure_marker.touch()
-            rejected = await call("asset_02-place", {**selection, "floor": "2F"}, error=True)
+            rejected = await call("asset_02-place", destination, error=True)
             assert rejected["error_code"] == "asset_request_not_started"
             assert rejected["mutation_applied"] is False and rejected["mutation_state"] == "not_started"
             admission_failure_marker.unlink()

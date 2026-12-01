@@ -250,6 +250,8 @@ Plan의 Holon과 Scene은 실제 저장된 대상을 참조한다. `depends_on`�
 
 `plan_10-set_working` tool은 plan_id·step_id·loop_no·plan_artifact_dir·artifact_dir와 선택 시점의 Plan revision을 반환한다. 첫 산출물 경로 설정으로 revision이 증가할 수 있으므로, 선택적 expected_revision 검사를 쓸 때에는 선택 응답의 revision과 loop_no를 함께 사용한다. 번호 계산이나 직접 증가는 필요 없다. 폴더를 재사용하는 선택만으로는 revision이 증가하지 않는다.
 
+첫 Step 이후에는 같은 Plan·최신 Loop의 바로 앞 Step이 완료되어야 선택하거나 `running`·`completed`로 지정할 수 있다. 다른 Step이나 과거 Loop의 완료로 대체할 수 없다. 선택 응답의 `previous_step`은 그 직전 Step에 저장된 `takeaways`와 `design_rationale` 원문만 포함한다. 기록이 없거나 첫 Step이면 생략한다.
+
 ## Step 완료
 
 `plan_12-update` tool에서 현재 Step의 `status="completed"`를 지정하면 함께 입력한 Step 필드와 같은 DB 트랜잭션에 저장한다. 완료 여부를 확인할 때 읽은 Loop와 revision을 저장 직전에 다시 대조한다. 그 사이 다른 수정이 저장됐다면 충돌을 반환하고 Rhino 정리를 시작하지 않는다. 실제 변경은 revision을 한 번 증가시킨다. 새로 완료 상태가 된 경우, DB 저장을 확인한 뒤 기존 로컬 Temp 트리를 정리한다. 최상위 Temp 레이어는 유지한다. 이미 완료된 Step을 재호출하거나 일반 필드만 수정해도 정리를 반복하지 않는다. 성공 응답에는 정리 내용을 표시하지 않는다.
