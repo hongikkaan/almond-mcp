@@ -12,8 +12,8 @@ from uuid import UUID
 from PIL import Image
 
 from almond_mcp.bridge_transport import BridgeTransport
-from almond_mcp.features.assets import drawing_assets
-from almond_mcp.features.assets.library_index import AssetLibraryIndexer
+from almond_mcp.asset import drawing_assets
+from almond_mcp.asset.library_index import AssetLibraryIndexer
 from mcp_server import main as run_worker
 from project import STORAGE_PROTOCOL, connection_paths, process_start_ticks, write_json
 from shared_store import ProjectRuntime
@@ -59,6 +59,18 @@ def native_transport(model, token, session):
         request = json.loads(payload)
         operation = json.loads(request["payload"])
         match operation["type"]:
+            case "run_definition":
+                with (model.parent / "fixture-capsule-calls.jsonl").open("a", encoding="utf-8") as log:
+                    log.write(json.dumps(operation) + "\n")
+                length = operation["inputs"]["ALMOND_IN_LENGTH"]
+                partial = length == 120
+                value = {"status": "error" if partial else "ok",
+                         "analysis_method": "template", "confidence": "medium",
+                         "outputs": {} if partial else {"ALMOND_OUT_LENGTH": length},
+                         "baked_guids": ["2faf94c7-35d0-42ec-a45a-946ab034e150"],
+                         "mutation_state": "unknown" if partial else "completed",
+                         "requires_reconciliation": partial,
+                         "warnings": ["Undo did not restore the prior document."] if partial else []}
             case "structure_model":
                 column = operation["guids"] == [ANALYSIS_COLUMN]
                 invalid = [{"guid": guid, "reason": "unsupported_shell", "message": "Shell needs Karamba."}
@@ -83,16 +95,19 @@ def native_transport(model, token, session):
                 value = {"status": "fail", "analysis_method": "native", "overlay_id": "fixture-buckling"}
             case "get_rhino_context":
                 value = {"status": "success", "capabilities": {
-                    "view_capture": 1, "display_mode_menu": 1, "context_sections": 2, "face_edit_batch": 2,
+                    "document_save": 1, "view_capture": 1, "display_mode_menu": 1, "context_sections": 2, "face_edit_batch": 2,
                     "drawing_asset_extract": 4, "drawing_asset_linked": 1, "drawing_asset_instance_floor": 1,
-                    "design_components": 1, "component_registry": 2, "component_scene_membership": 1,
+                    "component_operations": 1, "design_components": 1, "component_registry": 2, "component_scene_membership": 1,
                     "object_observation": 10, "asset_placement_space": 1, "step_temp_cleanup": 1,
+                    "inspection_capture": 1, "view_manipulation": 1, "block_analysis": 1,
                 }}
                 sections = operation.get("sections", [])
                 if "document" in sections:
                     value["document"] = {"name": model.name, "path": str(model), "runtime_serial_number": 1}
                 if "worksession_files" in sections:
-                    value["worksession_files"] = []
+                    fixture = model.with_suffix(".worksession.json")
+                    value["worksession_files"] = (json.loads(fixture.read_text(encoding="utf-8"))
+                                                  if fixture.is_file() else [])
                 if "layer_tree" in sections:
                     value["layer_tree"] = [
                         {"id": "c", "parent_id": "b", "name": "object_id"},
@@ -107,6 +122,13 @@ def native_transport(model, token, session):
                     value["layouts"] = [LAYOUT]
                 if "display_modes" in sections:
                     value["display_modes"] = [{"id": DISPLAY_MODE_ID, "name": "Fixture mode"}]
+            case "save_rhino_document" if Path(operation["expected_model_path"]) == model:
+                if model.read_bytes() == b"saved once":
+                    model.write_bytes(b"saved twice")
+                    value = {"status": "success"}  # Write succeeded but its acknowledgement is incomplete.
+                else:
+                    model.write_bytes(b"saved once")
+                    value = {"status": "success", "saved": True, "modified": False}
             case "drawing_asset_extract":
                 value = extract_asset(operation)
             case "place_drawing_asset" | "place_diagram_asset":
@@ -138,6 +160,14 @@ def native_transport(model, token, session):
             case "cleanup_step_temp":
                 assert Path(operation["expected_model_path"]) == model
                 value = {"status": "success", "cleanup": {"deleted_layers": 0, "deleted_objects": 0}}
+            case "component_operation" if operation["action"] == "focus":
+                assert Path(operation["expected_model_path"]) == model
+                holon_id, = operation["component_ids"]
+                assert holon_id in holons
+                value = {"status": "error", "error_code": "component_focus_error", "failed_stage": "zoom_selected",
+                         "requires_reconciliation": True, "mutation_applied": None,
+                         "view_change": {"selection_changed": True, "isolated": True, "zoom_selected": None},
+                         "focus_observation": {"target_count": 1}}
             case "design_component" if Path(operation["expected_model_path"]) == model:
                 holon_id = operation["component_id"]
                 scene_ids = set(holons.get(holon_id, {}).get("scene_ids", []))
@@ -191,6 +221,27 @@ def native_transport(model, token, session):
                 value = {"status": "error" if stale else "success", "result": {"items": items}}
                 if stale:
                     value["error_code"] = "face_edit_batch_preparation_failed"
+            case "analyze_block_reculviely" if Path(operation["expected_model_path"]) == model:
+                assert operation["mode"] == "resolve-block" and operation["options"]["path"] == METADATA_IDS[:2]
+                value = {"status": "success", "data": {"id": METADATA_IDS[1], "definition_impact": {
+                    "complete": False, "occurrence_count": None, "observed_occurrence_count": 1,
+                }}}
+            case "capture_rhino_inspection" if Path(operation["expected_model_path"]) == model:
+                current, top = operation["views"]
+                assert current["object_ids"] == [] and top["object_ids"] == METADATA_IDS
+                assert operation["columns"] == 2
+                size = (2 * operation["width"], operation["height"])
+                output = io.BytesIO()
+                Image.new("RGB", size).save(output, format="PNG")
+                value = {"status": "success", "complete": False, "tiles": [
+                    {"index": 0, "status": "success", "direction": "current", "scope": {"complete": True}},
+                    {"index": 1, "status": "error", "direction": "top", "error_code": "scope_filter_unverified"},
+                ], "image": {"data": base64.b64encode(output.getvalue()).decode("ascii"),
+                             "mime_type": "image/png", "width": size[0], "height": size[1]}}
+            case "manipulate_view" if Path(operation["expected_model_path"]) == model:
+                # The native receipt arrived without evidence of the relative camera move.
+                assert operation["operation"] == "zoom" and operation["factor"] == 2
+                value = {}
             case "get_defined_viewcapture" if (Path(operation["expected_model_path"]) == model
                                               and operation["display_mode"] == DISPLAY_MODE_ID):
                 output = io.BytesIO()
@@ -278,7 +329,8 @@ async def beyond_main(root):
 
         def worker_for(*args):
             worker = make_worker(*args)
-            worker.call = client.call_tool
+            worker.session = client
+            worker.call = partial(codex_host.Worker.call, worker)
             return worker
 
         broker.worker_factory = worker_for

@@ -16,7 +16,7 @@ def test_scene_and_holon_contract(tmp_path, route):
         parameters = stdio_parameters(route, tmp_path)
         if route == "beyond":
             parameters.args[-2:] = [str(ROOT / "tests/integration/bound_server_fixture.py"), "--beyond"]
-            parameters.env["PYTHONPATH"] += os.pathsep + str(ROOT / "src/beyond/tests")
+            parameters.env["PYTHONPATH"] += os.pathsep + str(ROOT / "src/runtime/beyond/tests")
         async with open_stdio(parameters) as (client, _):
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
             routing = {}
@@ -59,10 +59,18 @@ def test_scene_and_holon_contract(tmp_path, route):
             detail = (await call(guide["tool"], **guide["arguments"]))["scene"]
             assert detail["description"] == description
             assert detail["direct_holons"] == [{"holon_id": holon_id, "name": "Bridge", "meaning": meaning}]
+            other = (await call("scene_02-create", name="Stair landing"))["scene"]["scene_id"]
+            await call(change, scene_id=other, holon_id=holon_id, operation="add")
+            focus = await call("scene_03-focus_holons", holon_ids=[holon_id])
+            assert focus["failed_stage"] == "zoom_selected" and focus["requires_reconciliation"]
+            assert focus["mutation_applied"] is None and focus["focus_observation"]["target_count"] == 1
+            assert focus["view_change"] == {"selection_changed": True, "isolated": True, "zoom_selected": None}
             removed = await call(change, scene_id=scene_id, operation="remove",
                                  holon_id=detail["direct_holons"][0]["holon_id"])
             assert removed["changed"] is True
             assert (await call("scene_04-get", scene_id=scene_id))["scene"]["direct_holons"] == []
+            assert (await call("scene_04-get", scene_id=other))["scene"]["direct_holons"] == detail["direct_holons"]
+            await call(change, scene_id=other, holon_id=holon_id, operation="remove")
             assert (await call("scene_05-get_holon", holon_id=holon_id))["holon"]["meaning"] == meaning
 
     asyncio.run(run())

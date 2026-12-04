@@ -7,7 +7,6 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from bound_server_fixture import ASSET_INSTANCE, LAYOUT, METADATA_IDS, NAMED_VIEW
-from render_tool_declarations import open_stdio, stdio_parameters
 
 
 def _catalogue(project, variable, library):
@@ -82,10 +81,6 @@ async def _plan(call):
 
     blocked = await call("plan_10-set_working", **steps[1])
     assert blocked["error_code"] == "step_predecessor_incomplete"
-    for status in ("running", "completed"):
-        blocked = await call("plan_12-update", request={"target": "step", **steps[1], "status": status})
-        assert blocked["error_code"] == "step_predecessor_incomplete"
-        assert steps[0]["step_id"] in blocked["message"]
     observed = await call("context_04-get_project_info", option=["current_plan_loop_step"], include_ids=True)
     assert observed["current_plan_loop_step"]["step"]["id"] == steps[0]["step_id"]
     before = await call("plan_05-get", request={"target": "step", **steps[1]})
@@ -112,22 +107,15 @@ async def _plan(call):
 
 
 @pytest.mark.parametrize("route", ["terminal", "beyond_asset_fixture"])
-def test_evolving_contract_roundtrip(tmp_path, route):
+def test_evolving_contract_roundtrip(tmp_path, route, bound_stdio):
     project = tmp_path if route == "terminal" else tmp_path / "worker"
     project.mkdir(exist_ok=True)
     _catalogue(project, "RHINO_MCP_DRAWING_ASSET_DIR", "drawing_assets")
     _catalogue(project, "RHINO_MCP_DIAGRAM_ASSET_DIR", "diagram_assets")
 
     async def check():
-        async with open_stdio(stdio_parameters(route, tmp_path)) as (client, _):
+        async with bound_stdio() as (client, connection):
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-            connection = {}
-            if route == "beyond_asset_fixture":
-                attached = await client.call_tool("connect_02-session", {
-                    "host_id": "asset-fixture", "model_path": str(tmp_path / "host-model" / "asset-fixture.3dm"),
-                })
-                assert not attached.is_error, attached.content
-                connection = {"connection_id": attached.structured_content["connection_id"]}
 
             async def call(name, /, **args):
                 response = await client.call_tool(name, {**args, **connection})

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastmcp import FastMCP
 
-from almond_mcp.features.components.tools import register
+from almond_mcp.scene.tools import register
 from almond_mcp.retrieval_store import AlmondStore
 
 

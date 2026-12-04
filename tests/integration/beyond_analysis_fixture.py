@@ -11,7 +11,7 @@ from project import process_start_ticks, write_json
 
 from bound_server_fixture import native_transport
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/beyond/tests"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src/runtime/beyond/tests"))
 from offline_rhino import NoWatcher, OfflineRhino
 
 

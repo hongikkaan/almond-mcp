@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import sqlite3
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
 
 # Public compatibility exports retain one exception identity across features.
 from almond_mcp.store_common import (
@@ -14,14 +11,14 @@ from almond_mcp.store_common import (
 )
 
 
-from almond_mcp.features.assets.store import AssetsStore
-from almond_mcp.features.components.store import ComponentsStore
-from almond_mcp.features.drawings.store import DrawingsStore
-from almond_mcp.features.grasshopper.store import GrasshopperStore
-from almond_mcp.features.planning.files import ProjectFilesStore
-from almond_mcp.features.planning.store import PlanningStore
-from almond_mcp.features.scenes.store import ScenesStore
-from almond_mcp.features.structure.store import StructureStore
+from almond_mcp.asset.store import AssetsStore
+from almond_mcp.scene.holons import ComponentsStore
+from almond_mcp.drawing.store import DrawingsStore
+from almond_mcp.grasshopper.store import GrasshopperStore
+from almond_mcp.plan.files import ProjectFilesStore
+from almond_mcp.plan.store import PlanningStore
+from almond_mcp.scene.store import ScenesStore
+from almond_mcp.analysis.store import StructureStore
 from almond_mcp.store_database import StoreDatabase
 
 
@@ -41,44 +38,3 @@ class AlmondStore(
 
     def _connect(self):
         return self._database.connect()
-
-    @contextmanager
-    def duplicate_refs(self, model_path, object_ids, operation):
-        """Reserve the shared writer through removal and read the current references."""
-        model_path = self._component_model_path(model_path)
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE" if operation == "remove" else "BEGIN")
-            scenes = self._direct_scene_refs(connection, model_path, object_ids)
-            components = self._components_for_model(connection, model_path)
-            registrations = [{key: record[key] for key in (
-                "component_id", "rhino_group_id", "name", "scene_ids", "child_component_ids",
-            )} for record in components.values() if record["availability"] != "unregistered"]
-            yield scenes, registrations
-
-    def _record_revision(
-        self,
-        connection: sqlite3.Connection,
-        scene_id: str,
-        operation: str,
-        patch: dict[str, Any],
-    ) -> int:
-        row = connection.execute(
-            "SELECT revision FROM scenes WHERE scene_id = ?",
-            (scene_id,),
-        ).fetchone()
-        if not row:
-            raise KeyError(f"Unknown scene_id: {scene_id}")
-        revision = int(row["revision"]) + 1
-        now = _utc_now()
-        connection.execute(
-            "UPDATE scenes SET revision = ?, updated_at = ? WHERE scene_id = ?",
-            (revision, now, scene_id),
-        )
-        connection.execute(
-            """
-            INSERT INTO scene_revisions(scene_id, revision, operation, patch_json, created_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (scene_id, revision, operation, _json(patch), now),
-        )
-        return revision

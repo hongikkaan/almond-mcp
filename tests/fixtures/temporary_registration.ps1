@@ -1,8 +1,8 @@
 # Exercise startup without a Windows registry or Rhino process.
 param([Parameter(Mandatory)][string]$Scratch, [switch]$ReusePid)
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '../../src/rhp/tools/runtime_registration.ps1')
-. (Join-Path $PSScriptRoot '../../src/rhp/tools/integration_rhino_startup.ps1')
+. (Join-Path $PSScriptRoot '../../src/bridge/tools/runtime_registration.ps1')
+. (Join-Path $PSScriptRoot '../../src/bridge/tools/integration_rhino_startup.ps1')
 
 $paths = @{}
 $changes = @(foreach ($entry in Get-RuntimeRegistration $Scratch) {

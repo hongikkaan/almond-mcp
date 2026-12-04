@@ -4315,6 +4315,7 @@
                 },
                 "name_contains": {
                   "type": "string",
+                  "description": "객체 이름의 부분 문자열. 256자 이하.",
                   "maxLength": 256
                 },
                 "group": {
@@ -5786,7 +5787,7 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "최상위 객체 GUID 1..512개. 블록 인스턴스 포함.",
+                "description": "최상위 객체 GUID 0..512개. 블록 인스턴스 포함.",
                 "maxItems": 512,
                 "uniqueItems": true
               }

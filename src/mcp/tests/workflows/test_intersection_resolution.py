@@ -10,8 +10,8 @@ import pytest
 from fastmcp import FastMCP
 from PIL import Image
 
-from almond_mcp.features.components import tools
-from almond_mcp.features.components.intersection_workflow import Workflow
+from almond_mcp.intersect import tools
+from almond_mcp.intersect.workflow import Workflow
 from almond_mcp.retrieval_store import AlmondStore
 
 

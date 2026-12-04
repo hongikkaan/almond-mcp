@@ -6,7 +6,7 @@ from uuid import UUID
 from fastmcp import FastMCP
 import pytest
 
-from almond_mcp.features.modeling import tools
+from almond_mcp.model import tools
 
 
 FIRST, SECOND, THIRD = (str(UUID(int=n)) for n in (1, 2, 3))

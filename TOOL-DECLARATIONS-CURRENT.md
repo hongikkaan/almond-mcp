@@ -1,12 +1,32 @@
 # 현행 툴 선언
 
-이 문서는 beyond에서 호출하는 74개 도구의 공개 계약 원본이다. RhinoTerminal은 연결 관리 도구 5개를 제외한 69개를 현재 문서에 연결해 제공하며 `connection_id`를 받지 않는다. `Integer`는 정수다. `JsonResult<T>`는 `CallToolResult<{ result: string }>`이며, `result`를 JSON으로 파싱하면 `T`를 얻는다. 실제 두 경로의 스키마는 [런타임 선언 스냅샷](tests/integration/tool_catalogs.md)에서 확인한다.
+이 문서는 기능별 원본에서 생성한다. beyond는 도구 72개, RhinoTerminal은 연결 관리 도구 5개를 제외한 67개를 제공한다. RhinoTerminal은 현재 문서에 연결되어 있어 `connection_id`를 받지 않는다. 실제 두 경로의 스키마는 [런타임 선언 스냅샷](tests/integration/tool_catalogs.md)에서 확인한다. [원본 편집·생성 절차](tests/README.md#공개-선언-이관과-생성)를 따른다.
 
-`connection_id`는 `connect_02-session` 또는 `connect_03-start_session`에서 받은 소문자 16진수 32자리 문자열이다. 필요한 도구에는 필수 인자로 표시했다.
+`connection_id`는 `connect_02-session` 또는 `connect_03-start_session`에서 받는다. 이 인자를 받는 도구에는 다음 공통 입력 제약이 적용된다.
 
-`ConditionalInput<T>`는 두 입력 분기의 검증 규칙을 유지하면서 전체 인자를 최상위에 표시한다.
+```json
+{"pattern":"^[0-9a-f]{32}$","minLength":32,"maxLength":32}
+```
 
----
+`Integer`는 정수다. `JsonResult<T>`는 `CallToolResult<{ result: string }>`이며, `result`를 JSON으로 파싱하면 `T`를 얻는다. `ConditionalInput<T>`는 검증 분기를 유지하면서 전체 인자를 최상위에 표시한다.
+
+## 공통 타입
+
+```ts
+type XYZ = [number, number, number];
+
+type Bounds = { min: XYZ; max: XYZ };
+
+type TextTest = { key: string; any_of: string[] };
+
+type DictionaryTest = { source: "attributes" | "geometry"; key: string; any_of: Array<string | boolean | number> };
+
+type PlacementDestination = { space: "ModelSpace"; layout_id?: never } | {
+  space: "PageSpace";
+  // PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다.
+  layout_id: string;
+};
+```
 
 ## connect
 
@@ -63,6 +83,14 @@ declare const tools: {
 };
 ```
 
+**입력 제약**
+
+```json
+{
+  "/request_id": {"minLength": 1, "maxLength": 128}
+}
+```
+
 ### connect_04-disconnect
 
 연결 슬롯을 해제하고 Rhino 문서는 열어 둔다. 실행 중인 호출이 끝나야 해제할 수 있다.
@@ -97,6 +125,14 @@ declare const tools: {
     save_request_id?: string;
   }>>;
 };
+```
+
+**입력 제약**
+
+```json
+{
+  "/request_id": {"minLength": 1, "maxLength": 128}
+}
 ```
 
 ## context
@@ -198,6 +234,15 @@ declare const tools: {
     warnings?: string[];
   } | { status: "error"; message: string; error_code?: string; warnings?: string[] }>>;
 };
+```
+
+**입력 제약**
+
+```json
+{
+  "/files_limit": {"minimum": 1, "maximum": 500},
+  "/files_offset": {"minimum": 0}
+}
 ```
 
 ### context_05-upsert_project_file
@@ -536,6 +581,14 @@ declare const tools: {
 };
 ```
 
+**입력 제약**
+
+```json
+{
+  "/request/anyOf/2/properties/limit": {"minimum": 1, "maximum": 500}
+}
+```
+
 ### plan_09-rename_artifact_folder
 
 첫 Loop를 시작하기 전에 현재 Plan의 산출물 폴더명을 바꾼다. 먼저 plan_10-set_working tool로 폴더를 만든다.
@@ -749,6 +802,14 @@ declare const tools: {
 };
 ```
 
+**입력 제약**
+
+```json
+{
+  "/timeout_seconds": {"minimum": 1, "maximum": 600}
+}
+```
+
 ### script_02-run_rhino
 
 RhinoCode에서 스크립트나 명령을 실행한다. 완료가 불확실하면 request_id로 실행 기록과 모델 상태를 확인한다.
@@ -765,6 +826,14 @@ declare const tools: {
     timeout_seconds?: Integer;
   }): Promise<JsonResult<ExecutionReceipt>>;
 };
+```
+
+**입력 제약**
+
+```json
+{
+  "/timeout_seconds": {"minimum": 1, "maximum": 600}
+}
 ```
 
 ### script_03-get_execution
@@ -801,6 +870,15 @@ declare const tools: {
     diagnostics?: Record<string, unknown>;
   }>>;
 };
+```
+
+**입력 제약**
+
+```json
+{
+  "/limit": {"minimum": 1, "maximum": 1000},
+  "/offset": {"minimum": 0}
+}
 ```
 
 ### script_04-save_document
@@ -933,8 +1011,6 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
 활성 뷰나 Layout의 Detail은 화면 기준 범위에 영향을 주지만, 조회 대상은 모델 객체이며 해당 Layout의 PageSpace 객체는 포함하지 않는다.
 
 ```ts
-type XYZ = [number, number, number];
-type Bounds = { min: XYZ; max: XYZ };
 type ObjectMetadata = { values?: Record<string, unknown>; total_keys?: Integer; truncated?: boolean };
 type ObservedObject = {
   id?: string; name?: string; layer_path?: string; object_type?: string; geometry_kind?: string;
@@ -947,12 +1023,8 @@ type ObjectField = "id" | "name" | "layer_path" | "object_type" | "geometry_kind
   | "visible" | "selected" | "hidden" | "locked" | "bounds" | "groups" | "user_dictionary" | "user_text"
   | "geometry_valid" | "solid" | "manifold" | "volume" | "faces" | "face_count";
 type TextKey = { key: string };
-type TextTest = { key: string; any_of: string[] };
 type TextState = { key: string; value_state: "missing" | "blank" | "populated" };
 type DictionaryKey = { source: "attributes" | "geometry"; key: string };
-type DictionaryTest = { source: "attributes" | "geometry"; key: string; any_of: Array<string | boolean | number> };
-// 배열은 최대 16개 조건을 모두 만족해야 한다. include·exclude는 각각 조건 하나다.
-type MetadataFilter<T> = T[] | { include?: [T]; exclude?: [T] };
 type InspectMetadataFilter<T, K> = T[] | {
   include?: [T] | K[]; exclude?: [T] | K[];
   include_mode?: "any" | "all"; exclude_mode?: "any" | "all";
@@ -980,7 +1052,7 @@ declare const tools: {
     // 기존 메타데이터 값 배열은 최대 16개 조건을 모두 검사한다. include·exclude의 값 비교는 각각 조건 하나를 받는다.
     filters?: {
       layer?: Terms; block?: Terms; material?: Terms; name?: Terms; object_type?: Terms;
-      name_contains?: string;
+      name_contains?: string; // 객체 이름의 부분 문자열. 256자 이하.
       group?: Terms & { include_mode?: "any" | "all"; exclude_mode?: "any" | "all" };
       // 키만 쓰면 값과 관계없이 존재를 확인한다. any_of는 공백까지 정확히 비교한다.
       // 예: [{key: "construction_detail", value_state: "populated"}]. missing은 키 없음, blank는 빈 문자열 또는 공백·탭·줄바꿈뿐, populated는 공백 아닌 문자가 있음.
@@ -1060,6 +1132,82 @@ declare const tools: {
     status?: string;
   }>>;
 };
+```
+
+**입력 제약**
+
+```json
+{
+  "/depth": {"minimum": 1, "maximum": 8},
+  "/expected_geometry_crcs/anyOf/0": {"maxProperties": 4096},
+  "/expected_geometry_crcs/anyOf/0/additionalProperties": {"minimum": 0, "maximum": 4294967295},
+  "/expected_snapshot": {"pattern": "^(?:[0-9a-f]{64})?$"},
+  "/face_limit": {"minimum": 1, "maximum": 128},
+  "/face_offset": {"minimum": 0, "maximum": 100000},
+  "/fields/anyOf/0": {"minItems": 1, "uniqueItems": true},
+  "/filters/anyOf/0/properties/layer": {"minProperties": 1},
+  "/filters/anyOf/0/properties/layer/properties/include": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/layer/properties/include/items": {"minLength": 1},
+  "/filters/anyOf/0/properties/layer/properties/exclude": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/layer/properties/exclude/items": {"minLength": 1},
+  "/filters/anyOf/0/properties/block": {"minProperties": 1},
+  "/filters/anyOf/0/properties/block/properties/include": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/block/properties/include/items": {"minLength": 1},
+  "/filters/anyOf/0/properties/block/properties/exclude": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/block/properties/exclude/items": {"minLength": 1},
+  "/filters/anyOf/0/properties/material": {"minProperties": 1},
+  "/filters/anyOf/0/properties/material/properties/include": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/material/properties/include/items": {"minLength": 1},
+  "/filters/anyOf/0/properties/material/properties/exclude": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/material/properties/exclude/items": {"minLength": 1},
+  "/filters/anyOf/0/properties/name": {"minProperties": 1},
+  "/filters/anyOf/0/properties/name/properties/include": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/name/properties/include/items": {"minLength": 1},
+  "/filters/anyOf/0/properties/name/properties/exclude": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/name/properties/exclude/items": {"minLength": 1},
+  "/filters/anyOf/0/properties/object_type": {"minProperties": 1},
+  "/filters/anyOf/0/properties/object_type/properties/include": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/object_type/properties/include/items": {"minLength": 1},
+  "/filters/anyOf/0/properties/object_type/properties/exclude": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/object_type/properties/exclude/items": {"minLength": 1},
+  "/filters/anyOf/0/properties/name_contains": {"maxLength": 256},
+  "/filters/anyOf/0/properties/group": {"minProperties": 1, "allOf": [{"if": {"properties": {"include": {"minItems": 2}}, "required": ["include"]}, "then": {"required": ["include_mode"]}, "else": {"not": {"required": ["include_mode"]}}}, {"if": {"properties": {"exclude": {"minItems": 2}}, "required": ["exclude"]}, "then": {"required": ["exclude_mode"]}, "else": {"not": {"required": ["exclude_mode"]}}}]},
+  "/filters/anyOf/0/properties/group/properties/include": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/group/properties/include/items": {"minLength": 1},
+  "/filters/anyOf/0/properties/group/properties/exclude": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/group/properties/exclude/items": {"minLength": 1},
+  "/filters/anyOf/0/properties/user_text/anyOf/0": {"maxItems": 16},
+  "/filters/anyOf/0/properties/user_text/anyOf/0/items/anyOf/0/properties/key": {"minLength": 1},
+  "/filters/anyOf/0/properties/user_text/anyOf/0/items/anyOf/0/properties/any_of": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/user_text/anyOf/0/items/anyOf/1/properties/key": {"minLength": 1},
+  "/filters/anyOf/0/properties/user_text/anyOf/1": {"minProperties": 1, "allOf": [{"if": {"properties": {"include": {"minItems": 2}}, "required": ["include"]}, "then": {"required": ["include_mode"]}, "else": {"not": {"required": ["include_mode"]}}}, {"if": {"properties": {"exclude": {"minItems": 2}}, "required": ["exclude"]}, "then": {"required": ["exclude_mode"]}, "else": {"not": {"required": ["exclude_mode"]}}}]},
+  "/filters/anyOf/0/properties/user_text/anyOf/1/properties/include/anyOf/0/items/anyOf/0/properties/key": {"minLength": 1},
+  "/filters/anyOf/0/properties/user_text/anyOf/1/properties/include/anyOf/0/items/anyOf/0/properties/any_of": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/user_text/anyOf/1/properties/include/anyOf/0/items/anyOf/1/properties/key": {"minLength": 1},
+  "/filters/anyOf/0/properties/user_text/anyOf/1/properties/include/anyOf/1": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/user_text/anyOf/1/properties/include/anyOf/1/items/properties/key": {"minLength": 1},
+  "/filters/anyOf/0/properties/user_text/anyOf/1/properties/exclude/anyOf/0/items/anyOf/0/properties/key": {"minLength": 1},
+  "/filters/anyOf/0/properties/user_text/anyOf/1/properties/exclude/anyOf/0/items/anyOf/0/properties/any_of": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/user_text/anyOf/1/properties/exclude/anyOf/0/items/anyOf/1/properties/key": {"minLength": 1},
+  "/filters/anyOf/0/properties/user_text/anyOf/1/properties/exclude/anyOf/1": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/user_text/anyOf/1/properties/exclude/anyOf/1/items/properties/key": {"minLength": 1},
+  "/filters/anyOf/0/properties/user_dictionary/anyOf/0": {"maxItems": 16},
+  "/filters/anyOf/0/properties/user_dictionary/anyOf/0/items/properties/key": {"minLength": 1},
+  "/filters/anyOf/0/properties/user_dictionary/anyOf/0/items/properties/any_of": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/user_dictionary/anyOf/1": {"minProperties": 1, "allOf": [{"if": {"properties": {"include": {"minItems": 2}}, "required": ["include"]}, "then": {"required": ["include_mode"]}, "else": {"not": {"required": ["include_mode"]}}}, {"if": {"properties": {"exclude": {"minItems": 2}}, "required": ["exclude"]}, "then": {"required": ["exclude_mode"]}, "else": {"not": {"required": ["exclude_mode"]}}}]},
+  "/filters/anyOf/0/properties/user_dictionary/anyOf/1/properties/include/anyOf/0/items/properties/key": {"minLength": 1},
+  "/filters/anyOf/0/properties/user_dictionary/anyOf/1/properties/include/anyOf/0/items/properties/any_of": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/user_dictionary/anyOf/1/properties/include/anyOf/1": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/user_dictionary/anyOf/1/properties/include/anyOf/1/items/properties/key": {"minLength": 1},
+  "/filters/anyOf/0/properties/user_dictionary/anyOf/1/properties/exclude/anyOf/0/items/properties/key": {"minLength": 1},
+  "/filters/anyOf/0/properties/user_dictionary/anyOf/1/properties/exclude/anyOf/0/items/properties/any_of": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/user_dictionary/anyOf/1/properties/exclude/anyOf/1": {"minItems": 1, "maxItems": 64},
+  "/filters/anyOf/0/properties/user_dictionary/anyOf/1/properties/exclude/anyOf/1/items/properties/key": {"minLength": 1},
+  "/group_ids/anyOf/0": {"minItems": 1, "maxItems": 64, "uniqueItems": true},
+  "/limit": {"minimum": 1, "maximum": 200},
+  "/object_ids/anyOf/0": {"minItems": 1, "maxItems": 4096, "uniqueItems": true},
+  "/offset": {"minimum": 0, "maximum": 100000}
+}
 ```
 
 ### inspect_03-get_document_context
@@ -1200,6 +1348,16 @@ declare const tools: {
 };
 ```
 
+**입력 제약**
+
+```json
+{
+  "/edits": {"minItems": 1, "maxItems": 32},
+  "/edits/items/properties/face_index": {"minimum": 0, "maximum": 2147483647},
+  "/edits/items/properties/expected_geometry_crc": {"minimum": 0, "maximum": 4294967295}
+}
+```
+
 ### model_04-list_materials
 
 라이브러리에서 이름·ID·설명·태그나 분류로 재료를 검색한다. material_id는 model_01-assign_material tool에 전달한다.
@@ -1296,6 +1454,8 @@ declare const tools: {
 같은 검사 범위의 간섭과 완전 중복을 한 쌍씩 검토한다. 미판정 쌍은 건너뛰고 검토가 끝날 때 건수를 알린다. 간섭은 왼쪽에 주변 상황, 오른쪽에 Isolate 후 두 객체를 다시 선택해 Zoom Selected와 축소 두 번을 적용한 모습을 보여준다. 완전 중복은 왼쪽 위 0, 아래 1의 레이어·메타데이터·소속과 오른쪽 이미지를 함께 보여준다. 잠금이나 숨김으로 격리할 수 없는 경우에는 가능한 범위의 캡처와 객체 정보로 비교한다. 완전 중복의 삭제 대상은 직접 선택한다. Scene이나 Holon이 직접 참조하는 객체는 참조처를 표시하고 삭제를 차단한다. 비교 시 실제 카메라와 선택이 바뀔 수 있다. 절삭한 쌍은 같은 응답의 `previous_result.recheck`에서 확인한다. 재검사를 확인하지 못하면 `previous_result`의 편집 증거와 응답의 오류를 확인한다.
 
 ```ts
+// 배열은 최대 16개 조건을 모두 만족해야 한다. include·exclude는 각각 조건 하나다.
+type MetadataFilter<T> = T[] | { include?: [T]; exclude?: [T] };
 type IntersectionDirectReferences = {
   scenes?: Array<{ scene_id: string; name?: string }>;
   holons?: Array<{ holon_id: string; name?: string }>;
@@ -1373,6 +1533,21 @@ declare const tools: {
     unsupported_objects?: Array<Record<string, unknown>> | null;
   }>>;
 };
+```
+
+**입력 제약**
+
+```json
+{
+  "/user_dictionary/anyOf/0/anyOf/0": {"maxItems": 16},
+  "/user_dictionary/anyOf/0/anyOf/0/items/properties/key": {"minLength": 1},
+  "/user_dictionary/anyOf/0/anyOf/0/items/properties/any_of": {"minItems": 1, "maxItems": 64},
+  "/user_dictionary/anyOf/0/anyOf/1": {"minProperties": 1},
+  "/user_dictionary/anyOf/0/anyOf/1/properties/include/items/properties/key": {"minLength": 1},
+  "/user_dictionary/anyOf/0/anyOf/1/properties/include/items/properties/any_of": {"minItems": 1, "maxItems": 64},
+  "/user_dictionary/anyOf/0/anyOf/1/properties/exclude/items/properties/key": {"minLength": 1},
+  "/user_dictionary/anyOf/0/anyOf/1/properties/exclude/items/properties/any_of": {"minItems": 1, "maxItems": 64}
+}
 ```
 
 ## research
@@ -1576,11 +1751,6 @@ declare const tools: {
 `space`를 반드시 지정한다. 지정 공간의 좌표·문서 단위를 그대로 쓰며 현재 탭을 목적지로 쓰거나 Detail을 통해 변환하지 않는다. 응답은 같은 객체 ID에서 확인한 `space`와 PageSpace의 `layout_id`를 반환한다.
 
 ```ts
-type PlacementDestination = { space: "ModelSpace"; layout_id?: never } | {
-  space: "PageSpace";
-  // PageSpace에서만 필수인 Layout MainViewport GUID. Detail ID는 사용하지 않는다.
-  layout_id: string;
-};
 declare const tools: {
   mcp__rhino__diagram_03_place(args: ConditionalInput<{
     connection_id: string;
@@ -2440,7 +2610,7 @@ declare const tools: {
       // current에서 범위 객체에 맞게 확대. object_ids 필요.
       frame_objects?: boolean;
       label?: string; // 120자 이하
-      object_ids?: string[]; // 최상위 객체 GUID 1..512개. 블록 인스턴스 포함.
+      object_ids?: string[]; // 최상위 객체 GUID 0..512개. 블록 인스턴스 포함.
     }>;
     // 1..뷰 개수. 생략 시 자동 격자.
     columns?: Integer | null;
@@ -2481,6 +2651,21 @@ declare const tools: {
     }>;
   }>>;
 };
+```
+
+**입력 제약**
+
+```json
+{
+  "/views": {"minItems": 1, "maxItems": 16},
+  "/views/items/properties/display_mode": {"maxLength": 512},
+  "/views/items/properties/label": {"maxLength": 120},
+  "/views/items/properties/object_ids": {"maxItems": 512, "uniqueItems": true},
+  "/columns": {"minimum": 1, "maximum": 16},
+  "/height": {"minimum": 128, "maximum": 2048},
+  "/object_ids": {"minItems": 1, "maxItems": 4096, "uniqueItems": true},
+  "/width": {"minimum": 128, "maximum": 2048}
+}
 ```
 
 ### capture_03-current_view
@@ -2561,6 +2746,17 @@ declare const tools: {
 };
 ```
 
+**입력 제약**
+
+```json
+{
+  "/depth": {"minimum": 1, "maximum": 8},
+  "/height": {"minimum": 128, "maximum": 2048},
+  "/scale_percent": {"minimum": 1, "maximum": 100},
+  "/width": {"minimum": 128, "maximum": 2048}
+}
+```
+
 ### capture_04-defined_view
 
 Named View는 저장된 카메라로 캡처한다. Layout은 용지와 Detail의 인쇄 설정을 사용하므로 픽셀 크기·표시 모드·Detail 레이블을 생략한다.
@@ -2596,6 +2792,17 @@ declare const tools: {
     status?: string;
   }>>;
 };
+```
+
+**입력 제약**
+
+```json
+{
+  "/depth": {"minimum": 1, "maximum": 8},
+  "/height": {"minimum": 128, "maximum": 2048},
+  "/scale_percent": {"minimum": 1, "maximum": 100},
+  "/width": {"minimum": 128, "maximum": 2048}
+}
 ```
 
 ### capture_05-manipulate_view
@@ -2638,6 +2845,14 @@ declare const tools: {
     viewport_id?: string;
   }>>;
 };
+```
+
+**입력 제약**
+
+```json
+{
+  "/factor": {"exclusiveMinimum": 0}
+}
 ```
 
 ## grasshopper
@@ -2951,6 +3166,14 @@ declare const tools: {
 };
 ```
 
+**입력 제약**
+
+```json
+{
+  "/clipping_ids": {"minItems": 1}
+}
+```
+
 ## asset
 
 ### asset_00-search_list
@@ -3022,6 +3245,18 @@ declare const tools: {
     | AssetError
   >>;
 };
+```
+
+**입력 제약**
+
+```json
+{
+  "/limit": {"minimum": 1, "maximum": 100},
+  "/max_depth_mm": {"minimum": 0},
+  "/max_height_mm": {"minimum": 0},
+  "/max_width_mm": {"minimum": 0},
+  "/offset": {"minimum": 0}
+}
 ```
 
 ### asset_01-get
@@ -3126,6 +3361,14 @@ declare const tools: {
 };
 ```
 
+**입력 제약**
+
+```json
+{
+  "/scale": {"exclusiveMinimum": 0, "maximum": 100}
+}
+```
+
 ### asset_03-refresh
 
 등록된 3DM을 편집한 뒤 저장하면, 이 도구가 그 파일을 기준으로 라이브러리의 치수와 도면을 다시 발행한다. 재질과 객체·블록의 표시 상태를 보존해 기존 등록 경로에 저장하고, 전체 형상에서 Top 평면 실루엣을 추출한다. 등록 3DM과 같은 이름의 실물 크기 mm DXF와 1:50 SVG를 각각 1개 발행하며 이전 도면을 보존한다. 내부 가시선과 은선은 그리지 않는다.
@@ -3160,6 +3403,14 @@ declare const tools: {
 };
 ```
 
+**입력 제약**
+
+```json
+{
+  "/asset_id": {"minLength": 1, "maxLength": 100, "not": {"pattern": "[^A-Za-z0-9._-]|^\\.{1,2}$"}}
+}
+```
+
 ### asset_04-register
 
 완성한 3DM을 이름, ID, 분류와 함께 등록한다. 입력 도움말은 현재 등록된 분류를 추천한다. 분류는 자유롭게 입력하고, 대소문자만 다른 기존 분류가 있으면 기존 표기를 사용한다. 새 분류는 등록이 발행되면 목록에 추가된다.
@@ -3190,4 +3441,18 @@ declare const tools: {
     tags?: string[] | null;
   }): Promise<CallToolResult<AssetPublicationResult>>;
 };
+```
+
+**입력 제약**
+
+```json
+{
+  "/asset_id": {"minLength": 1, "maxLength": 100, "not": {"pattern": "[^A-Za-z0-9._-]|^\\.{1,2}$"}},
+  "/name": {"pattern": "\\S", "maxLength": 300},
+  "/category": {"pattern": "\\S", "maxLength": 100},
+  "/description": {"maxLength": 4000},
+  "/source_url": {"maxLength": 2000},
+  "/tags/anyOf/0": {"maxItems": 32},
+  "/tags/anyOf/0/items": {"pattern": "\\S", "maxLength": 80}
+}
 ```

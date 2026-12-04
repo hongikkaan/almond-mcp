@@ -1,11 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import json
+import sqlite3
 from types import SimpleNamespace
 
 from fastmcp import FastMCP
 
-from almond_mcp.features.components import tools as component_tools
-from almond_mcp.features.planning.tools import register
+from almond_mcp.scene import tools as scene_tools
+from almond_mcp.plan.tools import register
 from almond_mcp.retrieval_store import AlmondStore
 
 
@@ -121,7 +123,7 @@ def test_saved_plan_holon_lookup(tmp_path, monkeypatch, call_tool):
                          "object_type": "Brep", "bounds_mm": [0, 0, 0, 10, 10, 10]}],
         }})
 
-    component_tools.register(server, SimpleNamespace(_send_and_receive=bridge, retrieval_store=store))
+    scene_tools.register(server, SimpleNamespace(_send_and_receive=bridge, retrieval_store=store))
     _, holon = call_tool(server, "scene_13-upsert_holon", name="Canopy", object_ids=[object_id])
     assert holon["status"] == "success", holon
     holon_id = holon["holon"]["holon_id"]
@@ -137,7 +139,7 @@ def test_saved_plan_holon_lookup(tmp_path, monkeypatch, call_tool):
         raise AssertionError("Saved Plan and Holon lookup should use the stored data.")
 
     reopened = planning_server(database)
-    component_tools.register(reopened, SimpleNamespace(
+    scene_tools.register(reopened, SimpleNamespace(
         _send_and_receive=reject_native, retrieval_store=AlmondStore(database),
     ))
     _, plan = call_tool(reopened, GET, request={
@@ -209,3 +211,22 @@ def test_rejected_step_does_not_clean_rhino(tmp_path, monkeypatch, call_tool):
     _, saved = call_tool(planning_server(database), GET, request={**second, "include_details": True})
     assert saved["status"] == "pending" and saved["revision"] == current["revision"]
     assert not saved["step"]["takeaways"]
+
+
+def test_completion_db_failure_preserves_step(tmp_path, monkeypatch, call_tool):
+    database = tmp_path / "project.sqlite3"
+    monkeypatch.setenv("ALMOND_MODEL_PATH", str(tmp_path / "entrance.3dm"))
+    sent = []
+    server = planning_server(database, _send_and_receive=sent.append)
+    _, step = create_step(call_tool, server)
+    before = call_tool(server, GET, request={**step, "include_details": True})[1]
+
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("""CREATE TRIGGER fail_revision BEFORE INSERT ON generation_plan_revisions
+                      BEGIN SELECT RAISE(ABORT, 'revision failed'); END""")
+    _, error = call_tool(server, UPDATE, request={**step, "status": "completed", "takeaways": "Unsaved"})
+
+    assert error["error_code"] == "step_completion_db_failed"
+    assert error["cleanup_state"] == "not_started" and not error["changed"] and not sent
+    reopened = planning_server(database)
+    assert call_tool(reopened, GET, request={**step, "include_details": True})[1] == before

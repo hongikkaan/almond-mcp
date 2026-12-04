@@ -2,8 +2,8 @@
 
 beyond와 RhinoTerminal의 `tools/list`에서 읽은 설명과 입출력 스키마다. 공통 값은 한 번만 표시한다. 각 해시는 도구를 이름순으로 정렬하고 객체 키를 정렬한 뒤, 공백과 유니코드 이스케이프 없이 UTF-8 JSON으로 직렬화한 전체 배열에서 계산한다.
 
-- beyond 도구 72개, 선언 SHA-256 `f71267f2d28c805cff9691b44f6dd1cbf0464a7cbd2ad70d62ffe0c0af2bc626`
-- RhinoTerminal 도구 67개, 선언 SHA-256 `26ffb524d8195f6d3417f336c486137260fab38850e21a42a0e3456e7c3e963d`
+- beyond 도구 72개, 선언 SHA-256 `f55a1a784b6ce66cf2802360420102e1ddc782a7c0e3082488fa8dce92c130c2`
+- RhinoTerminal 도구 67개, 선언 SHA-256 `d37267bfac79c80e6d22c8d8009c1c2f096d226c2b7059cc42fae548b72e0e63`
 
 ### 1. analysis_01-list_design_codes
 
@@ -4225,7 +4225,7 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
             "type": "string"
           },
           "object_ids": {
-            "description": "최상위 객체 GUID 1..512개. 블록 인스턴스 포함.",
+            "description": "최상위 객체 GUID 0..512개. 블록 인스턴스 포함.",
             "items": {
               "type": "string"
             },
@@ -4350,7 +4350,7 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
             "type": "string"
           },
           "object_ids": {
-            "description": "최상위 객체 GUID 1..512개. 블록 인스턴스 포함.",
+            "description": "최상위 객체 GUID 0..512개. 블록 인스턴스 포함.",
             "items": {
               "type": "string"
             },
@@ -11125,6 +11125,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
               "type": "object"
             },
             "name_contains": {
+              "description": "객체 이름의 부분 문자열. 256자 이하.",
               "maxLength": 256,
               "type": "string"
             },
@@ -12091,6 +12092,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
               "type": "object"
             },
             "name_contains": {
+              "description": "객체 이름의 부분 문자열. 256자 이하.",
               "maxLength": 256,
               "type": "string"
             },

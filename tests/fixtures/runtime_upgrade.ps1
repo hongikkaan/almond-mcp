@@ -1,7 +1,7 @@
 # Apply the real registration transaction to disposable registry values.
 param([Parameter(Mandatory)][string]$Scratch, [switch]$FailOnSecondPlugin)
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '../../src/rhp/tools/runtime_registration.ps1')
+. (Join-Path $PSScriptRoot '../../src/bridge/tools/runtime_registration.ps1')
 $entries = @(Get-RuntimeRegistration $Scratch)
 $bridge, $rhino = $entries
 $original = @{ Kind = 'ExpandString'; Value = '%RHINO_BASE%\previous.rhp' }

@@ -8,6 +8,8 @@ from bound_server_fixture import ANALYSIS_BEAM, ANALYSIS_COLUMN, ANALYSIS_SHELL,
 from render_tool_declarations import ROOT, open_stdio, stdio_parameters
 
 
+PROFILES = "analysis_01-list_design_codes"
+REPORT = "analysis_04-export_structural_report"
 EGRESS = "analysis_05-check_egress"
 VALIDATE = "analysis_02-validate_structure"
 VISUALIZE = "analysis_03-visualize_structure"
@@ -31,7 +33,7 @@ async def inspect_analysis(route, directory):
 
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
         schemas = {}
-        for name in (EGRESS, VALIDATE, VISUALIZE):
+        for name in (PROFILES, VALIDATE, VISUALIZE, REPORT, EGRESS):
             schema = tools[name].output_schema
             assert schema is not None
             schemas[name] = schema["properties"]["result"]["contentSchema"]
@@ -47,6 +49,10 @@ async def inspect_analysis(route, directory):
             body = json.loads(serialized)
             Draft202012Validator(schemas[name]).validate(body)
             return body
+
+        profiles = await call(PROFILES, field_groups=["parameters"])
+        default = next(profile for profile in profiles["profiles"] if profile["id"] == profiles["default"])
+        assert default["id"] == "eurocode" and default["deflection_limit_ratio"] == 250
 
         exits = [{"x_mm": 0, "y_mm": 0, "width_mm": 1000}]
         plan = {"plate_bounds_mm": [0, 0, 10000, 10000], "exits": exits,
@@ -74,6 +80,20 @@ async def inspect_analysis(route, directory):
                                 load_kn=1, material="Concrete", self_weight=False, stability="off")
         assert structural["execution_status"] == "completed" and structural["review_status"] == "partial_pass"
         assert {check["status"] for check in structural["checks"]} >= {"pass", "unreviewed"}
+        # Bound exports write into the selected Plan. Reopen the same validation run by ID.
+        async def plan(name, **arguments):
+            reply = await client.call_tool(name, {**connection, **arguments})
+            assert not reply.is_error, reply.content
+            return json.loads(reply.content[0].text)
+
+        created = await plan("plan_02-create", request={"target": "plan", "title": "Frame", "goal": "Review frame"})
+        plan_id = created["plan"]["plan_id"]
+        loop = await plan("plan_03-execute_looping", plan_id=plan_id, artifact_name="frame")
+        await plan("plan_10-set_working", plan_id=plan_id, loop_no=loop["loop_no"], step_id=loop["next_step_id"])
+        exported = await call(REPORT, run_id=structural["run_id"])
+        assert exported["runs"] == 1 and exported["latest_method"] == "native"
+        report, = directory.rglob("structural-validation.md")
+        assert f"### Run {structural['run_id']}" in report.read_text(encoding="utf-8")
         mode = await call(VISUALIZE, guids=[ANALYSIS_COLUMN], view="buckling", load_kn=10,
                           material="Concrete", self_weight=False, stability="off")
         assert (mode["execution_status"], mode["review_status"], mode["passed"]) == ("completed", "fail", False)

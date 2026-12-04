@@ -45,7 +45,7 @@ obj/
 /tests/engine/data/
 /src/mcp/runtime/data/
 /src/rhp/*/data/
-/src/mcp/tests/runtime/data/
+/src/runtime/tests/data/
 .almond/
 /src/rhp/*/plugin-*/
 *.3dm

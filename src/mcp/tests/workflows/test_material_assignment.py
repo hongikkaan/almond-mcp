@@ -7,9 +7,9 @@ import pytest
 from fastmcp import FastMCP
 
 from almond_mcp.output_contracts import public_tool_contract
-from almond_mcp.features.modeling import tools as modeling_tools
-from almond_mcp.features.guidance import tools as guidance_tools
-from almond_mcp.features.guidance.library import ConstructionLibrary
+from almond_mcp.model import tools as modeling_tools
+from almond_mcp.research import tools as guidance_tools
+from almond_mcp.research.library import ConstructionLibrary
 
 
 GUID = str(UUID(int=1))

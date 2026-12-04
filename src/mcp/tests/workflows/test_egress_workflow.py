@@ -6,8 +6,8 @@ from uuid import UUID
 import pytest
 from fastmcp import FastMCP
 
-from almond_mcp.features.egress.tools import register
-from almond_mcp.features.guidance.library import ConstructionLibrary
+from almond_mcp.analysis.egress.tools import register
+from almond_mcp.research.library import ConstructionLibrary
 
 
 EGRESS = "analysis_05-check_egress"

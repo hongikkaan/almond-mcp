@@ -3,10 +3,11 @@ import asyncio
 import base64
 from contextlib import AsyncExitStack
 import json
+import os
 from pathlib import Path
 
-from bound_server_fixture import LAYOUT, NAMED_VIEW
-from render_tool_declarations import open_stdio, stdio_parameters
+from bound_server_fixture import LAYOUT, METADATA_IDS, NAMED_VIEW
+from render_tool_declarations import ROOT, open_stdio, stdio_parameters
 
 
 CAPTURE_SIZE = 128
@@ -27,7 +28,7 @@ async def call(client, name, **arguments):
         assert result.structured_content == {"result": text}
     else:
         assert result.structured_content == value
-    assert value["status"] != "error", value
+    assert value.get("status") != "error", value
     return value
 
 
@@ -43,6 +44,28 @@ async def select_step(client, plan_id, loop):
     step = {"plan_id": plan_id, "loop_no": loop["loop_no"], "step_id": loop["next_step_id"]}
     await call(client, "plan_10-set_working", **step)
     return step
+
+
+async def assert_scripts(client, model, artifact, **routing):
+    user_data = {"reference": r"Z:\catalog\A.3dm", "nested": [{"object_id": "custom"}]}
+    for tool, field in (("script_01-run_project_python", "code"), ("script_02-run_rhino", "script")):
+        receipt = await client.call_tool(tool, {**routing, field: json.dumps(user_data)})
+        assert not receipt.is_error, receipt.content
+        body = json.loads(receipt.content[0].text)
+        assert body["result"] == user_data and body["completed"] is True
+        if field == "code":
+            assert Path(body["artifact_dir"]).as_posix() == artifact
+
+    saved = await client.call_tool("script_04-save_document", routing)
+    assert not saved.is_error, saved.content
+    assert json.loads(saved.content[0].text) == {"status": "success", "saved": True, "modified": False}
+    assert model.read_bytes() == b"saved once"
+
+    unclear = await client.call_tool("script_04-save_document", routing)
+    evidence = json.loads(unclear.content[0].text)
+    assert evidence["error_code"] == "save_result_unconfirmed"
+    assert evidence["saved"] is None and evidence["requires_reconciliation"] is True
+    assert model.read_bytes() == b"saved twice"
 
 
 async def save_capture(client, model, directory, step, root):
@@ -114,6 +137,23 @@ async def assert_project_page(client, models, step, folder):
     }
 
 
+async def assert_worksession(client, root, model_name, registered_names):
+    fixture = (root / model_name).with_suffix(".worksession.json")
+    paths = ("structure/link.3dm", "envelope/link.3dm")
+    fixture.write_text(json.dumps([{"file_path": str(root / path)} for path in paths]), encoding="utf-8")
+
+    result = await call(client, "context_04-get_project_info", option=["project"])
+    project = result["project"]
+    assert project["is_bound_document"] is True
+    assert project["files"] == [{"file_name": name, "description": None} for name in sorted(registered_names)]
+    assert project["worksession_files"] == [{"file_path": path} for path in paths]
+
+    fixture.write_text("null", encoding="utf-8")
+    incomplete = await call(client, "context_04-get_project_info", option=["project"])
+    assert incomplete["project"] == {**project, "worksession_files": None}
+    assert any(warning.startswith("worksession_files:") for warning in incomplete["warnings"])
+
+
 async def assert_document_catalogs(client):
     tool = "context_04-get_project_info"
     tree = {
@@ -157,7 +197,19 @@ def test_bound_workspace_isolation(tmp_path):
                 "database": ".almond/scene.sqlite3", "plan": None, "step": None,
                 "produced_location": {"plan_artifact_dir": None, "artifact_dir": None},
             }
-            entrance_step = await select_step(entrance, *await start_plan(entrance, models[0], folders[0]))
+            entrance_plan, loop = await start_plan(entrance, models[0], folders[0])
+            entrance_step = await select_step(entrance, entrance_plan, loop)
+            blocked_step = {**entrance_step, "step_id": loop["steps"][1]["step_id"]}
+            selection, start = await asyncio.gather(
+                courtyard.call_tool("plan_10-set_working", blocked_step),
+                entrance.call_tool("plan_12-update", {"request": {"target": "step", "status": "running", **blocked_step}}),
+            )
+            for reply in (selection, start):
+                error = json.loads(reply.content[0].text)
+                assert error["status"] == "error" and error["error_code"] == "step_predecessor_incomplete"
+                assert entrance_step["step_id"] in error["message"]
+            assert (await current_work(courtyard))["plan"] is None
+            assert (await current_work(entrance, include_ids=True))["step"]["id"] == entrance_step["step_id"]
             courtyard_plan, _ = await start_plan(courtyard, models[1], folders[1])
             assert (await current_work(courtyard))["step"] is None
             next_loop = await call(courtyard, "plan_03-execute_looping", plan_id=courtyard_plan)
@@ -165,11 +217,8 @@ def test_bound_workspace_isolation(tmp_path):
             await call(entrance, "plan_12-update", request={"target": "step", **entrance_step, **STEP_HANDOFF})
             await assert_document_catalogs(entrance)
             await assert_project_page(entrance, models, entrance_step, folders[0])
-            user_data = {"reference": r"Z:\catalog\A.3dm", "nested": [{"object_id": "custom"}]}
-            for tool, field in (("script_01-run_project_python", "code"), ("script_02-run_rhino", "script")):
-                receipt = await entrance.call_tool(tool, {field: json.dumps(user_data)})
-                assert not receipt.is_error, receipt.content
-                assert json.loads(receipt.content[0].text)["result"] == user_data
+            await assert_worksession(courtyard, tmp_path, models[1], models)
+            await assert_scripts(entrance, tmp_path / models[0], f".almond/produced/{folders[0]}/01")
             invalid = await entrance.call_tool("analysis_04-export_structural_report", {
                 "path": "rejected/report.md", "unknown_field": True,
             })
@@ -208,3 +257,102 @@ def test_bound_workspace_isolation(tmp_path):
             assert await current_work(entrance, include_ids=True) == {**original_work, "read_only": True}
 
     asyncio.run(run())
+
+
+def test_beyond_plan_step_handoff(tmp_path):
+    async def run():
+        params = stdio_parameters("beyond", tmp_path)
+        params.args[-2:] = [str(ROOT / "tests/integration/bound_server_fixture.py"), "--beyond"]
+        params.env["PYTHONPATH"] += os.pathsep + str(ROOT / "src/runtime/beyond/tests")
+        async with open_stdio(params) as (client, _):
+            connection = await call(client, "connect_02-session", host_id="disposable",
+                                    model_path=str(tmp_path / "model" / "disposable.3dm"))
+            routing = {"connection_id": connection["connection_id"]}
+            phase = await call(client, "plan_02-create", **routing, request={
+                "target": "phase", "name": "Review", "previous_id": "phase_future",
+            })
+            created = await call(client, "plan_02-create", **routing, request={
+                "target": "plan", "title": "Entrance", "goal": PLAN_GOAL, "phase_id": phase["phase"]["phase_id"],
+                "previous_id": "plan_future", "depends_on": ["plan_future"],
+            })
+            plan_id = created["plan"]["plan_id"]
+            loop = await call(client, "plan_03-execute_looping", **routing, plan_id=plan_id)
+            first, second = [s["step_id"] for s in loop["steps"][:2]]
+            await call(client, "plan_10-set_working", **routing, plan_id=plan_id, step_id=first)
+            blocked = await client.call_tool("plan_12-update", {**routing, "request": {
+                "target": "step", "plan_id": plan_id, "step_id": second, "status": "completed",
+            }})
+            error = json.loads(blocked.content[0].text)
+            assert error["status"] == "error" and error["error_code"] == "step_predecessor_incomplete"
+            assert first in error["message"]
+
+            await call(client, "plan_12-update", **routing, request={
+                "target": "step", "plan_id": plan_id, "step_id": first, "status": "completed", **STEP_HANDOFF,
+            })
+            next_step = await call(client, "plan_10-set_working", **routing, plan_id=plan_id, step_id=second)
+            assert next_step["previous_step"] == STEP_HANDOFF
+            await assert_scripts(client, tmp_path / "model/disposable.3dm", next_step["artifact_dir"], **routing)
+
+    asyncio.run(run())
+
+
+def test_terminal_reads_late_receipt(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "src/runtime/beyond/tests"))
+    from offline_rhino import Execution
+    from project import connection_paths, read_json
+
+    async def run():
+        model = tmp_path / "disposable.3dm"
+        params = stdio_parameters("terminal", tmp_path)
+        async with open_stdio(params) as (client, _):
+            locations = connection_paths(model, "A", "a" * 32)
+            # Simulate the CLI exiting before Rhino writes its completion receipt.
+            execution = Execution({**read_json(locations["ready_path"]), **locations}, publish=True)
+            args = {"request_id": execution.request_id}
+            pending = await call(client, "script_03-get_execution", **args)
+            assert pending["request_id"] == execution.request_id and pending["pending"]
+            assert not pending["completed"]
+
+            value = {"rows": [{"object_id": "user value", "label": r"Z:\한글\view"}]}
+            execution.finish(value)
+            result = await call(client, "script_03-get_execution", **args, include_diagnostics=True)
+            assert result["status"] == "executed" and result["completed"]
+            assert result["result"] == value
+            assert result["diagnostics"]["operation_id"] == execution.operation_id
+
+            (execution.directory / "result.json").write_bytes(b"0")
+            unreadable = await call(client, "script_03-get_execution", **args)
+            assert unreadable["request_id"] == execution.request_id and unreadable["completed"]
+            assert "result_display_error" in unreadable and "result" not in unreadable
+
+    asyncio.run(run())
+
+def test_partial_observations_and_camera(tmp_path):
+    async def check():
+        async with open_stdio(stdio_parameters("terminal", tmp_path)) as (client, _):
+            nested = await client.call_tool("inspect_01-analyze_nested_blocks", {
+                "mode": "resolve-block", "options": {"path": METADATA_IDS[:2]}, "include_ids": True,
+            })
+            assert not nested.is_error, nested.content
+            data = json.loads(nested.structured_content["result"])["data"]
+            assert data["id"] == METADATA_IDS[1] and data["definition_impact"] == {
+                "complete": False, "observed_occurrence_count": 1, "occurrence_count": None,
+            }
+
+            sheet = await client.call_tool("capture_02-inspection", {
+                "views": [{"direction": "current", "object_ids": []}, {"direction": "top", "object_ids": METADATA_IDS}],
+                "width": CAPTURE_SIZE, "height": CAPTURE_SIZE,
+            })
+            assert not sheet.is_error, sheet.content
+            body = sheet.structured_content
+            assert body["complete"] is False and body["tiles"][1]["error_code"] == "scope_filter_unverified"
+            image, = (item for item in sheet.content if item.type == "image")
+            assert (tmp_path / body["image_file"]["path"]).read_bytes() == base64.b64decode(image.data)
+
+            camera = await client.call_tool("capture_05-manipulate_view", {"operation": "zoom", "factor": 2})
+            assert camera.is_error
+            evidence = camera.structured_content
+            assert evidence["error_code"] == "view_manipulation_bridge_error"
+            assert evidence["mutation_applied"] is None and evidence["requires_reconciliation"] is True
+
+    asyncio.run(check())

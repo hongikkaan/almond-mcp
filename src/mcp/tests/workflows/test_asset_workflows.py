@@ -15,12 +15,12 @@ from fastmcp import Client, FastMCP
 from mcp.shared.exceptions import MCPError
 
 from almond_mcp import paths
-from almond_mcp.features.assets import drawing_assets
-from almond_mcp.features.assets.asset_repository import AssetRepository
-from almond_mcp.features.assets.drafting import audit_package
-from almond_mcp.features.assets.preparation import SCHEMA, prepare, sha
-from almond_mcp.features.assets.library_index import AssetLibraryIndexer
-from almond_mcp.features.assets.tools import register
+from almond_mcp.asset import drawing_assets
+from almond_mcp.asset.asset_repository import AssetRepository
+from almond_mcp.asset.drafting import audit_package
+from almond_mcp.asset.preparation import SCHEMA, prepare, sha
+from almond_mcp.asset.library_index import AssetLibraryIndexer
+from almond_mcp.asset.tools import register
 from almond_mcp.retrieval_store import AlmondStore
 from almond_mcp.startup import create_server
 
@@ -238,14 +238,38 @@ def linked_asset(tmp_path):
         return extract_fixture(dict(source_path=source_path, normalized_path=normalized_path,
                                     output_path=output_path))
 
-    def publish(operation):
+    def publish(operation, native_extract=extract):
         if operation == "refresh":
-            return drawing_assets.refresh_registered_asset(tmp_path, "chair", extract=extract)
+            return drawing_assets.refresh_registered_asset(tmp_path, "chair", extract=native_extract)
         return drawing_assets.register_prepared_3dm(tmp_path, source_3dm=str(reviewed), asset_id="chair",
             name="Chair", category="chairs", tags=[], description="", source_url="",
-            replace_existing=True, extract=extract)
+            replace_existing=True, extract=native_extract)
 
     return source, tmp_path / "manifest.json", publish
+
+
+@pytest.mark.parametrize(("first", "second"), [("register", "refresh"), ("refresh", "register")])
+def test_publications_share_lock(linked_asset, first, second):
+    source, manifest_path, publish = linked_asset
+    reviewed = source.with_name("reviewed.3dm")
+    previous = (source.read_bytes(), manifest_path.read_bytes(), reviewed.read_bytes())
+    overlaps = []
+
+    def overlap(source_path, normalized_path, output_path):
+        # The first native measurement is outstanding while a second request tries to publish.
+        with pytest.raises(OSError):
+            publish(second)
+        assert (source.read_bytes(), manifest_path.read_bytes(), reviewed.read_bytes()) == previous
+        overlaps.append(source_path)
+        return extract_fixture(dict(source_path=source_path, normalized_path=normalized_path,
+                                    output_path=output_path))
+
+    assert publish(first, overlap)["status"] == "executed"
+    assert len(overlaps) == 1
+    assert publish(second)["status"] == "executed"
+    asset, = json.loads(manifest_path.read_bytes())["assets"]
+    assert asset["sha256"] == sha(source)
+    assert reviewed.read_bytes() == previous[2]
 
 
 @pytest.mark.parametrize("tool", ["asset_03-refresh", "asset_04-register"])
@@ -404,17 +428,25 @@ def open_editor_handle(source):
     return os.fdopen(msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY), "wb")
 
 
-@pytest.mark.parametrize("phase", ["publication", "rollback"])
-def test_late_editor_write_retained(linked_asset, monkeypatch, phase):
-    source, manifest_path, publish = linked_asset
-    original = source.read_bytes()
-    replace, rename = os.replace, os.rename
-    with ExitStack() as handles:
-        def fail_manifest(old, new):
-            if Path(new) == manifest_path:
-                raise OSError("fixture manifest failure")
-            return replace(old, new)
+@pytest.fixture
+def fail_manifest(linked_asset):
+    _, manifest_path, _ = linked_asset
+    replace = os.replace
 
+    def fail(old, new):
+        if Path(new) == manifest_path:
+            raise OSError("fixture manifest failure")
+        return replace(old, new)
+
+    return fail
+
+
+@pytest.mark.parametrize("phase", ["publication", "rollback"])
+def test_late_editor_write_retained(linked_asset, monkeypatch, fail_manifest, phase):
+    source, _, publish = linked_asset
+    original = source.read_bytes()
+    rename = os.rename
+    with ExitStack() as handles:
         def open_before_rollback(old, new):
             nonlocal editor
             if Path(new).name == "held-rollback.3dm":
@@ -531,15 +563,9 @@ def test_edited_rollback_is_uncertain(linked_asset, monkeypatch):
     assert (revision / "previous-source.3dm").read_bytes() == b"fixture width 800"
 
 
-def test_manifest_failure_can_retry(linked_asset, monkeypatch):
+def test_manifest_failure_can_retry(linked_asset, monkeypatch, fail_manifest):
     source, manifest_path, publish = linked_asset
     original, original_manifest = source.read_bytes(), manifest_path.read_bytes()
-    replace = os.replace
-
-    def fail_manifest(old, new):
-        if Path(new) == manifest_path:
-            raise OSError("fixture manifest failure")
-        return replace(old, new)
 
     with monkeypatch.context() as patch:
         patch.setattr(os, "replace", fail_manifest)
@@ -1003,6 +1029,24 @@ def test_2d_and_diagram_placement_omit_floor(tmp_path, call_tool, tool, root_var
     assert request["type"] == ("place_diagram_asset" if library == "diagram_assets" else "place_drawing_asset")
     assert Path(request["file_path"]).resolve() == (root / "marker.svg").resolve()
     assert "floor" not in request and "floor" not in request["metadata"]
+
+
+def test_diagram_preflight_preserves_rejection(tmp_path, call_tool):
+    roots = {variable: tmp_path / name for variable, name in paths.LIBRARY_DIRS.items()}
+    root = roots["RHINO_MCP_DIAGRAM_ASSET_DIR"]
+    manifest(root, "diagram_assets", {"asset_id": "marker", "file": "marker.svg",
+                                     "dimensions_mm": {"width": 20, "depth": 1, "height": 30}})
+    source = root / "marker.svg"
+    source.write_bytes(b"<svg/>")
+    server = create_server(state_db=tmp_path / "project.sqlite3", library_dirs=roots,
+                           send=lambda *_args, **_kwargs: pytest.fail("Unexpected Rhino request")).mcp
+    source.unlink()
+
+    for asset_id, code in (("unknown", "asset_not_found"), ("marker", "asset_file_missing")):
+        response, rejected = call_tool(server, "diagram_03-place", asset_id=asset_id, space="ModelSpace")
+        assert response.is_error
+        assert rejected["error_code"] == code
+        assert rejected["mutation_state"] == "not_started" and rejected["mutation_applied"] is False
 
 
 def test_stale_placement_returns_refresh(tmp_path, call_tool):

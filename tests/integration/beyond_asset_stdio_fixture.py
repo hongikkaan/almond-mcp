@@ -10,7 +10,7 @@ import mcp_types as types
 import codex_host
 from render_tool_declarations import ROOT, open_stdio, stdio_parameters
 
-sys.path.insert(0, str(ROOT / "src/beyond/tests"))
+sys.path.insert(0, str(ROOT / "src/runtime/beyond/tests"))
 import offline_rhino
 
 

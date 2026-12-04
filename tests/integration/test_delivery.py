@@ -8,7 +8,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-VERIFIER = Path("src/rhp/tools/verify_runtime.py")
+VERIFIER = Path("src/bridge/tools/verify_runtime.py")
 
 
 def verify_runtime(root, *arguments):
@@ -26,7 +26,7 @@ def test_engine_digest_mismatch(tmp_path):
     verifier = tmp_path / VERIFIER
     verifier.parent.mkdir(parents=True)
     shutil.copyfile(ROOT / VERIFIER, verifier)
-    (tmp_path / "src/beyond").mkdir()
+    (tmp_path / "src/bridge/AlmondRhino").mkdir()
     bundle = tmp_path / "src/rhp/AlmondRhino/plugin-runtime"
     bundle.mkdir(parents=True)
     (bundle / "AlmondRhino.rhp").write_bytes(b"fixture plugin")

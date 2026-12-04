@@ -10,8 +10,9 @@ from uuid import UUID
 import pytest
 from fastmcp import FastMCP
 
-from almond_mcp.features.structure import structure_study
-from almond_mcp.features.structure.tools import register
+from almond_mcp.analysis import reports
+from almond_mcp.analysis import structure_study
+from almond_mcp.analysis.tools import register
 from almond_mcp.retrieval_store import AlmondStore
 
 
@@ -51,7 +52,9 @@ def test_panel_buckling_keeps_report_result():
 
 def analysis_server(database, bridge, **context):
     server = FastMCP("Analysis workflow")
-    register(server, SimpleNamespace(retrieval_store=AlmondStore(database), _send_and_receive=bridge, **context))
+    dependencies = SimpleNamespace(retrieval_store=AlmondStore(database), _send_and_receive=bridge, **context)
+    reports.register(server, dependencies)
+    register(server, dependencies)
     return server
 
 

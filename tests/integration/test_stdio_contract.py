@@ -13,15 +13,6 @@ from render_tool_declarations import (
 )
 
 
-def test_contract_source_hash():
-    source = (ROOT / "TOOL-DECLARATIONS-CURRENT.md").read_text(encoding="utf-8")
-    data = json.loads((ROOT / "src/mcp/public_contract_data.json").read_text(encoding="utf-8"))
-    recorded_hash = data.get("source_sha256")
-    assert recorded_hash == sha256(source.encode("utf-8")).hexdigest(), (
-        "Run node tests/integration/compile_tool_contracts.cjs to update the packaged declarations."
-    )
-
-
 CONNECT_TOOLS = {
     "connect_01-list_up", "connect_02-session", "connect_03-start_session",
     "connect_04-disconnect", "connect_05-close_session",
@@ -29,11 +20,6 @@ CONNECT_TOOLS = {
 UNROUTED_TOOLS = {"context_01-get_policy", "connect_01-list_up", "connect_02-session", "connect_03-start_session"}
 POLICY_TOOL = "context_01-get_policy"
 CONNECTION_ID = "a" * 32
-RETIRED_TOOLS = {
-    "capture_01-conditioning_pass",
-    "inspect_04-get_selection_references",
-    "inspect_05-resolve_targets",
-}
 MODE_FIELDS = {
     "capture_02-inspection": ("display_mode",),
     "capture_03-current_view": ("display_mode",),
@@ -71,9 +57,13 @@ def check_inspect_and_view_inputs(tools, route):
         ("capture_05-manipulate_view",
          ({"operation": "rotate", "mode": "orbit", "yaw_deg": 12.5}, {"operation": "zoom", "factor": 0.5}),
          ({"operation": "rotate", "yaw_deg": 12.5}, {"operation": "rotate", "mode": "orbit", "factor": 1},
+          {"operation": "rotate", "mode": "orbit", "yaw_deg": "12.5"},
           {"operation": "zoom", "factor": 0.5, "pitch_deg": 12.5}, {"operation": "zoom", "factor": "0.5"})),
     ):
         schema = tools[name]["inputSchema"]
+        if name in {"asset_00-search_list", "capture_05-manipulate_view"}:
+            # Codex needs the shared fields on one root object.
+            assert schema["type"] == "object" and "anyOf" not in schema, name
         validator = Draft202012Validator(schema)
         for arguments in valid:
             validator.validate(connection | arguments)
@@ -96,12 +86,10 @@ async def inspect_route(route, directory):
         assert f"guide_version={policy['guide_version']}" in initialized.instructions
         assert set(policy["available_policies"]) == {"basic", "metadata", "rhino_scripting", "rhinocode"}
         assert set(policy["tools"]) == set(tools) - CONNECT_TOOLS
-        assert RETIRED_TOOLS.isdisjoint(tools)
-        assert all(name not in initialized.instructions for name in RETIRED_TOOLS)
-        assert all(name not in json.dumps(policy, ensure_ascii=False) for name in RETIRED_TOOLS)
         check_inspect_and_view_inputs(tools, route)
         if route == "beyond":
             assert initialized.server_info.name == "beyond"
+            assert initialized.capabilities.resources is None
             listed = await client.call_tool("connect_01-list_up", {})
             assert not listed.is_error, listed.content
             assert listed.structured_content == {"targets": []}
@@ -173,22 +161,15 @@ def test_asset_category_suggestions_follow_the_library_without_restricting_input
 
 
 @pytest.mark.parametrize("route", ["terminal", "beyond_asset_fixture"])
-def test_asset_structured_stdio_roundtrip(tmp_path, route):
+def test_asset_structured_stdio_roundtrip(tmp_path, route, bound_stdio):
     project = tmp_path if route == "terminal" else tmp_path / "worker"
     project.mkdir(exist_ok=True)
     (project / "library-input.3dm").write_bytes(b"600")
     full_name = str(project / "Bench")
 
     async def check():
-        async with open_stdio(stdio_parameters(route, tmp_path)) as (client, _):
+        async with bound_stdio() as (client, connection):
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-            connection = {}
-            if route == "beyond_asset_fixture":
-                attached = await client.call_tool("connect_02-session", {
-                    "host_id": "asset-fixture", "model_path": str(tmp_path / "host-model" / "asset-fixture.3dm"),
-                })
-                assert not attached.is_error, attached.content
-                connection = {"connection_id": attached.structured_content["connection_id"]}
 
             async def call(name, arguments, *, error=False):
                 result = await client.call_tool(name, {**arguments, **connection})

@@ -5,8 +5,8 @@ from uuid import UUID
 import pytest
 from fastmcp import FastMCP
 
-from almond_mcp.features.components import tools as component_tools
-from almond_mcp.features.context import tools
+from almond_mcp.intersect import tools as intersect_tools
+from almond_mcp.inspect import tools
 
 
 MATCH = str(UUID(int=1))
@@ -113,7 +113,7 @@ def test_intersection_review_preserves_legacy_metadata(tmp_path, monkeypatch, ca
         return json.dumps({"status": "success", "filtered_out": True})
 
     server = FastMCP("Metadata review")
-    component_tools.register(server, SimpleNamespace(_send_and_receive=bridge))
+    intersect_tools.register(server, SimpleNamespace(_send_and_receive=bridge))
     result, evidence = call_tool(server, "intersect_02-resolve", object_ids=ids,
                                  user_text=text, user_dictionary=dictionary)
     assert not result.is_error and evidence["state"] == "completed"

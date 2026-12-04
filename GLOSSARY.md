@@ -59,6 +59,18 @@ _Avoid_: 자산 배치 대장의 Instance
 Rhino에서 건축 모델·도면·자산을 다루는 전체 작업 환경. RhinoTerminal의 문서 전용 MCP 서버도 이 이름을 사용한다.
 _Avoid_: 전체 환경을 뜻하는 beyond
 
+**Almond의 MCP 기능**
+
+**Plan**의 **Step** 선택, 도면 생성, 자산 배치처럼 Almond에서 도구로 제공하는 작업과 그 결과를 정하는 규칙.
+
+**Almond 런타임**
+
+**RhinoTerminal 연결**과 **Codex 직접 연결 (beyond)** 등에서 사용할 문서를 정하고 작업 세션을 시작·유지·종료하는 부분.
+
+**Almond 브릿지**
+
+연결된 Rhino 문서를 확인하고, 그 문서에서 요청받은 기능을 실행하도록 이어 주는 공통 부분. 문서 변경을 Rhino의 실행 취소 기록으로 묶는 기능을 포함한다.
+
 **beyond**:
 외부 Codex에서 Almond에 직접 연결할 때 사용하는 MCP 연결기의 이름.
 _Avoid_: 전체 Almond 환경의 이름
