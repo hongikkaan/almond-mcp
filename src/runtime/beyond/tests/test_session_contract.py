@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import codex_host
+import offline_rhino
 from codex_host import SessionAdapter
 from offline_rhino import (
     ATTACH, CATALOG, CLOSE, DETACH, LIST, OBSERVE, RECOVER, START, OfflineRhino, broker_for, rejected, value,
@@ -163,6 +164,40 @@ def test_invalid_local_input_never_opens_broker(monkeypatch, tmp_path):
     assert "host_id" in disallowed and adapter.broker is None
     private_flag = asyncio.run(rejected(adapter, RECOVER, connection_id="a" * 32, _initial_result=True))
     assert "_initial_result" in private_flag and adapter.broker is None
+
+
+def test_material_inputs_validate_before_dispatch(monkeypatch, tmp_path):
+    name = "model_01-assign_material"
+    catalog = {"tools": [*CATALOG["tools"], {"name": name, "inputSchema": {"type": "object"}}]}
+    monkeypatch.setattr(offline_rhino, "CATALOG", catalog)
+    monkeypatch.setattr(codex_host, "read_hosts", lambda _: [])
+
+    async def scenario():
+        target = OfflineRhino(tmp_path / "model", "structure", pid=2999952)
+        data = tmp_path / "host"
+        async with broker_for(data, [target]) as broker:
+            adapter = SessionAdapter(catalog, data=data, broker_factory=lambda *_args, **_kwargs: broker)
+            connection = await value(adapter, ATTACH, **target.attach_args)
+            arguments = {
+                "connection_id": connection["connection_id"], "guids": [str(UUID(int=1))],
+                "material_id": "wood-oak", "floor": ["2F", "3F"],
+            }
+            for fields in ({}, {"structural_role": "joist"}, {"structural_role": "bespoke-member"},
+                           {"structural_role": "column", "floor": ["2F", 3]}):
+                reply = await adapter.call(name, arguments | fields)
+                assert not target.begin_received.is_set()
+                assert reply.is_error
+                assert json.loads(reply.structured_content["result"])["error_code"] == "invalid_arguments"
+
+            async def echo(tool, forwarded):
+                assert tool == name
+                return forwarded
+
+            adapter.broker = SimpleNamespace(call=echo)
+            valid = arguments | {"structural_role": "column"}
+            assert await adapter.call(name, valid) == valid
+
+    asyncio.run(asyncio.wait_for(scenario(), 10))
 
 
 def test_integration_probe_uses_exact_advertisement(monkeypatch, tmp_path):

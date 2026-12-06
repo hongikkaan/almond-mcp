@@ -335,7 +335,12 @@ declare const tools: {
     viewport?: Record<string, unknown> | null;
     viewports?: Array<Record<string, unknown>> | null;
     editor?: { mode?: string; target?: unknown; stable?: boolean; warnings?: string[]; evidence?: Record<string, unknown> };
-    display_modes?: Array<{ id?: string; name?: string }> | null;
+    display_modes?: Array<{
+      // 내장 모드의 기본값 기준 용도와 읽을 수 있는 현재 표시 설정. 사용자 정의 모드는 관측된 설정만 안내.
+      description: string;
+      id?: string;
+      name?: string;
+    }> | null;
     error_code?: string;
     layer_tree?: string | null;
     layouts?: Array<{

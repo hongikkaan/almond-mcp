@@ -65,33 +65,82 @@ def test_step_history_and_pause(tmp_path, call_tool):
     assert previous["read_only"] and previous["step"]["output_refs"] == []
 
 
-def test_phase_edit_is_atomic(tmp_path, call_tool):
+def test_plan_file_edit_is_atomic(tmp_path, call_tool):
     database = tmp_path / "project.sqlite3"
     catalog = AlmondStore(database)
     for name in ("Existing.3dm", "Proposed.3dm", "Unrelated.3dm"):
         catalog.upsert_project_file(name)
     server = planning_server(database)
     _, created = call_tool(server, CREATE, request={
-        "target": "phase", "name": "Survey", "description": "Record existing circulation",
+        "target": "plan", "title": "Survey", "goal": "Record existing circulation",
         "file_name": ["Proposed.3dm", "Existing.3dm"],
     })
-    phase = {"target": "phase", "phase_id": created["phase"]["phase_id"]}
+    assert created["status"] == "success", created
+    plan = {"target": "plan", "plan_id": created["plan"]["plan_id"]}
 
     _, rejected = call_tool(server, UPDATE, request={
-        **phase, "name": "Rejected name", "file_name": ["Unrelated.3dm", "Missing.3dm"],
+        **plan, "title": "Rejected title", "file_name": ["Unrelated.3dm", "Missing.3dm"],
     })
     assert rejected["status"] == "error"
     assert "Missing.3dm" in rejected["message"]
-    _, saved = call_tool(planning_server(database), GET, request={**phase, "include_details": True})
-    assert saved["phase_id"] == phase["phase_id"]
+    _, saved = call_tool(planning_server(database), GET, request={**plan, "include_details": True})
+    assert saved["plan_id"] == plan["plan_id"]
     assert saved["name"] == "Survey"
-    assert saved["phase"]["file_name"] == ["Proposed.3dm", "Existing.3dm"]
+    assert saved["revision"] == created["plan"]["revision"]
+    assert saved["file_name"] == ["Proposed.3dm", "Existing.3dm"]
+    _, listed = call_tool(server, LIST, request={"target": "plan"})
+    row, = listed["plans"]
+    assert row["file_name"] == saved["file_name"]
+    assert len(AlmondStore(database).list_project_files()["files"]) == 3
+
+
+def test_plan_file_replacement_and_history(tmp_path, call_tool):
+    database = tmp_path / "project.sqlite3"
+    catalog = AlmondStore(database)
+    catalog.upsert_project_file("Site.3dm")
+    server = planning_server(database)
+    _, created = call_tool(server, CREATE, request={
+        "target": "plan", "title": "Survey", "goal": "Review the site",
+    })
+    plan = {"target": "plan", "plan_id": created["plan"]["plan_id"]}
+    _, empty = call_tool(server, GET, request=plan)
+    assert empty["file_name"] == []
+
+    _, linked = call_tool(server, UPDATE, request={
+        **plan, "file_name": ["Site.3dm"], "artifact_refs": ["survey.pdf"],
+    })
+    _, renamed = call_tool(server, UPDATE, request={**plan, "title": "Site survey"})
+    _, unchanged = call_tool(server, UPDATE, request={**plan, "file_name": None})
+    assert unchanged["status"] == "no_change" and unchanged["plan"]["revision"] == renamed["plan"]["revision"]
+    _, preserved = call_tool(server, GET, request=plan)
+    assert preserved["file_name"] == ["Site.3dm"]
+
+    _, cleared = call_tool(server, UPDATE, request={**plan, "file_name": []})
+    assert cleared["plan"]["revision"] == renamed["plan"]["revision"] + 1
+    reopened = planning_server(database)
+    _, current = call_tool(reopened, GET, request={**plan, "include_details": True})
+    _, previous = call_tool(reopened, GET, request={**plan, "revision": linked["plan"]["revision"]})
+    assert current["file_name"] == [] and current["plan"]["artifact_refs"] == ["survey.pdf"]
+    assert previous["read_only"] and previous["file_name"] == ["Site.3dm"]
+
+
+def test_phase_rejects_project_files(tmp_path, call_tool):
+    server = planning_server(tmp_path / "project.sqlite3")
+    phase = {"target": "phase", "name": "Survey", "description": "Review the site"}
+    response, rejected = call_tool(server, CREATE, request={**phase, "file_name": []})
+    assert response.is_error and rejected["error_code"] == "invalid_arguments"
+
+    _, created = call_tool(server, CREATE, request=phase)
+    query = {"target": "phase", "phase_id": created["phase"]["phase_id"]}
+    response, rejected = call_tool(server, UPDATE, request={**query, "name": "Rejected", "file_name": None})
+    assert response.is_error and rejected["error_code"] == "invalid_arguments"
+
+    _, current = call_tool(server, GET, request={**query, "include_details": True})
     _, listed = call_tool(server, LIST, request={"target": "phase", "field_groups": ["description", "scope", "audit"]})
     row, = listed["phases"]
-    assert row["description"] == "Record existing circulation"
-    assert row["file_name"] == saved["phase"]["file_name"]
-    assert row["created_at"] and row["updated_at"]
-    assert len(AlmondStore(database).list_project_files()["files"]) == 3
+    assert current["name"] == row["name"] == "Survey"
+    assert row["description"] == phase["description"] and row["created_at"] and row["updated_at"]
+    assert "file_name" not in current and "file_name" not in current["phase"] and "file_name" not in row
 
 
 def test_saved_plan_holon_lookup(tmp_path, monkeypatch, call_tool):
@@ -175,6 +224,7 @@ def test_lost_step_cleanup_reply(tmp_path, monkeypatch, call_tool):
         **step, "status": "completed", "takeaways": "Keep the clear path at the entrance",
     })
 
+    assert "next_step_guide" not in result
     assert result["cleanup_state"] == "unknown" and result["requires_reconciliation"]
     assert result["changed"]
     reopened = planning_server(database, _send_and_receive=bridge)
@@ -230,3 +280,21 @@ def test_completion_db_failure_preserves_step(tmp_path, monkeypatch, call_tool):
     assert error["cleanup_state"] == "not_started" and not error["changed"] and not sent
     reopened = planning_server(database)
     assert call_tool(reopened, GET, request={**step, "include_details": True})[1] == before
+
+
+def test_completion_guide_requires_a_plan_status_transition(tmp_path, call_tool):
+    server = planning_server(tmp_path / "project.sqlite3")
+    plan, _ = create_step(call_tool, server)
+
+    _, rejected = call_tool(server, UPDATE, request={
+        **plan, "status": "completed", "expected_revision": 999,
+    })
+    assert rejected["status"] == "error" and "next_step_guide" not in rejected
+
+    _, done = call_tool(server, UPDATE, request={**plan, "status": "completed"})
+    assert done["plan"]["status"] == "completed"
+    assert "Named View" in done["next_step_guide"] and "PDF" in done["next_step_guide"]
+
+    for changes in ({"status": "completed"}, {"title": "Already complete"}, {"status": "running"}):
+        _, result = call_tool(server, UPDATE, request={**plan, **changes})
+        assert "next_step_guide" not in result

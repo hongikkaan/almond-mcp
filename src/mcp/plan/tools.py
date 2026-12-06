@@ -30,11 +30,11 @@ def register(mcp, context):
         try:
             store = context.retrieval_store
             if request.target == "phase":
-                phase = store.create_phase(request.name, request.description, request.file_name,
-                    request.status, request.depends_on, request.previous_id)
+                phase = store.create_phase(request.name, description=request.description,
+                    status=request.status, depends_on=request.depends_on, previous_id=request.previous_id)
                 return json.dumps({"status": "success", "phase": compact_ack(phase, PHASE_ACK_FIELDS)})
             plan = store.create_plan(goal=request.goal, title=request.title, scope=request.scope,
-                phase_id=request.phase_id, scene_ids=request.scene_ids,
+                phase_id=request.phase_id, file_name=request.file_name, scene_ids=request.scene_ids,
                 component_ids=request.holon_ids, depends_on=request.depends_on,
                 previous_id=request.previous_id, parent_plan=request.parent_plan, child_plan=request.child_plan)
             return json.dumps({"status": "success", "plan": compact_ack(plan, PLAN_ACK_FIELDS)})
@@ -98,14 +98,14 @@ def register(mcp, context):
         try:
             store = context.retrieval_store
             if request.target == "phase":
-                return json.dumps(update_ack(store.edit_phase(request.phase_id, request.name,
-                    request.description, request.file_name, request.status,
-                    request.depends_on, request.previous_id), "phase"))
+                return json.dumps(update_ack(store.edit_phase(request.phase_id, name=request.name,
+                    description=request.description, status=request.status, depends_on=request.depends_on,
+                    previous_id=request.previous_id), "phase"))
             if request.target == "step":
                 result = update_step(store, request, getattr(context, "_send_and_receive", None))
                 return json.dumps(result, ensure_ascii=False)
             return json.dumps(update_ack(store.edit_plan(request.plan_id,
-                goal=request.goal, phase_id=request.phase_id, scene_ids=request.scene_ids,
+                goal=request.goal, phase_id=request.phase_id, file_name=request.file_name, scene_ids=request.scene_ids,
                 component_ids=request.holon_ids, expected_revision=request.expected_revision,
                 depends_on=request.depends_on, status=request.status, artifact_refs=request.artifact_refs,
                 title=request.title, previous_id=request.previous_id, parent_plan=request.parent_plan,

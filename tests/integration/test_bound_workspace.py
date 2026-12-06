@@ -70,6 +70,8 @@ async def assert_scripts(client, model, artifact, **routing):
 
 async def save_capture(client, model, directory, step, root):
     view = await call(client, "inspect_03-get_document_context", sections=["display_modes"])
+    # This fixture imitates an older Bridge that only supplies a mode identity.
+    assert "대표 뷰" in view["display_modes"][0]["description"]
     result = await client.call_tool("capture_04-defined_view", {
         "target_kind": "named_view", "target": "Entrance", "scale_percent": FULL_SCALE, "expected_model_path": model,
         "display_mode": view["display_modes"][0]["id"], "include_usage": True,

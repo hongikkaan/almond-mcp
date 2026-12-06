@@ -18,7 +18,7 @@ def test_feature_declaration_sources(tmp_path):
     sources = subprocess.check_output([
         "git", "ls-files", "--cached", "--others", "--exclude-standard",
         "src/**/*.py", "src/**/tool-declarations.md", "src/mcp/tool-types.ts", "src/runtime/beyond/connection_id.schema.json",
-        "tests/integration/tool_registration.py",
+        "tests/integration/tool_registration.py", "src/mcp/profiles/construction_system/manifest.json",
     ], cwd=ROOT, text=True).splitlines()
     for relative in [*sources, COMPILER]:
         if not (ROOT / relative).is_file():

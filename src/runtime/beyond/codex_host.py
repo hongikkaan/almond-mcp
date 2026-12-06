@@ -48,6 +48,7 @@ MANAGEMENT_TOOLS = {
 }
 POLICY_TOOL = "context_01-get_policy"
 CHANGE_HOLON_MEMBERSHIP = "scene_14-change_holon_membership"
+ASSIGN_MATERIAL = "model_01-assign_material"
 MISSING_CONNECTION = "connection_id가 지정되지 않았습니다"
 UNKNOWN_CONNECTION = "이 connection_id의 활성 연결이 없습니다. 대상 문서에 다시 연결하세요."
 
@@ -764,9 +765,9 @@ class SessionAdapter:
     def __init__(self, catalog, data=DATA, *, broker_factory=Broker):
         self.catalog, self.data, self.broker_factory = catalog, data, broker_factory
         self.tools = exposed_tools(catalog, mode_ids=common_mode_ids(read_hosts(data)))
-        self.local_inputs = {
+        self.input_validators = {
             tool.name: Draft202012Validator(tool.input_schema) for tool in self.tools
-            if tool.name in (POLICY_TOOL, GET_EXECUTION) or tool.name in MANAGEMENT_TOOLS
+            if tool.name in (POLICY_TOOL, GET_EXECUTION, ASSIGN_MATERIAL) or tool.name in MANAGEMENT_TOOLS
         }
         self.broker = None
 
@@ -791,11 +792,17 @@ class SessionAdapter:
             if name in ASSET_TOOLS:
                 return asset_error(name, MISSING_CONNECTION, code="invalid_arguments")
             return error_result(MISSING_CONNECTION)
-        validator = self.local_inputs.get(name)
+        validator = self.input_validators.get(name)
         if validator is not None:
             failure = next(validator.iter_errors(arguments), None)
             if failure is not None:
-                return error_result(f"{failure.json_path}: {failure.message}")
+                message = f"{failure.json_path}: {failure.message}"
+                if name == ASSIGN_MATERIAL:
+                    response = json_result({"status": "error", "error_code": "invalid_arguments", "message": message},
+                                           name, wrapped=True)
+                    response.is_error = True
+                    return response
+                return error_result(message)
         if name == POLICY_TOOL:
             try:
                 return json_result(read_policy(**arguments), name)

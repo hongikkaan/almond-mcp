@@ -45,7 +45,7 @@ declare const tools: {
       file_name: string | null;
       file_path: string | null;
       is_bound_document: boolean;
-      // Phase·Scene에서 참조하는 프로젝트 등록 파일.
+      // Plan·Scene에서 참조하는 프로젝트 등록 파일.
       files: Array<{ file_name: string; description: string | null }>;
       files_page: { total: Integer; offset: Integer };
       // 현재 Rhino에 첨부한 파일. []는 첨부 없음, null은 조회 실패.

@@ -2,8 +2,8 @@
 
 beyond와 RhinoTerminal의 `tools/list`에서 읽은 설명과 입출력 스키마다. 공통 값은 한 번만 표시한다. 각 해시는 도구를 이름순으로 정렬하고 객체 키를 정렬한 뒤, 공백과 유니코드 이스케이프 없이 UTF-8 JSON으로 직렬화한 전체 배열에서 계산한다.
 
-- beyond 도구 72개, 선언 SHA-256 `f55a1a784b6ce66cf2802360420102e1ddc782a7c0e3082488fa8dce92c130c2`
-- RhinoTerminal 도구 67개, 선언 SHA-256 `d37267bfac79c80e6d22c8d8009c1c2f096d226c2b7059cc42fae548b72e0e63`
+- beyond 도구 72개, 선언 SHA-256 `53cff1c103b4dbe15d755d7bcc4286134c8f2bb1cfbbe2ffbfc2d1baf5eff0f1`
+- RhinoTerminal 도구 67개, 선언 SHA-256 `953ec1cca2914b4c12b26c4075a6a823102d7437857d4a5cf89590f8967c322b`
 
 ### 1. analysis_01-list_design_codes
 
@@ -6506,7 +6506,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
               ]
             },
             "files": {
-              "description": "Phase·Scene에서 참조하는 프로젝트 등록 파일.",
+              "description": "Plan·Scene에서 참조하는 프로젝트 등록 파일.",
               "items": {
                 "properties": {
                   "description": {
@@ -6967,7 +6967,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
           ]
         },
         "files": {
-          "description": "Phase·Scene에서 참조하는 프로젝트 등록 파일.",
+          "description": "Plan·Scene에서 참조하는 프로젝트 등록 파일.",
           "items": {
             "properties": {
               "description": {
@@ -13465,6 +13465,10 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
               {
                 "items": {
                   "properties": {
+                    "description": {
+                      "description": "내장 모드의 기본값 기준 용도와 읽을 수 있는 현재 표시 설정. 사용자 정의 모드는 관측된 설정만 안내.",
+                      "type": "string"
+                    },
                     "id": {
                       "type": "string"
                     },
@@ -13472,6 +13476,9 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
                       "type": "string"
                     }
                   },
+                  "required": [
+                    "description"
+                  ],
                   "type": "object"
                 },
                 "type": "array"
@@ -14843,7 +14850,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
 **beyond · RhinoTerminal**
 
 ```txt
-층·구조 역할·재료 ID를 기록하고 재료를 ByLayer로 적용한다. applied_guids는 처리 성공, changed_guids는 실제 변경 대상이다.
+층·구조 역할·재료 ID를 기록하고 재료는 ByLayer, 지정 객체의 표시색은 ByMaterial로 설정한다. 직접 지정한 표시색도 교체한다. 블록 인스턴스의 실제 표시는 정의 멤버의 속성에 따라 달라진다. 출력색 설정은 유지되며 ByDisplay 출력은 새 표시색을 따른다. applied_guids는 처리 성공, changed_guids는 실제 변경 대상이다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -14869,16 +14876,26 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
       "type": "string"
     },
     "construction_detail": {
-      "description": "생략 시 기존 값을 유지하고 키가 없으면 빈값을 기록. \"\"를 입력하면 기존 설명을 비움.",
+      "description": "research_01-get_construction_guidance tool에 field_groups: [\"rules\"]를 요청하고 선택한 구법 행의 systems[].construction_detail(라이브러리 등록명)을 그대로 전달. 생략 시 기존 값 유지, 키가 없으면 빈값 생성. \"\"는 기존 상세 설명을 비움.",
       "type": "string"
     },
     "construction_system": {
-      "description": "research_01-get_construction_guidance tool의 system_id를 User Text에 기록하고 같은 도구의 system_id로 역조회. 생략 또는 \"\"는 기존 상태 보존.",
+      "description": "research_01-get_construction_guidance tool에서 선택한 같은 행의 systems[].system_id(라이브러리 ID)를 전달. 기록된 ID로 같은 도구에서 역조회. 생략 또는 \"\"는 기존 상태 보존.",
       "type": "string"
     },
     "floor": {
-      "description": "객체 속성 UserDictionary의 Floor. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.",
-      "type": "string"
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "객체 속성 UserDictionary의 Floor. 문자열 또는 층 이름 배열을 기록. \"\"와 []는 기존 값을 보존하고 키가 없으면 빈 문자열을 기록."
     },
     "guids": {
       "description": "현재 Rhino 객체 GUID",
@@ -14892,8 +14909,26 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
       "type": "string"
     },
     "structural_role": {
-      "description": "객체 속성 User Text의 부재 역할. 선택한 구법의 elements[].role을 우선 참고하되 다른 값도 허용. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.",
-      "type": "string"
+      "anyOf": [
+        {
+          "enum": [
+            "column",
+            "beam",
+            "frame",
+            "support",
+            "floor",
+            "wall",
+            "roof",
+            "foundation"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "",
+          "type": "string"
+        }
+      ],
+      "description": "객체 속성 User Text의 부재 역할. 구법 분류와 column, beam, frame, support 중 선택. \"\"는 기존 값을 보존하고 키가 없으면 빈값을 기록."
     }
   },
   "required": [
@@ -14926,16 +14961,26 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
       "type": "string"
     },
     "construction_detail": {
-      "description": "생략 시 기존 값을 유지하고 키가 없으면 빈값을 기록. \"\"를 입력하면 기존 설명을 비움.",
+      "description": "research_01-get_construction_guidance tool에 field_groups: [\"rules\"]를 요청하고 선택한 구법 행의 systems[].construction_detail(라이브러리 등록명)을 그대로 전달. 생략 시 기존 값 유지, 키가 없으면 빈값 생성. \"\"는 기존 상세 설명을 비움.",
       "type": "string"
     },
     "construction_system": {
-      "description": "research_01-get_construction_guidance tool의 system_id를 User Text에 기록하고 같은 도구의 system_id로 역조회. 생략 또는 \"\"는 기존 상태 보존.",
+      "description": "research_01-get_construction_guidance tool에서 선택한 같은 행의 systems[].system_id(라이브러리 ID)를 전달. 기록된 ID로 같은 도구에서 역조회. 생략 또는 \"\"는 기존 상태 보존.",
       "type": "string"
     },
     "floor": {
-      "description": "객체 속성 UserDictionary의 Floor. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.",
-      "type": "string"
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      ],
+      "description": "객체 속성 UserDictionary의 Floor. 문자열 또는 층 이름 배열을 기록. \"\"와 []는 기존 값을 보존하고 키가 없으면 빈 문자열을 기록."
     },
     "guids": {
       "description": "현재 Rhino 객체 GUID",
@@ -14949,8 +14994,26 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
       "type": "string"
     },
     "structural_role": {
-      "description": "객체 속성 User Text의 부재 역할. 선택한 구법의 elements[].role을 우선 참고하되 다른 값도 허용. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.",
-      "type": "string"
+      "anyOf": [
+        {
+          "enum": [
+            "column",
+            "beam",
+            "frame",
+            "support",
+            "floor",
+            "wall",
+            "roof",
+            "foundation"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "",
+          "type": "string"
+        }
+      ],
+      "description": "객체 속성 User Text의 부재 역할. 구법 분류와 column, beam, frame, support 중 선택. \"\"는 기존 값을 보존하고 키가 없으면 빈값을 기록."
     }
   },
   "required": [
@@ -15003,7 +15066,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
             "type": "string"
           },
           "layer_changed_guids": {
-            "description": "실제로 다른 레이어로 옮긴 객체 GUID. 같은 레이어에서 ByLayer만 복구했으면 제외.",
+            "description": "실제로 다른 레이어로 옮긴 객체 GUID. 같은 레이어에서 재료·표시색만 바꾼 객체는 제외.",
             "items": {
               "type": "string"
             },
@@ -15312,6 +15375,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
 
 ```txt
 라이브러리에서 이름·ID·설명·태그나 분류로 재료를 검색한다. material_id는 model_01-assign_material tool에 전달한다.
+조회 결과에는 활성 재질 라이브러리에 재질을 추가하고 새 연결에서 확인하는 안내가 포함된다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -15482,6 +15546,10 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
           "message": {
             "type": "string"
           },
+          "next_step_guide": {
+            "description": "조회 건수에 관계없이 활성 manifest 경로, 파일이 없을 때의 생성 방법, 필수 값 및 새 연결에서의 확인 절차를 안내한다.",
+            "type": "string"
+          },
           "total": {
             "type": "integer"
           }
@@ -15543,13 +15611,6 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
             },
             "description": {
               "type": "string"
-            },
-            "file_name": {
-              "description": "context_04-get_project_info tool의 `project.files`에 등록된 파일명.",
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
             },
             "name": {
               "description": "공백만 있는 이름은 거부.",
@@ -15620,6 +15681,13 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
                 }
               ],
               "description": "결과나 결정에 의존하는 관련 Plan. 같은 종류의 ID 형식만 검사. 대상 존재·순환·작업 순서는 확인하거나 강제하지 않음."
+            },
+            "file_name": {
+              "description": "context_04-get_project_info tool의 `project.files`에 등록된 파일명 배열. 입력 순서를 유지하며 생략하면 연결 없이 시작.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "goal": {
               "description": "공백만 있는 목표는 거부.",
@@ -15741,13 +15809,6 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
             "description": {
               "type": "string"
             },
-            "file_name": {
-              "description": "context_04-get_project_info tool의 `project.files`에 등록된 파일명.",
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
             "name": {
               "description": "공백만 있는 이름은 거부.",
               "type": "string"
@@ -15817,6 +15878,13 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
                 }
               ],
               "description": "결과나 결정에 의존하는 관련 Plan. 같은 종류의 ID 형식만 검사. 대상 존재·순환·작업 순서는 확인하거나 강제하지 않음."
+            },
+            "file_name": {
+              "description": "context_04-get_project_info tool의 `project.files`에 등록된 파일명 배열. 입력 순서를 유지하며 생략하면 연결 없이 시작.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             },
             "goal": {
               "description": "공백만 있는 목표는 거부.",
@@ -15972,7 +16040,7 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
 **beyond · RhinoTerminal**
 
 ```txt
-새 회차를 시작하거나 resume으로 최신 회차를 재개한다. plan_10-set_working tool의 step_id에 next_step_id를 전달해 Step을 선택한다.
+새 회차를 시작하거나 resume으로 최신 회차를 재개한다. 호출 전에 저장된 Plan Goal과 최신 사용자 피드백을 대조한다. 피드백이 목표·범위·확정안을 바꾸면 Plan Goal부터 갱신하고, 단순 수정 피드백이면 Goal은 유지한다. plan_10-set_working tool의 step_id에 next_step_id를 전달해 Step을 선택한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -16547,6 +16615,13 @@ Plan·Step 조회에 `revision`을 지정하면 현재 번호여도 읽기 전�
           "error_code": {
             "type": "string"
           },
+          "file_name": {
+            "description": "Plan의 순서 있는 프로젝트 파일명. 기록에 없는 과거 리비전에서는 생략.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "loop_no": {
             "description": "0은 회차 시작 전 기록.",
             "type": "integer"
@@ -16568,7 +16643,8 @@ Plan·Step 조회에 `revision`을 지정하면 현재 번호여도 읽기 전�
               "description": {
                 "type": "string"
               },
-              "file_name": {
+              "legacy_file_candidates": {
+                "description": "이관 전에 Phase에 연결된 파일 후보. Plan의 작업 내용을 확인한 뒤 plan_12-update tool로 필요한 파일을 지정.",
                 "items": {
                   "type": "string"
                 },
@@ -17049,7 +17125,7 @@ Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset`
                   "type": "null"
                 }
               ],
-              "description": "`description`은 설명, `scope`는 연결 파일, `audit`는 생성·수정 시각, `all`은 전체. 생략하거나 비우면 요약 반환."
+              "description": "`description`은 설명, `audit`는 생성·수정 시각, `all`은 전체. 기존 `scope`는 추가 필드 없이 허용. 생략하거나 비우면 요약 반환."
             },
             "limit": {
               "default": 50,
@@ -17194,7 +17270,7 @@ Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset`
                   "type": "null"
                 }
               ],
-              "description": "`description`은 설명, `scope`는 연결 파일, `audit`는 생성·수정 시각, `all`은 전체. 생략하거나 비우면 요약 반환."
+              "description": "`description`은 설명, `audit`는 생성·수정 시각, `all`은 전체. 기존 `scope`는 추가 필드 없이 허용. 생략하거나 비우면 요약 반환."
             },
             "limit": {
               "default": 50,
@@ -17353,13 +17429,6 @@ Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset`
                   "description": "`description` 또는 `all` 그룹에서 반환.",
                   "type": "string"
                 },
-                "file_name": {
-                  "description": "`scope` 또는 `all` 그룹에서 반환하는 Rhino 파일명.",
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
                 "name": {
                   "type": "string"
                 },
@@ -17396,6 +17465,13 @@ Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset`
           "plans": {
             "items": {
               "properties": {
+                "file_name": {
+                  "description": "Plan의 순서 있는 프로젝트 파일명.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "loop_no": {
                   "type": "integer"
                 },
@@ -17592,6 +17668,8 @@ Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset`
 
 ```txt
 현재 연결의 산출물 작업 대상으로 Plan과 선택적인 Step 지정. 작업 실행과 Plan·Step 상태 변경은 별도.
+
+Step을 시작하기 전에 plan_03-execute_looping tool에서 반환한 Goal과 최신 피드백을 대조한다. 목표·범위·확정안이 달라졌으면 기존 Plan Goal을 먼저 갱신하고, 단순 수정이면 유지한다.
 
 첫 Step을 제외하면 같은 Plan·최신 Loop의 직전 Step이 완료되어야 선택할 수 있다. 직전 Step에 저장된 결론과 판단 이유는 `previous_step`으로 넘긴다.
 
@@ -17813,20 +17891,6 @@ Plan 완료는 사용자 확인 후 지정.
               ],
               "description": "빈 문자열은 설명 삭제."
             },
-            "file_name": {
-              "anyOf": [
-                {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "project.files에 등록된 파일명. []는 연결 해제."
-            },
             "name": {
               "anyOf": [
                 {
@@ -17948,6 +18012,20 @@ Plan 완료는 사용자 확인 후 지정.
                 }
               ],
               "description": "현재 리비전과 다르면 수정 거부. Loop 시작 후에는 `loop_no`도 함께 지정."
+            },
+            "file_name": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "context_04-get_project_info tool의 `project.files`에 등록된 파일명 배열로 교체. 입력 순서를 유지. 생략·`null`은 유지, `[]`는 연결 해제."
             },
             "goal": {
               "anyOf": [
@@ -18274,20 +18352,6 @@ Plan 완료는 사용자 확인 후 지정.
               ],
               "description": "빈 문자열은 설명 삭제."
             },
-            "file_name": {
-              "anyOf": [
-                {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "project.files에 등록된 파일명. []는 연결 해제."
-            },
             "name": {
               "anyOf": [
                 {
@@ -18409,6 +18473,20 @@ Plan 완료는 사용자 확인 후 지정.
                 }
               ],
               "description": "현재 리비전과 다르면 수정 거부. Loop 시작 후에는 `loop_no`도 함께 지정."
+            },
+            "file_name": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "context_04-get_project_info tool의 `project.files`에 등록된 파일명 배열로 교체. 입력 순서를 유지. 생략·`null`은 유지, `[]`는 연결 해제."
             },
             "goal": {
               "anyOf": [
@@ -18738,6 +18816,9 @@ Plan 완료는 사용자 확인 후 지정.
           "message": {
             "type": "string"
           },
+          "next_step_guide": {
+            "type": "string"
+          },
           "phase": {
             "properties": {
               "phase_id": {
@@ -19031,6 +19112,7 @@ Plan 완료는 사용자 확인 후 지정.
                   "type": "string"
                 },
                 "construction_detail": {
+                  "description": "field_groups: [\"rules\"]에 포함되는 라이브러리 등록명. 선택한 행의 값 그대로 model_01-assign_material tool의 construction_detail에 전달.",
                   "type": "string"
                 },
                 "depth_guidance": {
@@ -19085,7 +19167,7 @@ Plan 완료는 사용자 확인 후 지정.
                   "type": "string"
                 },
                 "system_id": {
-                  "description": "유형 조회와 model_01-assign_material tool의 construction_system으로 사용.",
+                  "description": "선택한 구법의 라이브러리 ID. 같은 행의 construction_detail과 함께 model_01-assign_material tool의 construction_system에 이 ID를 전달. 유형 조회에도 사용.",
                   "type": "string"
                 }
               },

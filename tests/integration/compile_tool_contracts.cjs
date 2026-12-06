@@ -14,6 +14,7 @@ const TOPICS = [
   'connect', 'context', 'plan', 'script', 'inspect', 'model', 'intersect', 'research',
   'diagram', 'analysis', 'scene', 'capture', 'grasshopper', 'drawing', 'asset',
 ];
+const CONSTRUCTION_SYSTEMS = path.join(ROOT, 'src', 'mcp', 'profiles', 'construction_system', 'manifest.json');
 const TS_IN_VSCODE = path.join('resources', 'app', 'extensions', 'node_modules',
                                'typescript', 'lib', 'typescript.js');
 const {values: options} = parseArgs({
@@ -149,6 +150,11 @@ function reference(node, input, locals) {
     throw Error(`${name} expects ${expected} type arguments.`);
   }
   if (name === 'Integer') { return {type: 'integer'}; }
+  if (name === 'StructuralRole') {
+    const {systems} = JSON.parse(fs.readFileSync(CONSTRUCTION_SYSTEMS, 'utf8'));
+    const categories = systems.map(system => system.category);
+    return {type: 'string', enum: dedupe(['column', 'beam', 'frame', 'support', ...categories])};
+  }
   if (name === 'Array') { return {type: 'array', items: parameters[0]}; }
   if (name === 'Record') { return record(...parameters); }
   if (name === 'Partial') {

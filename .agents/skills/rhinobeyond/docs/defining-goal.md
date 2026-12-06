@@ -20,6 +20,8 @@ When rebuilding an existing design, identify which relationships the user wants 
 
 Identify the provisional objective and what remains undecided. If even the underlying problem is unclear, begin by discussing that rather than prematurely selecting an implementation approach.
 
+Define the current design question, document, floors or areas, explicit exclusions, and the role of any example. A markup shown on 5F leaves its application to 6F open unless the user or an earlier decision establishes it. A 1F entry study may use the terrain and adjacent levels as evidence while limiting edits to 1F. Record the scope before choosing the workflow.
+
 ### 2. Map decisions before asking
 
 Distinguish:
@@ -53,6 +55,20 @@ Identify one **primary** Work Mode, with supporting modes or phases only if usef
 For multi-mode work, identify relevant phase transitions and what each transition permits. **Mode labels describe work, not permission grants.** Recording an execution phase does not itself authorize edits, publication, deployment, or consequential actions.
 
 Discuss any material uncertainty concerning scope, mode choice, allowed changes, or authority with the user. Be especially clear about whether the task is limited to investigation/recommendation or extends to changing the subject.
+
+Before starting the Loop, choose or confirm the Plan's workflow:
+
+1. Find the current Plan with `context_04-get_project_info` tool (`option=["current_plan_loop_step"]`, `include_ids=true`). Use `plan_08-list` tool with `request.target="plan"` to find related Plans and `request.target="step"` plus `plan_id` to read actual Steps. When continuing the same Plan, record any agreed change to its Goal before the next Loop. Use a separate Plan when taking on a distinct design question or workflow, and carry forward the applicable decisions.
+2. Compare the available scopes against the task. The `plan_02-create` tool's `request.scope` description lists built-in keys. Use `spatial_development` to develop spatial alternatives, `model_revision` to correct existing geometry, and `drawing_development` to develop the design through drawings. Use `drawing` for production of already-decided drawings. Choose by the result the user needs.
+3. Check the template registry only if a custom mapping could change the choice. On the same connection request `option=["project","current_plan_loop_step"]`. Resolve the relative `current_plan_loop_step.database` under the returned absolute `project.project_root` and confirm the existing file is inside that project. Open it in SQLite read-only mode and run the query below. A project can remap a built-in scope. If the registry is unavailable, use the existing Plan's actual Steps and leave the mapping unverified.
+
+   ```sql
+   SELECT scope, template_scope FROM planning_scopes ORDER BY scope;
+   ```
+
+Record one sentence in the Goal explaining why the scope and existing or separate Plan fit this round. After creating an authorized Plan, check its actual Step order before starting the Loop.
+
+Confirm the Plan's project files against the project catalog before the Loop. Select the files covered by this Plan and choose its Phase separately.
 
 ### 5. Define quality, evidence, and completion
 

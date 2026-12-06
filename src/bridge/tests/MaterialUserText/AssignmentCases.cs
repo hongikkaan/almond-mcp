@@ -18,16 +18,22 @@ internal static class AssignmentCases
     internal static void Run(string path)
     {
         CheckLibraryCategories();
+        var request = new Dictionary<string, string> { [Role] = "column" };
+        var floors = MaterialAssignmentMetadata.Read(request, ["2F", "3F"]).Floor as string[];
+        Check(floors != null && floors.SequenceEqual(["2F", "3F"]), "Native assignment lost one or more floors.");
+        Check(MaterialAssignmentMetadata.Read(request, []).Floor is "", "Empty array did not select blank behavior.");
+
         using var first = new ObjectAttributes();
         Check(Write(first, "wood-oak"), "First assignment did not change attributes.");
         var firstText = AttributeUserText.Read(first);
-        Check(firstText[Detail] == "" && firstText[Material] == "wood-oak", "First assignment lost metadata.");
+        Check(firstText[Detail] == "" && firstText[Role] == "" && firstText[Material] == "wood-oak", "First assignment lost metadata.");
         Check(!firstText.ContainsKey(SystemKey) && !firstText.ContainsKey(Category), "Unexpected optional key.");
         Check(!Write(first, "wood-oak"), "An identical assignment changed an existing blank.");
         CheckRejected(first, (Category, ""));
         CheckRejected(first, (Category, "joist"));
         CheckRejected(first, (Legacy, LegacyReference));
         Check(AttributeUserText.Matches(AttributeUserText.Read(first), firstText), "Rejected request changed attributes.");
+        Check(Write(first, "wood-oak", (Role, "beam")), "Explicit structure role did not change attributes.");
 
         using var changed = new ObjectAttributes { Name = "Joist" };
         changed.SetUserString(Detail, "Existing detail");
@@ -66,7 +72,9 @@ internal static class AssignmentCases
             items.Add(item.Id, item);
         }
 
-        Check(AttributeUserText.Read(items[firstId].Attributes)[Detail] == "", "Archived empty detail key was lost.");
+        var firstArchived = AttributeUserText.Read(items[firstId].Attributes);
+        Check(firstArchived[Detail] == "", "Archived empty detail key was lost.");
+        Check(firstArchived[Role] == "beam", "Archived structure role was lost.");
         Check(!AttributeUserText.Read(items[legacyId].Attributes).ContainsKey(Detail), "Archive inserted an absent key.");
         var assigned = AttributeUserText.Read(items[changedId].Attributes);
         Check(assigned[Detail] == "Exposed joist" && assigned[SystemKey] == FloorSystem && assigned[Category] == "floor" &&
@@ -104,7 +112,7 @@ internal static class AssignmentCases
         var request = new Dictionary<string, string> { ["Floor"] = "", [Role] = "" };
         foreach (var field in fields)
         {
-            request.Add(field.Key, field.Value);
+            request[field.Key] = field.Value;
         }
         var metadata = MaterialAssignmentMetadata.Read(request);
         return metadata.WriteText(attributes, material, AttributeUserText.Read(attributes));

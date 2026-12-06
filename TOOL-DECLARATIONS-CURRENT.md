@@ -182,7 +182,7 @@ declare const tools: {
       file_name: string | null;
       file_path: string | null;
       is_bound_document: boolean;
-      // Phase·Scene에서 참조하는 프로젝트 등록 파일.
+      // Plan·Scene에서 참조하는 프로젝트 등록 파일.
       files: Array<{ file_name: string; description: string | null }>;
       files_page: { total: Integer; offset: Integer };
       // 현재 Rhino에 첨부한 파일. []는 첨부 없음, null은 조회 실패.
@@ -283,8 +283,6 @@ declare const tools: {
       // 같은 종류의 ID 형식만 검사. 대상 존재·순환·작업 순서는 확인하거나 강제하지 않음.
       depends_on?: string[] | null;
       description?: string;
-      // context_04-get_project_info tool의 `project.files`에 등록된 파일명.
-      file_name?: string[];
       // Phase ID 형식만 검사. 참조 대상의 존재는 확인하지 않음.
       previous_id?: string | null;
       // 기본값 "pending"
@@ -299,6 +297,8 @@ declare const tools: {
       child_plan?: string[] | null;
       // 결과나 결정에 의존하는 관련 Plan. 같은 종류의 ID 형식만 검사. 대상 존재·순환·작업 순서는 확인하거나 강제하지 않음.
       depends_on?: string[] | null;
+      // context_04-get_project_info tool의 `project.files`에 등록된 파일명 배열. 입력 순서를 유지하며 생략하면 연결 없이 시작.
+      file_name?: string[];
       holon_ids?: string[] | null;
       // 상위 Plan의 존재를 검사하거나 상대 Plan을 자동 수정하지 않음.
       parent_plan?: string[] | null;
@@ -328,7 +328,7 @@ declare const tools: {
 
 ### plan_03-execute_looping
 
-새 회차를 시작하거나 resume으로 최신 회차를 재개한다. plan_10-set_working tool의 step_id에 next_step_id를 전달해 Step을 선택한다.
+새 회차를 시작하거나 resume으로 최신 회차를 재개한다. 호출 전에 저장된 Plan Goal과 최신 사용자 피드백을 대조한다. 피드백이 목표·범위·확정안을 바꾸면 Plan Goal부터 갱신하고, 단순 수정 피드백이면 Goal은 유지한다. plan_10-set_working tool의 step_id에 next_step_id를 전달해 Step을 선택한다.
 
 ```ts
 type LoopStep = PlanningStep & {
@@ -409,6 +409,8 @@ declare const tools: {
     };
   }): Promise<JsonResult<{
     error_code?: string;
+    // Plan의 순서 있는 프로젝트 파일명. 기록에 없는 과거 리비전에서는 생략.
+    file_name?: string[];
     phase_id?: string;
     step_id?: string;
     // 0은 회차 시작 전 기록.
@@ -418,7 +420,8 @@ declare const tools: {
     phase?: {
       depends_on?: string[];
       description?: string;
-      file_name?: string[];
+      // 이관 전에 Phase에 연결된 파일 후보. Plan의 작업 내용을 확인한 뒤 plan_12-update tool로 필요한 파일을 지정.
+      legacy_file_candidates?: string[];
       plan_titles?: string[];
       previous_id?: string | null;
     };
@@ -516,7 +519,7 @@ declare const tools: {
     connection_id: string;
     request: {
       target: "phase";
-      // `description`은 설명, `scope`는 연결 파일, `audit`는 생성·수정 시각, `all`은 전체. 생략하거나 비우면 요약 반환.
+      // `description`은 설명, `audit`는 생성·수정 시각, `all`은 전체. 기존 `scope`는 추가 필드 없이 허용. 생략하거나 비우면 요약 반환.
       field_groups?: string[] | null;
       // 1~500. · 기본값 50
       limit?: Integer;
@@ -549,8 +552,6 @@ declare const tools: {
       depends_on?: string[];
       // `description` 또는 `all` 그룹에서 반환.
       description?: string;
-      // `scope` 또는 `all` 그룹에서 반환하는 Rhino 파일명.
-      file_name?: string[];
       name?: string;
       phase_id?: string;
       plan_count?: Integer;
@@ -562,6 +563,8 @@ declare const tools: {
     }>;
     plan_id?: string;
     plans?: Array<{
+      // Plan의 순서 있는 프로젝트 파일명.
+      file_name?: string[];
       loop_no?: Integer;
       plan_id?: string;
       revision?: Integer;
@@ -615,6 +618,8 @@ declare const tools: {
 ### plan_10-set_working
 
 현재 연결의 산출물 작업 대상으로 Plan과 선택적인 Step 지정. 작업 실행과 Plan·Step 상태 변경은 별도.
+
+Step을 시작하기 전에 plan_03-execute_looping tool에서 반환한 Goal과 최신 피드백을 대조한다. 목표·범위·확정안이 달라졌으면 기존 Plan Goal을 먼저 갱신하고, 단순 수정이면 유지한다.
 
 첫 Step을 제외하면 같은 Plan·최신 Loop의 직전 Step이 완료되어야 선택할 수 있다. 직전 Step에 저장된 결론과 판단 이유는 `previous_step`으로 넘긴다.
 
@@ -675,8 +680,6 @@ declare const tools: {
       depends_on?: StringListPatch | null;
       // 빈 문자열은 설명 삭제.
       description?: string | null;
-      // project.files에 등록된 파일명. []는 연결 해제.
-      file_name?: string[] | null;
       // 빈 이름은 거부.
       name?: string | null;
       // 빈 문자열은 연결 해제.
@@ -693,6 +696,8 @@ declare const tools: {
       depends_on?: StringListPatch | null;
       // 현재 리비전과 다르면 수정 거부. Loop 시작 후에는 `loop_no`도 함께 지정.
       expected_revision?: Integer | null;
+      // context_04-get_project_info tool의 `project.files`에 등록된 파일명 배열로 교체. 입력 순서를 유지. 생략·`null`은 유지, `[]`는 연결 해제.
+      file_name?: string[] | null;
       // 빈 목표는 거부.
       goal?: string | null;
       holon_ids?: string[] | null;
@@ -744,6 +749,7 @@ declare const tools: {
       value?: unknown;
     }>;
     message?: string;
+    next_step_guide?: string;
     phase?: {
       phase_id?: string;
       status?: PlanningStatus;
@@ -1238,7 +1244,12 @@ declare const tools: {
     viewport?: Record<string, unknown> | null;
     viewports?: Array<Record<string, unknown>> | null;
     editor?: { mode?: string; target?: unknown; stable?: boolean; warnings?: string[]; evidence?: Record<string, unknown> };
-    display_modes?: Array<{ id?: string; name?: string }> | null;
+    display_modes?: Array<{
+      // 내장 모드의 기본값 기준 용도와 읽을 수 있는 현재 표시 설정. 사용자 정의 모드는 관측된 설정만 안내.
+      description: string;
+      id?: string;
+      name?: string;
+    }> | null;
     error_code?: string;
     layer_tree?: string | null;
     layouts?: Array<{
@@ -1260,23 +1271,23 @@ declare const tools: {
 
 ### model_01-assign_material
 
-층·구조 역할·재료 ID를 기록하고 재료를 ByLayer로 적용한다. applied_guids는 처리 성공, changed_guids는 실제 변경 대상이다.
+층·구조 역할·재료 ID를 기록하고 재료는 ByLayer, 지정 객체의 표시색은 ByMaterial로 설정한다. 직접 지정한 표시색도 교체한다. 블록 인스턴스의 실제 표시는 정의 멤버의 속성에 따라 달라진다. 출력색 설정은 유지되며 ByDisplay 출력은 새 표시색을 따른다. applied_guids는 처리 성공, changed_guids는 실제 변경 대상이다.
 
 ```ts
 declare const tools: {
   mcp__rhino__model_01_assign_material(args: {
     connection_id: string;
-    // 객체 속성 UserDictionary의 Floor. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.
-    floor: string;
+    // 객체 속성 UserDictionary의 Floor. 문자열 또는 층 이름 배열을 기록. ""와 []는 기존 값을 보존하고 키가 없으면 빈 문자열을 기록.
+    floor: string | string[];
     // 현재 Rhino 객체 GUID
     guids: string[];
     // model_04-list_materials tool의 materials[].material_id
     material_id: string;
-    // 객체 속성 User Text의 부재 역할. 선택한 구법의 elements[].role을 우선 참고하되 다른 값도 허용. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.
-    structural_role: string;
-    // 생략 시 기존 값을 유지하고 키가 없으면 빈값을 기록. ""를 입력하면 기존 설명을 비움.
+    // 객체 속성 User Text의 부재 역할. 구법 분류와 column, beam, frame, support 중 선택. ""는 기존 값을 보존하고 키가 없으면 빈값을 기록.
+    structural_role: StructuralRole | "";
+    // research_01-get_construction_guidance tool에 field_groups: ["rules"]를 요청하고 선택한 구법 행의 systems[].construction_detail(라이브러리 등록명)을 그대로 전달. 생략 시 기존 값 유지, 키가 없으면 빈값 생성. ""는 기존 상세 설명을 비움.
     construction_detail?: string;
-    // research_01-get_construction_guidance tool의 system_id를 User Text에 기록하고 같은 도구의 system_id로 역조회. 생략 또는 ""는 기존 상태 보존.
+    // research_01-get_construction_guidance tool에서 선택한 같은 행의 systems[].system_id(라이브러리 ID)를 전달. 기록된 ID로 같은 도구에서 역조회. 생략 또는 ""는 기존 상태 보존.
     construction_system?: string;
     // 구법 라이브러리 분류를 객체 속성 User Text에 기록. 생략 시 기존 상태 보존.
     category?: "floor" | "wall" | "roof" | "foundation";
@@ -1287,7 +1298,7 @@ declare const tools: {
     construction_system?: string;
     error_code?: string;
     layer_action?: "created" | "reused";
-    // 실제로 다른 레이어로 옮긴 객체 GUID. 같은 레이어에서 ByLayer만 복구했으면 제외.
+    // 실제로 다른 레이어로 옮긴 객체 GUID. 같은 레이어에서 재료·표시색만 바꾼 객체는 제외.
     layer_changed_guids?: string[];
     // 자동 배정한 전체 레이어 경로.
     layer_path?: string;
@@ -1361,6 +1372,7 @@ declare const tools: {
 ### model_04-list_materials
 
 라이브러리에서 이름·ID·설명·태그나 분류로 재료를 검색한다. material_id는 model_01-assign_material tool에 전달한다.
+조회 결과에는 활성 재질 라이브러리에 재질을 추가하고 새 연결에서 확인하는 안내가 포함된다.
 
 ```ts
 declare const tools: {
@@ -1404,6 +1416,8 @@ declare const tools: {
     }>;
     library_dir?: string;
     message?: string;
+    // 조회 건수에 관계없이 활성 manifest 경로, 파일이 없을 때의 생성 방법, 필수 값 및 새 연결에서의 확인 절차를 안내한다.
+    next_step_guide?: string;
     total?: Integer;
   }>>;
 };
@@ -1589,6 +1603,7 @@ declare const tools: {
     source?: string;
     systems?: Array<{
       category?: string;
+      // field_groups: ["rules"]에 포함되는 라이브러리 등록명. 선택한 행의 값 그대로 model_01-assign_material tool의 construction_detail에 전달.
       construction_detail?: string;
       depth_guidance?: Array<{
         element?: string;
@@ -1602,7 +1617,7 @@ declare const tools: {
       // model_01-assign_material tool에 전달할 재료 ID 후보.
       render_material_ids?: string[];
       structural_material?: string;
-      // 유형 조회와 model_01-assign_material tool의 construction_system으로 사용.
+      // 선택한 구법의 라이브러리 ID. 같은 행의 construction_detail과 함께 model_01-assign_material tool의 construction_system에 이 ID를 전달. 유형 조회에도 사용.
       system_id: string;
     }>;
     total?: Integer;

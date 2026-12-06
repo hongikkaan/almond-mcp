@@ -6,7 +6,8 @@ from uuid import UUID
 import pytest
 from jsonschema import Draft202012Validator
 
-from bound_server_fixture import ASSET_INSTANCE, LAYOUT, METADATA_IDS, NAMED_VIEW
+from bound_server_fixture import ASSET_INSTANCE, DISPLAY_MODE_ID, LAYOUT, METADATA_IDS, NAMED_VIEW
+from render_tool_declarations import ROOT
 
 
 def _catalogue(project, variable, library):
@@ -70,7 +71,12 @@ async def _place(call, native_log):
 
 
 async def _plan(call):
-    result = await call("plan_02-create", request={"target": "plan", "title": "Entrance", "goal": "Review the entrance"})
+    goal = "Review the entrance"
+    file_name = "disposable.3dm"
+    await call("context_05-upsert_project_file", file_name=file_name)
+    result = await call("plan_02-create", request={
+        "target": "plan", "title": "Entrance", "goal": goal, "file_name": [file_name],
+    })
     assert "plan" in result, result
     plan = {"plan_id": result["plan"]["plan_id"]}
     first_loop = await call("plan_03-execute_looping", **plan)
@@ -99,11 +105,23 @@ async def _plan(call):
     still_blocked = await call("plan_10-set_working", **steps[2])
     assert steps[1]["step_id"] in still_blocked["message"]
 
-    next_loop = await call("plan_03-execute_looping", **plan)
+    feedback = "Correct the entrance labels"
+    next_loop = await call("plan_03-execute_looping", **plan, feedback=feedback)
+    assert next_loop["goal"] == goal and next_loop["feedback"] == feedback
     old = await call("plan_05-get", request={"target": "step", **steps[0], "include_details": True})
     assert old["read_only"] and all(old["step"][key] == value for key, value in notes.items())
     blocked = await call("plan_10-set_working", **{**steps[1], "loop_no": next_loop["loop_no"]})
     assert blocked["error_code"] == "step_predecessor_incomplete"
+
+    # The client records an agreed change before asking the server for another Loop.
+    updated_goal = "Review accessible approaches to both entrances"
+    changed = await call("plan_12-update", request={"target": "plan", **plan, "goal": updated_goal})
+    assert changed["status"] == "updated"
+    revised = await call("plan_03-execute_looping", **plan, feedback="Include the east entrance")
+    assert revised["goal"] == updated_goal and revised["loop_no"] == next_loop["loop_no"] + 1
+    assert revised["plan_artifact_dir"] == next_loop["plan_artifact_dir"]
+    saved = await call("plan_05-get", request={"target": "plan", **plan})
+    assert saved["file_name"] == [file_name]
 
 
 @pytest.mark.parametrize("route", ["terminal", "beyond_asset_fixture"])
@@ -112,10 +130,22 @@ def test_evolving_contract_roundtrip(tmp_path, route, bound_stdio):
     project.mkdir(exist_ok=True)
     _catalogue(project, "RHINO_MCP_DRAWING_ASSET_DIR", "drawing_assets")
     _catalogue(project, "RHINO_MCP_DIAGRAM_ASSET_DIR", "diagram_assets")
+    materials = project / "RHINO_MCP_MATERIAL_DIR"
+    materials.mkdir(exist_ok=True)
+    manifest = materials / "manifest.json"
+    manifest.write_bytes((ROOT / "src/mcp/profiles/material/manifest.json").read_bytes())
+    construction = project / "RHINO_MCP_CONSTRUCTION_DIR"
+    construction.mkdir(exist_ok=True)
+    (construction / "manifest.json").write_bytes(
+        (ROOT / "src/mcp/profiles/construction_system/manifest.json").read_bytes())
 
     async def check():
         async with bound_stdio() as (client, connection):
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            loop_guide = tools["plan_03-execute_looping"].description
+            step_guide = tools["plan_10-set_working"].description
+            assert "Plan Goal부터 갱신" in loop_guide and "Goal은 유지" in loop_guide
+            assert "기존 Plan Goal을 먼저 갱신" in step_guide and "단순 수정이면 유지" in step_guide
 
             async def call(name, /, **args):
                 response = await client.call_tool(name, {**args, **connection})
@@ -134,10 +164,62 @@ def test_evolving_contract_roundtrip(tmp_path, route, bound_stdio):
 
             await _place(call, project / "fixture-diagram-calls.jsonl")
             await _plan(call)
+            for query, expected in [("wood-oak", ["wood-oak"]), ("not-in-fixture", [])]:
+                result = await call("model_04-list_materials", query=query)
+                assert [row["material_id"] for row in result["materials"]] == expected
+                guide = result["next_step_guide"]
+                assert str(manifest) in guide and "materials[]" in guide and "UTF-8" not in guide
+            display = await call("inspect_03-get_document_context", sections=["display_modes"])
+            mode, = display["display_modes"]
+            assert mode["id"] == DISPLAY_MODE_ID and mode["name"] and "대표 뷰" in mode["description"]
+            guidance = await call("research_01-get_construction_guidance", system_id="wood-joist-floor",
+                                  field_groups=["rules"])
+            system, = guidance["systems"]
+            assert system["system_id"] == "wood-joist-floor" and system["construction_detail"]
             for state, guids in zip(("missing", "blank", "populated"),
                                     (METADATA_IDS[:1], METADATA_IDS[1:3], METADATA_IDS[3:]), strict=True):
                 body = await call("inspect_02-get_objects", scope="document", include_ids=True,
                                   filters={"user_text": [{"key": "construction_detail", "value_state": state}]})
                 assert body["objects"] == [{"id": guid} for guid in guids]
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("route", ["terminal", "beyond_asset_fixture"])
+@pytest.mark.parametrize("manifest_state", ["missing", "empty", "registered"])
+def test_first_material_guide(tmp_path, route, manifest_state, bound_stdio):
+    project = tmp_path if route == "terminal" else tmp_path / "worker"
+    directory = project / "RHINO_MCP_MATERIAL_DIR"
+    manifest = directory / "manifest.json"
+    material = {"material_id": "review-brick", "name": "검수 벽돌", "category": "masonry",
+                "base_color": [180, 90, 70], "metallic": 0, "roughness": 1,
+                "opacity": 1, "ue_material_slot": "Brick"}
+    registered = manifest_state == "registered"
+    original = json.dumps({"materials": [material] if registered else []}, ensure_ascii=False)
+    if manifest_state != "missing":
+        directory.mkdir(parents=True)
+        manifest.write_text(original, encoding="utf-8")
+
+    async def check():
+        async with bound_stdio() as (client, connection):
+            response = await client.call_tool("model_04-list_materials", {
+                **connection, "query": material["material_id"], "field_groups": ["paths"],
+            })
+            assert not response.is_error, response.content
+            body = json.loads(response.content[0].text)
+            wire = response.structured_content
+            assert wire == body or json.loads(wire["result"]) == body
+            assert body["library_dir"] == directory.name, body
+            guide = body["next_step_guide"]
+            assert str(manifest) in guide and "materials[]" in guide
+            assert all(text in guide for text in ("connect_02-session tool", "almond", "정확히 일치"))
+            expected = [{key: material[key] for key in ("material_id", "name", "category")}] if registered else []
+            assert body["total"] == len(expected) and body["materials"] == expected
+            if manifest_state == "missing":
+                assert 'UTF-8' in guide and '{"materials": []}' in guide
+                assert not manifest.exists()
+            else:
+                assert "UTF-8" not in guide
+                assert manifest.read_text(encoding="utf-8") == original
 
     asyncio.run(check())

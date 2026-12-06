@@ -43,7 +43,7 @@ research_01-get_construction_guidance tool(material="Wood", structure_type="beam
 script_02-run_rhino tool          — generate members at real sections/spacings
         ▼
 model_01-assign_material tool(guids, "wood-oak",
-                floor="2F", structural_role="joist", category="floor",
+                floor=["2F", "3F"], structural_role="beam", category="floor",
                 construction_system="wood-joist-floor")
         │  applies material and the supported metadata described below
         ▼

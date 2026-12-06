@@ -73,7 +73,7 @@ namespace RhinoAlmondBridge
                     ["intersection_duplicate_metadata"] = 1,
                     ["view_manipulation"] = 1, ["drawing_style_protection"] = 1,
                     ["drawing_asset_linked"] = 1, [FurnitureAssetManager.FloorCapability] = 1, ["asset_placement_space"] = 1,
-                    ["material_layer_assignment"] = 1, ["material_assignment_metadata"] = ModelingMaterials.AssignmentMetadataVersion, ["view_capture"] = 1, ["plan_section"] = 5,
+                    ["material_layer_assignment"] = ModelingMaterials.LayerAssignmentVersion, ["material_assignment_metadata"] = ModelingMaterials.AssignmentMetadataVersion, ["view_capture"] = 1, ["plan_section"] = 5,
                     ["step_temp_cleanup"] = 1 },
                 ["warnings"] = warnings
             };

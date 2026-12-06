@@ -14,11 +14,11 @@
 
 `plan_05-get` tool은 `request.target="phase"`일 때 `phase_id`, `"plan"`일 때 `plan_id`, `"step"`일 때 `plan_id`와 `step_id`를 받는다. Phase 조회는 loop_no/revision을 받지 않는다.
 
-공통 출력은 `type`, `name`, `status`와 대상별 `phase_id`, `plan_id` 또는 `step_id`다. Step은 소속 `plan_id`도 반환한다. Plan·Step에는 `loop_no`, `revision`, `read_only`가 포함된다. `status`는 업무 상태이며 조회 오류는 `error`다.
+공통 출력은 `type`, `name`, `status`와 대상별 `phase_id`, `plan_id` 또는 `step_id`다. Step은 소속 `plan_id`도 반환한다. Plan·Step에는 `loop_no`, `revision`, `read_only`가 포함된다. Plan은 기록된 `file_name` 배열을 최상위에 반환한다. `status`는 업무 상태이며 조회 오류는 `error`다.
 
 `include_details=true`일 때 추가하는 본문은 다음과 같다.
 
-- `phase`: description, file_name 배열, depends_on, previous_id, plan_titles.
+- `phase`: description, depends_on, previous_id, plan_titles, legacy_file_candidates(기존 후보가 있는 경우).
 - `plan`: goal, scope, phase, scene_ids, holon_ids, depends_on, previous_id, parent_plan, child_plan, artifact_dir, loop_artifact_dir, artifact_refs, feedback, created_at, updated_at, steps.
 - `step`: step_type, input_refs, output_refs, takeaways, design_rationale.
 
@@ -26,11 +26,13 @@ Plan의 steps는 Step ID·역할·이름·상태의 요약이다. 특정 Step �
 
 과거 기록은 `read_only=true`다. 과거 요약의 상세를 보려면 같은 target·ID·loop_no·revision을 유지하고 include_details=true로 조회한다. 현재 기록이 필요하면 loop_no와 revision을 생략한다.
 
-## Phase의 파일 연결
+## Plan의 파일 연결
 
-`plan_02-create` tool의 `request.target="phase"`에서 `file_name`은 `context_04-get_project_info` tool의 `project.files`에 등록된 파일명의 배열을 받는다. `plan_12-update` tool도 같은 방식으로 파일명을 선택하며, 생략/null은 유지하고 빈 배열은 연결을 해제한다. Phase 상세와 목록 scope 그룹도 배열을 반환한다.
+`plan_02-create` tool과 `plan_12-update` tool의 `request.target="plan"`에서 `file_name`은 `context_04-get_project_info` tool의 `project.files`에 등록된 파일명의 배열을 받는다. 입력 순서를 보존한다. 수정에서 생략·`null`은 현재 값을 유지하고 `[]`는 모든 연결을 해제한다. `plan_05-get` tool의 Plan 응답과 `plan_08-list` tool의 Plan 행은 `file_name` 배열을 반환한다. 과거 리비전에 파일 연결이 기록되지 않았으면 응답에서도 `file_name`을 생략한다.
 
-파일 연결은 순서가 있는 `generation_phase_files`에 저장한다. 기존 단일 연결을 이관하며 Plan·Step 이력은 바꾸지 않는다. 내부 호환 키에는 첫 파일을 남기고, 이전 저장소가 단일 연결을 변경하면 트리거로 연결을 맞춘다. 여러 파일 중 하나라도 유효하지 않거나 이름이 모호하면 해당 요청의 파일 등록과 Phase 변경을 모두 되돌린다. 같은 이름의 여러 등록 파일을 임의로 선택하지 않는다. Scene의 단일 파일 입력 계약은 유지한다.
+여러 파일 중 하나라도 유효하지 않거나 등록 이름이 모호하면 Plan 생성·수정 요청 전체를 거절한다. Phase 대상에 `file_name`을 넣은 요청도 거절한다. Phase 목록의 기존 `scope` 그룹은 추가 필드 없이 허용한다. Step의 `input_refs`·`output_refs`와 Plan의 `artifact_refs`는 작업과 산출물의 참조를 관리한다. Scene의 단일 파일 입력 계약은 유지한다.
+
+이관 전의 Phase 파일 연결은 상세 조회의 `phase.legacy_file_candidates`에 원래 순서로 보존한다. 기존·신규 Plan의 작업 내용과 실제 파일을 대조해 관련 파일을 선별하고 `plan_12-update` tool로 직접 지정한다.
 
 ## 목록과 이력
 

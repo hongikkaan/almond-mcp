@@ -13,7 +13,6 @@ class CreatePhase(PlanningRequest):
     target: Literal['phase']
     name: str = Field(..., description='공백만 있는 이름은 거부.')
     description: str = ''
-    file_name: list[str] = Field(default_factory=list, description='context_04-get_project_info tool의 `project.files`에 등록된 파일명.')
     status: Literal['pending', 'running', 'paused', 'completed', 'failed', 'blocked'] = 'pending'
     depends_on: list[str] | None = Field(None, description='같은 종류의 ID 형식만 검사. 대상 존재·순환·작업 순서는 확인하거나 강제하지 않음.')
     previous_id: str | None = Field(None, description='Phase ID 형식만 검사. 참조 대상의 존재는 확인하지 않음.')
@@ -24,6 +23,7 @@ class CreatePlan(PlanningRequest):
     goal: str = Field(..., description='공백만 있는 목표는 거부.')
     scope: str = Field('house', description='Step 템플릿. 기본 제공 키는 `spatial_development`, `drawing_development`, `semantic_exploration`, `plan_editing`, `model_revision`, `inspection`, `structure`, `construction_detail`, `drawing`, `component`, `house`, `interior`. 등록된 사용자 템플릿도 사용 가능.')
     phase_id: str = ''
+    file_name: list[str] = Field(default_factory=list, description='context_04-get_project_info tool의 `project.files`에 등록된 파일명 배열. 입력 순서를 유지하며 생략하면 연결 없이 시작.')
     scene_ids: list[str] | None = None
     holon_ids: list[str] | None = None
     depends_on: list[str] | None = Field(None, description='결과나 결정에 의존하는 관련 Plan. 같은 종류의 ID 형식만 검사. 대상 존재·순환·작업 순서는 확인하거나 강제하지 않음.')
@@ -54,7 +54,7 @@ class GetStep(PlanningRequest):
 class ListPhases(PlanningRequest):
     target: Literal['phase']
     limit: StrictInt = Field(50, description='1~500.')
-    field_groups: list[str] | None = Field(None, description='`description`은 설명, `scope`는 연결 파일, `audit`는 생성·수정 시각, `all`은 전체. 생략하거나 비우면 요약 반환.')
+    field_groups: list[str] | None = Field(None, description='`description`은 설명, `audit`는 생성·수정 시각, `all`은 전체. 기존 `scope`는 추가 필드 없이 허용. 생략하거나 비우면 요약 반환.')
 
 class ListPlans(PlanningRequest):
     target: Literal['plan']
@@ -68,7 +68,6 @@ class UpdatePhase(PlanningRequest):
     phase_id: str = Field(..., description='plan_08-list tool의 `request.target="phase"` 결과에 있는 `phases[].phase_id` 또는 plan_05-get tool의 phase_id.')
     name: str | None = Field(None, description='빈 이름은 거부.')
     description: str | None = Field(None, description='빈 문자열은 설명 삭제.')
-    file_name: list[str] | None = Field(None, description='project.files에 등록된 파일명. []는 연결 해제.')
     status: Literal['pending', 'running', 'paused', 'completed', 'failed', 'blocked'] | None = None
     depends_on: StringListPatch | None = Field(None, description='같은 종류의 Phase ID만 사용. 대상 존재·순환·완료 여부는 검사하지 않음.')
     previous_id: str | None = Field(None, description='빈 문자열은 연결 해제.')
@@ -78,6 +77,7 @@ class UpdatePlan(PlanningRequest):
     plan_id: str = Field(..., description='plan_08-list tool의 request.target=plan 응답에 있는 plans[].plan_id 또는 plan_05-get tool의 plan_id')
     goal: str | None = Field(None, description='빈 목표는 거부.')
     phase_id: str | None = Field(None, description='빈 문자열은 Phase 소속 해제.')
+    file_name: list[str] | None = Field(None, description='context_04-get_project_info tool의 `project.files`에 등록된 파일명 배열로 교체. 입력 순서를 유지. 생략·`null`은 유지, `[]`는 연결 해제.')
     scene_ids: list[str] | None = None
     holon_ids: list[str] | None = None
     expected_revision: StrictInt | None = Field(None, description='현재 리비전과 다르면 수정 거부. Loop 시작 후에는 `loop_no`도 함께 지정.')

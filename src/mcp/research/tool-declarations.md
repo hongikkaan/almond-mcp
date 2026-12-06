@@ -37,6 +37,7 @@ declare const tools: {
     source?: string;
     systems?: Array<{
       category?: string;
+      // field_groups: ["rules"]에 포함되는 라이브러리 등록명. 선택한 행의 값 그대로 model_01-assign_material tool의 construction_detail에 전달.
       construction_detail?: string;
       depth_guidance?: Array<{
         element?: string;
@@ -50,7 +51,7 @@ declare const tools: {
       // model_01-assign_material tool에 전달할 재료 ID 후보.
       render_material_ids?: string[];
       structural_material?: string;
-      // 유형 조회와 model_01-assign_material tool의 construction_system으로 사용.
+      // 선택한 구법의 라이브러리 ID. 같은 행의 construction_detail과 함께 model_01-assign_material tool의 construction_system에 이 ID를 전달. 유형 조회에도 사용.
       system_id: string;
     }>;
     total?: Integer;

@@ -2,23 +2,23 @@
 
 ### model_01-assign_material
 
-층·구조 역할·재료 ID를 기록하고 재료를 ByLayer로 적용한다. applied_guids는 처리 성공, changed_guids는 실제 변경 대상이다.
+층·구조 역할·재료 ID를 기록하고 재료는 ByLayer, 지정 객체의 표시색은 ByMaterial로 설정한다. 직접 지정한 표시색도 교체한다. 블록 인스턴스의 실제 표시는 정의 멤버의 속성에 따라 달라진다. 출력색 설정은 유지되며 ByDisplay 출력은 새 표시색을 따른다. applied_guids는 처리 성공, changed_guids는 실제 변경 대상이다.
 
 ```ts
 declare const tools: {
   mcp__rhino__model_01_assign_material(args: {
     connection_id: string;
-    // 객체 속성 UserDictionary의 Floor. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.
-    floor: string;
+    // 객체 속성 UserDictionary의 Floor. 문자열 또는 층 이름 배열을 기록. ""와 []는 기존 값을 보존하고 키가 없으면 빈 문자열을 기록.
+    floor: string | string[];
     // 현재 Rhino 객체 GUID
     guids: string[];
     // model_04-list_materials tool의 materials[].material_id
     material_id: string;
-    // 객체 속성 User Text의 부재 역할. 선택한 구법의 elements[].role을 우선 참고하되 다른 값도 허용. 빈 입력은 기존 값을 보존하고 키가 없으면 빈값을 기록.
-    structural_role: string;
-    // 생략 시 기존 값을 유지하고 키가 없으면 빈값을 기록. ""를 입력하면 기존 설명을 비움.
+    // 객체 속성 User Text의 부재 역할. 구법 분류와 column, beam, frame, support 중 선택. ""는 기존 값을 보존하고 키가 없으면 빈값을 기록.
+    structural_role: StructuralRole | "";
+    // research_01-get_construction_guidance tool에 field_groups: ["rules"]를 요청하고 선택한 구법 행의 systems[].construction_detail(라이브러리 등록명)을 그대로 전달. 생략 시 기존 값 유지, 키가 없으면 빈값 생성. ""는 기존 상세 설명을 비움.
     construction_detail?: string;
-    // research_01-get_construction_guidance tool의 system_id를 User Text에 기록하고 같은 도구의 system_id로 역조회. 생략 또는 ""는 기존 상태 보존.
+    // research_01-get_construction_guidance tool에서 선택한 같은 행의 systems[].system_id(라이브러리 ID)를 전달. 기록된 ID로 같은 도구에서 역조회. 생략 또는 ""는 기존 상태 보존.
     construction_system?: string;
     // 구법 라이브러리 분류를 객체 속성 User Text에 기록. 생략 시 기존 상태 보존.
     category?: "floor" | "wall" | "roof" | "foundation";
@@ -29,7 +29,7 @@ declare const tools: {
     construction_system?: string;
     error_code?: string;
     layer_action?: "created" | "reused";
-    // 실제로 다른 레이어로 옮긴 객체 GUID. 같은 레이어에서 ByLayer만 복구했으면 제외.
+    // 실제로 다른 레이어로 옮긴 객체 GUID. 같은 레이어에서 재료·표시색만 바꾼 객체는 제외.
     layer_changed_guids?: string[];
     // 자동 배정한 전체 레이어 경로.
     layer_path?: string;
@@ -103,6 +103,7 @@ declare const tools: {
 ### model_04-list_materials
 
 라이브러리에서 이름·ID·설명·태그나 분류로 재료를 검색한다. material_id는 model_01-assign_material tool에 전달한다.
+조회 결과에는 활성 재질 라이브러리에 재질을 추가하고 새 연결에서 확인하는 안내가 포함된다.
 
 ```ts
 declare const tools: {
@@ -146,6 +147,8 @@ declare const tools: {
     }>;
     library_dir?: string;
     message?: string;
+    // 조회 건수에 관계없이 활성 manifest 경로, 파일이 없을 때의 생성 방법, 필수 값 및 새 연결에서의 확인 절차를 안내한다.
+    next_step_guide?: string;
     total?: Integer;
   }>>;
 };
