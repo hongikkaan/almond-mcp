@@ -2,7 +2,7 @@
 
 ### script_01-run_project_python
 
-선택한 Plan·Loop 폴더에서 Python을 실행한다. 상대 경로로 산출물을 쓰고 JSON 결과는 result에 할당한다.
+실행 중인 회차 폴더에서 Python을 실행한다. 같은 연결에서 최신 회차를 정상 종료하고 사용자 확인 후 Plan을 완료했다면 기존 회차 폴더를 최종 출력에 사용할 수 있다. 상대 경로로 산출물을 쓰고 JSON 결과는 result에 할당한다.
 
 ```ts
 type LogPage = { returned_bytes?: Integer; retained_bytes?: Integer; next_offset?: Integer | null };
@@ -41,7 +41,7 @@ declare const tools: {
 
 ### script_02-run_rhino
 
-RhinoCode에서 스크립트나 명령을 실행한다. 완료가 불확실하면 request_id로 실행 기록과 모델 상태를 확인한다.
+RhinoCode에서 스크립트나 명령을 실행한다. 관리 출력은 실행 중인 회차 또는 같은 연결에서 정상 종료하고 Plan 완료까지 확인한 최신 회차에 한한다. 실행 완료가 불확실하면 request_id로 실행 기록과 모델 상태를 확인한다.
 
 ```ts
 declare const tools: {

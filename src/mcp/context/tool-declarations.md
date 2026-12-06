@@ -4,8 +4,13 @@
 
 Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 자료 목록, `metadata`는 메타데이터 키·저장 위치·값 형식, `rhino_scripting`은 스크립팅 문서, `rhinocode`는 실행 지침이다.
 
+새 세션에서 첫 설계 판단 전에 `fundamental`의 두 지침을 각각 조회한다. `framework`와 `workflow`는 작업에 맞게 조회한다. `policy`, `fundamental`, `framework`, `workflow` 중 한 항목만 지정한다. 원문과 출처·해시를 반환하며, 해당 그림은 같은 응답에 첨부한다.
+
 ```ts
 type PolicyName = "basic" | "metadata" | "rhino_scripting" | "rhinocode";
+type FundamentalName = "drawing-analysis" | "space-and-assembly";
+type FrameworkName = "defining-goal" | "about-rhino";
+type WorkflowName = "inspection" | "drawing" | "construction_detail" | "feedback_reporting";
 type SourceRef = { path: string; sha256: string };
 type PolicyContent =
   | { selected_policy: "basic"; available_policies: Record<PolicyName, string>; tools: string[] }
@@ -16,7 +21,12 @@ type PolicyContent =
 declare const tools: {
   mcp__rhino__context_01_get_policy(args: {
     policy?: PolicyName;
-  }): Promise<CallToolResult<{ guide_version: string } & PolicyContent>>;
+    fundamental?: FundamentalName;
+    framework?: FrameworkName;
+    workflow?: WorkflowName;
+  }): Promise<CallToolResult<({ guide_version: string } & PolicyContent) |
+    { guide_version: string; selected_guide: { fundamental: FundamentalName } | { framework: FrameworkName } | { workflow: WorkflowName }; text: string; source_refs: SourceRef[] } |
+    { status: "error"; error_code: "invalid_arguments"; message: string }>>;
 };
 ```
 

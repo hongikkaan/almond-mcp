@@ -15,6 +15,10 @@ PHASE_GROUPS = {
 }
 REVISION_GROUPS = {"audit": AUDIT_FIELDS}
 STEP_HANDOFF_FIELDS = ("takeaways", "design_rationale")
+FINAL_OUTPUT_GUIDE = (
+    "최종 PDF가 필요하면 최신 회차를 정상 종료한 같은 연결에서 "
+    "script_01-run_project_python tool 또는 script_02-run_rhino tool로 기존 회차 폴더에 내보내고 확인하세요."
+)
 
 
 def encode(payload: dict) -> str:
@@ -38,7 +42,7 @@ def update_ack(update: PlanningUpdate, kind: str, step_id: str = "") -> dict:
     if kind == "plan" and not step_id and update.plan_completed:
         result["next_step_guide"] = (
             "이 Plan에서만 사용했고 더 이상 필요 없는 객체·레이어·레이아웃·Named View를 정리하세요. "
-            "최종 도면이 필요한 Plan이면 남긴 레이아웃에서 최종 PDF를 내보내거나 갱신하고 확인하세요."
+            "해당 회차의 기존 파일 위치는 plan_05-get tool로 확인하세요."
         )
     return result
 

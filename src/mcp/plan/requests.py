@@ -20,7 +20,7 @@ class CreatePhase(PlanningRequest):
 class CreatePlan(PlanningRequest):
     target: Literal['plan']
     title: str = Field(..., description='공백만 있는 제목은 거부.')
-    goal: str = Field(..., description='공백만 있는 목표는 거부.')
+    goal: str = Field(..., description='이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 회차 질문은 별도로 둔다.')
     scope: str = Field('house', description='Step 템플릿. 기본 제공 키는 `spatial_development`, `drawing_development`, `semantic_exploration`, `plan_editing`, `model_revision`, `inspection`, `structure`, `construction_detail`, `drawing`, `component`, `house`, `interior`. 등록된 사용자 템플릿도 사용 가능.')
     phase_id: str = ''
     file_name: list[str] = Field(default_factory=list, description='context_04-get_project_info tool의 `project.files`에 등록된 파일명 배열. 입력 순서를 유지하며 생략하면 연결 없이 시작.')
@@ -75,7 +75,7 @@ class UpdatePhase(PlanningRequest):
 class UpdatePlan(PlanningRequest):
     target: Literal['plan']
     plan_id: str = Field(..., description='plan_08-list tool의 request.target=plan 응답에 있는 plans[].plan_id 또는 plan_05-get tool의 plan_id')
-    goal: str | None = Field(None, description='빈 목표는 거부.')
+    goal: str | None = Field(None, description='이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 합의한 범위·완료 기준·고정 조건은 사용자 확인 후에만 변경한다.')
     phase_id: str | None = Field(None, description='빈 문자열은 Phase 소속 해제.')
     file_name: list[str] | None = Field(None, description='context_04-get_project_info tool의 `project.files`에 등록된 파일명 배열로 교체. 입력 순서를 유지. 생략·`null`은 유지, `[]`는 연결 해제.')
     scene_ids: list[str] | None = None

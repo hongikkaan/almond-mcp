@@ -85,7 +85,7 @@ async def configure_project_context(mcp, args, binding, locations, *, sender=Non
         artifact_directory=artifact_directory,
         read_execution=runtime.get_rhino_execution if runtime is not None else None,
     )
-    register_plan_workspace(mcp, runtime)
+    register_plan_workspace(mcp, runtime, sender)
 
 
 if __name__ == "__main__":

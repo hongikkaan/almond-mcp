@@ -143,7 +143,7 @@ Codex 앱이나 다음 실행에서도 사용할 등록은 Codex의 MCP 설정�
 1. 일반 Codex 대화에서 "`C:\작업\모델.3dm`을 Almond의 새 세션으로 열어 줘"라고 요청한다.
 2. Codex가 `connect_03-start_session` tool에 절대 `model_path`와 새 `request_id`를 전달한다.
    새 Rhino를 열고 `_almondconnect`를 자동 실행한 뒤 해당 프로세스에만 연결한다. 원본 모델을 저장하거나 기존 Rhino를 종료하지 않는다.
-3. 시작 결과의 `connection_id`를 이 대화에 보관한다. 프로젝트·문서 정보가 필요하면 `context_04-get_project_info` tool에 그 ID와 필요한 `option`을 전달한다. project/document는 한 번의 live 확인을 공유하고, project에 파일 목록·문서 이름·경로·is_bound_document가 나온다. `current_plan_loop_step`의 `database`에서 DB 경로를, `produced_location`에서 산출물 경로를 확인한다. 자료를 작성할 때는 `plan_10-set_working` tool으로 Plan의 `artifact_dir`를 선택한다.
+3. 시작 결과의 `connection_id`를 이 대화에 보관한다. 프로젝트·문서 정보가 필요하면 `context_04-get_project_info` tool에 그 ID와 필요한 `option`을 전달한다. project/document는 한 번의 live 확인을 공유하고, project에 파일 목록·문서 이름·경로·is_bound_document가 나온다. `current_plan_loop_step`의 `database`에서 DB 경로를, `produced_location`에서 산출물 경로를 확인한다. 자료는 `plan_03-execute_looping` tool의 `artifact_dir`에 작성한다.
 4. 작업 문서를 저장하고 Rhino까지 종료하려면 `connect_05-close_session` tool에 `connection_id`와 새 `request_id`를 전달한다. 저장 완료를 확인한 뒤 정상 종료한다. 연결만 해제하고 창을 유지하려면 `connect_04-disconnect` tool에 `connection_id`를 전달한다.
 
 새 Rhino는 디스크에 저장된 파일을 연다. 다른 Rhino 창의 저장되지 않은 변경을 복제하지 않는다.
@@ -155,7 +155,7 @@ Codex 앱이나 다음 실행에서도 사용할 등록은 Codex의 MCP 설정�
 2. 등록된 Codex 앱이나 외부 Codex CLI에서 "Almond 연결 목록을 확인하고 이 문서에 연결해 줘"라고 요청한다. 클라이언트가 `connect_01-list_up` tool를 호출한다.
 3. 목록의 정확한 `host_id`와 `model_path`로 `connect_02-session` tool를 호출한다.
    연결·시작 성공 응답의 `model_path`와 `connection_id`를 현재 대화에 함께 저장한다. `store/load`가 있는 Codex에서는 연결마다 변수를 두고 후속 호출에 작업할 연결의 ID를 전달한다. 같은 경로의 파일을 여러 Rhino 창에서 열었다면 응답의 `host_id`로 창을 구분한다.
-4. 필요할 때 `context_04-get_project_info` tool에서 프로젝트·live 문서를 함께 조회한다. 같은 확인을 위해 `inspect_03-get_document_context` tool를 반복 호출하지 않는다. 자료 작성 전 `plan_10-set_working` tool으로 폴더를 선택하고, 설계 작업 지침이 필요하면 별도로 설치한 [RhinoBeyond 스킬](../../../.agents/skills/rhinobeyond/SKILL.md)을 사용한다.
+4. 필요할 때 `context_04-get_project_info` tool에서 프로젝트·live 문서를 함께 조회한다. 같은 확인을 위해 `inspect_03-get_document_context` tool를 반복 호출하지 않는다. 자료는 `plan_03-execute_looping` tool의 `artifact_dir`에 작성하고, 판단 기준과 작업 절차는 `context_01-get_policy` tool로 한 항목씩 조회한다.
 5. 저장·정상 종료는 `connect_05-close_session` tool에 연결 ID와 새 요청 ID를, 창을 유지한 연결 해제는 `connect_04-disconnect` tool에 연결 ID를 전달한다. 문서 변경 후에는 재연결한다.
 
 `connect_05-close_session` tool이 지연되면 원래의 `connection_id`와 `request_id`로 결과를 조회한다. [정상 종료와 미확정 요청](../CONNECTION-SPEC.md)의 저장·종료 조건이 적용된다.

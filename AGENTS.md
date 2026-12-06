@@ -98,7 +98,7 @@ Bridge와 AlmondRhino 출력은 위의 각 `plugin-runtime` 폴더다. Engine을
 
 [공유 DB와 작업자료](src/runtime/CONNECTION-SPEC.md#공유-db와-작업자료)의 잠금·회수·이전 규칙을 따른다. 모델을 이동하거나 이름을 바꾸기 전에 연결을 정상 종료한다.
 
-프로젝트 정보는 `context_04-get_project_info` tool에서 필요한 `option`만 고른다. 파일 작성 전 `plan_10-set_working` tool로 산출물 폴더를 선택하고 프로젝트 상대경로를 사용한다. 고정 조회와 수정 실행의 경계는 [Inspect](src/mcp/inspect/SPEC.md), [Capture](src/mcp/capture/SPEC.md), [Bridge](src/bridge/SPEC.md#문서-변경과-비동기-결과)를 따른다. 결과가 미확정인 수정을 자동으로 재시도하지 않는다.
+프로젝트 정보는 `context_04-get_project_info` tool에서 필요한 `option`만 고른다. 파일 작성에는 `plan_03-execute_looping` tool이 반환한 회차 산출물 폴더와 프로젝트 상대경로를 사용한다. 고정 조회와 수정 실행의 경계는 [Inspect](src/mcp/inspect/SPEC.md), [Capture](src/mcp/capture/SPEC.md), [Bridge](src/bridge/SPEC.md#문서-변경과-비동기-결과)를 따른다. 결과가 미확정인 수정을 자동으로 재시도하지 않는다.
 
 임시 개발 자료는 ignored `data/`에 두고 모델 데이터와 섞지 않는다. SPEC·AGENTS에는 현재 구조·계약·작업 규칙만 유지한다. 과거 설계안·진행 보고·커밋별 변경 내역·검증 실측은 누적하지 않는다. 사용자 모델·DB 삭제는 명시 요청이 있을 때만 한다.
 

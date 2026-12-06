@@ -104,6 +104,7 @@ def register(mcp, context):
                     f"{construction_system} (typical: {', '.join(typical)}).")
 
         extra_strings = {"Floor": floor or "", "structural_role": structural_role}
+        # Omit missing details; an explicit empty string clears the value.
         if construction_detail is not None:
             extra_strings["construction_detail"] = construction_detail
         if construction_system:

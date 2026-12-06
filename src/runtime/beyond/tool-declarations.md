@@ -89,6 +89,7 @@ declare const tools: {
     request_id: string;
   }): Promise<CallToolResult<{
     // completed이면 저장, Rhino 종료, 연결 해제가 모두 끝났다.
+    // unconfirmed이면 먼저 같은 connection_id·request_id로 결과를 조회한다. 팝업이나 종료의 증거는 아니다. 시험 Worksession의 저장 팝업은 저장소 루트 tests/README.md#worksession-종료-확인 절차를 따른다.
     status: "completed" | "closing" | "rejected" | "save_failed" | "unconfirmed";
     reason?: string;
     // 저장 결과가 불확실할 때 script_03-get_execution tool에 전달할 request_id.

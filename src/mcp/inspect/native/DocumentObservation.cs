@@ -63,7 +63,7 @@ namespace RhinoAlmondBridge
             var result = new JObject
             {
                 ["status"] = "success",
-                ["capabilities"] = new JObject { ["block_analysis"] = 1, ["modeling_materials"] = 2, ["design_components"] = 1, ["component_registry"] = 2, ["component_group_inference"] = 1,
+                ["capabilities"] = new JObject { ["block_analysis"] = 1, ["modeling_materials"] = 2, ["design_components"] = 1, ["component_registry"] = 2, ["component_group_inference"] = 1, ["scene_groups"] = 1,
                     ["component_operations"] = 1, ["component_scene_membership"] = 1, ["drawing_asset_extract"] = DrawingAssetExtractVersion, ["context_sections"] = 2, ["document_save"] = 1, ["editing_context"] = 1, ["capture_options"] = 1,
                     ["object_observation"] = ObjectObservation.TextValueStateVersion, ["inspection_capture"] = 1, ["inspection_model_view"] = 1,
                     ["inspection_shared_scope"] = 1, ["inspection_editing_context"] = 1,

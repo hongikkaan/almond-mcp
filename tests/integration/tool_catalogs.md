@@ -2,8 +2,8 @@
 
 beyond와 RhinoTerminal의 `tools/list`에서 읽은 설명과 입출력 스키마다. 공통 값은 한 번만 표시한다. 각 해시는 도구를 이름순으로 정렬하고 객체 키를 정렬한 뒤, 공백과 유니코드 이스케이프 없이 UTF-8 JSON으로 직렬화한 전체 배열에서 계산한다.
 
-- beyond 도구 72개, 선언 SHA-256 `53cff1c103b4dbe15d755d7bcc4286134c8f2bb1cfbbe2ffbfc2d1baf5eff0f1`
-- RhinoTerminal 도구 67개, 선언 SHA-256 `953ec1cca2914b4c12b26c4075a6a823102d7437857d4a5cf89590f8967c322b`
+- beyond 도구 72개, 선언 SHA-256 `c2a04133a1fd27c503823d5de044b66d76e7ff3bfe7d3353e5efea0c6c467991`
+- RhinoTerminal 도구 67개, 선언 SHA-256 `94c4f0cf063ab95326c53d21570ab8e0fe4485338bc9e1f299c8058d604c8400`
 
 ### 1. analysis_01-list_design_codes
 
@@ -5758,7 +5758,7 @@ Rhino 문서를 저장한 뒤 해당 Rhino 창을 닫는다. 같은 connection_i
       "type": "string"
     },
     "status": {
-      "description": "completed이면 저장, Rhino 종료, 연결 해제가 모두 끝났다.",
+      "description": "completed이면 저장, Rhino 종료, 연결 해제가 모두 끝났다.\nunconfirmed이면 먼저 같은 connection_id·request_id로 결과를 조회한다. 팝업이나 종료의 증거는 아니다. 시험 Worksession의 저장 팝업은 저장소 루트 tests/README.md#worksession-종료-확인 절차를 따른다.",
       "enum": [
         "completed",
         "closing",
@@ -5785,6 +5785,8 @@ Rhino 문서를 저장한 뒤 해당 Rhino 창을 닫는다. 같은 connection_i
 
 ```txt
 Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 자료 목록, `metadata`는 메타데이터 키·저장 위치·값 형식, `rhino_scripting`은 스크립팅 문서, `rhinocode`는 실행 지침이다.
+
+새 세션에서 첫 설계 판단 전에 `fundamental`의 두 지침을 각각 조회한다. `framework`와 `workflow`는 작업에 맞게 조회한다. `policy`, `fundamental`, `framework`, `workflow` 중 한 항목만 지정한다. 원문과 출처·해시를 반환하며, 해당 그림은 같은 응답에 첨부한다.
 ```
 
 <details><summary>beyond · RhinoTerminal 입력 스키마</summary>
@@ -5793,12 +5795,35 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 {
   "additionalProperties": false,
   "properties": {
+    "framework": {
+      "enum": [
+        "defining-goal",
+        "about-rhino"
+      ],
+      "type": "string"
+    },
+    "fundamental": {
+      "enum": [
+        "drawing-analysis",
+        "space-and-assembly"
+      ],
+      "type": "string"
+    },
     "policy": {
       "enum": [
         "basic",
         "metadata",
         "rhino_scripting",
         "rhinocode"
+      ],
+      "type": "string"
+    },
+    "workflow": {
+      "enum": [
+        "inspection",
+        "drawing",
+        "construction_detail",
+        "feedback_reporting"
       ],
       "type": "string"
     }
@@ -5987,6 +6012,113 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
         "source_refs"
       ],
       "type": "object"
+    },
+    {
+      "properties": {
+        "guide_version": {
+          "type": "string"
+        },
+        "selected_guide": {
+          "anyOf": [
+            {
+              "properties": {
+                "fundamental": {
+                  "enum": [
+                    "drawing-analysis",
+                    "space-and-assembly"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "fundamental"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "framework": {
+                  "enum": [
+                    "defining-goal",
+                    "about-rhino"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "framework"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "workflow": {
+                  "enum": [
+                    "inspection",
+                    "drawing",
+                    "construction_detail",
+                    "feedback_reporting"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "workflow"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "source_refs": {
+          "items": {
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "guide_version",
+        "selected_guide",
+        "text",
+        "source_refs"
+      ],
+      "type": "object"
+    },
+    {
+      "properties": {
+        "error_code": {
+          "const": "invalid_arguments",
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "status": {
+          "const": "error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "error_code",
+        "message"
+      ],
+      "type": "object"
     }
   ],
   "properties": {
@@ -6014,7 +6146,16 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
       ],
       "type": "object"
     },
+    "error_code": {
+      "enum": [
+        "invalid_arguments"
+      ],
+      "type": "string"
+    },
     "guide_version": {
+      "type": "string"
+    },
+    "message": {
       "type": "string"
     },
     "policy": {
@@ -6051,6 +6192,57 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
       ],
       "type": "object"
     },
+    "selected_guide": {
+      "anyOf": [
+        {
+          "properties": {
+            "fundamental": {
+              "enum": [
+                "drawing-analysis",
+                "space-and-assembly"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "fundamental"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "framework": {
+              "enum": [
+                "defining-goal",
+                "about-rhino"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "framework"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "workflow": {
+              "enum": [
+                "inspection",
+                "drawing",
+                "construction_detail",
+                "feedback_reporting"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "workflow"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "selected_policy": {
       "enum": [
         "basic",
@@ -6078,6 +6270,12 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
       },
       "type": "array"
     },
+    "status": {
+      "enum": [
+        "error"
+      ],
+      "type": "string"
+    },
     "text": {
       "type": "string"
     },
@@ -6088,10 +6286,6 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
       "type": "array"
     }
   },
-  "required": [
-    "guide_version",
-    "selected_policy"
-  ],
   "type": "object"
 }
 ```
@@ -9126,7 +9320,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 **beyond · RhinoTerminal**
 
 ```txt
-클리핑 평면에서 도면을 생성·갱신·이동한다. Update는 기존 위치와 저장된 첨부 형상 설정을 사용한다. Create의 기본 범위는 활성 모델이다. include_attachments로 범위를 바꿀 수 있다. Move는 원점만 바꾼다. points는 클리핑 GUID별 문서 단위 절대 좌표다. 일부 클리핑만 끝날 수 있으므로 cuts와 unconfirmed_clipping_ids를 확인한다. Move에서는 모든 클리핑의 새 원점을 지정한다.
+클리핑 평면에서 도면을 생성·갱신·이동한다. 단면 계산에 첨부 참조 파일의 모델 형상을 포함하거나 제외할 수 있다. Update는 기존 위치를 유지하고 Move는 원점만 바꾼다. points는 클리핑 GUID별 문서 단위 절대 좌표다. 일부 클리핑만 끝날 수 있으므로 cuts와 unconfirmed_clipping_ids를 확인한다. Move에서는 모든 클리핑의 새 원점을 지정한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -9174,7 +9368,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
   ],
   "properties": {
     "clipping_ids": {
-      "description": "활성 모델 또는 Worksession 첨부 파일의 클리핑 평면 GUID. 최소 1개, 중복은 한 번만 처리.",
+      "description": "절단 위치를 지정하는 클리핑 평면 GUID. 최소 1개, 중복은 한 번만 처리.",
       "items": {
         "type": "string"
       },
@@ -9200,6 +9394,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
       "type": "boolean"
     },
     "include_attachments": {
+      "description": "true: 첨부 참조 형상 포함. false: 제외. 생략하면 Create는 제외, Update는 기존 설정 유지.",
       "type": "boolean"
     },
     "near_dark": {
@@ -9309,7 +9504,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
   ],
   "properties": {
     "clipping_ids": {
-      "description": "활성 모델 또는 Worksession 첨부 파일의 클리핑 평면 GUID. 최소 1개, 중복은 한 번만 처리.",
+      "description": "절단 위치를 지정하는 클리핑 평면 GUID. 최소 1개, 중복은 한 번만 처리.",
       "items": {
         "type": "string"
       },
@@ -9329,6 +9524,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
       "type": "boolean"
     },
     "include_attachments": {
+      "description": "true: 첨부 참조 형상 포함. false: 제외. 생략하면 Create는 제외, Update는 기존 설정 유지.",
       "type": "boolean"
     },
     "near_dark": {
@@ -14876,7 +15072,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
       "type": "string"
     },
     "construction_detail": {
-      "description": "research_01-get_construction_guidance tool에 field_groups: [\"rules\"]를 요청하고 선택한 구법 행의 systems[].construction_detail(라이브러리 등록명)을 그대로 전달. 생략 시 기존 값 유지, 키가 없으면 빈값 생성. \"\"는 기존 상세 설명을 비움.",
+      "description": "research_01-get_construction_guidance tool에 field_groups: [\"rules\"]를 요청하고 선택한 구법 행의 systems[].construction_detail(라이브러리 등록명)을 그대로 전달. 생략 시 기존 값을 유지하고 없는 키는 만들지 않음. \"\"는 빈값을 기록.",
       "type": "string"
     },
     "construction_system": {
@@ -14961,7 +15157,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
       "type": "string"
     },
     "construction_detail": {
-      "description": "research_01-get_construction_guidance tool에 field_groups: [\"rules\"]를 요청하고 선택한 구법 행의 systems[].construction_detail(라이브러리 등록명)을 그대로 전달. 생략 시 기존 값 유지, 키가 없으면 빈값 생성. \"\"는 기존 상세 설명을 비움.",
+      "description": "research_01-get_construction_guidance tool에 field_groups: [\"rules\"]를 요청하고 선택한 구법 행의 systems[].construction_detail(라이브러리 등록명)을 그대로 전달. 생략 시 기존 값을 유지하고 없는 키는 만들지 않음. \"\"는 빈값을 기록.",
       "type": "string"
     },
     "construction_system": {
@@ -15690,7 +15886,7 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
               "type": "array"
             },
             "goal": {
-              "description": "공백만 있는 목표는 거부.",
+              "description": "이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 회차 질문은 별도로 둔다.",
               "type": "string"
             },
             "holon_ids": {
@@ -15887,7 +16083,7 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
               "type": "array"
             },
             "goal": {
-              "description": "공백만 있는 목표는 거부.",
+              "description": "이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 회차 질문은 별도로 둔다.",
               "type": "string"
             },
             "holon_ids": {
@@ -16040,7 +16236,9 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
 **beyond · RhinoTerminal**
 
 ```txt
-새 회차를 시작하거나 resume으로 최신 회차를 재개한다. 호출 전에 저장된 Plan Goal과 최신 사용자 피드백을 대조한다. 피드백이 목표·범위·확정안을 바꾸면 Plan Goal부터 갱신하고, 단순 수정 피드백이면 Goal은 유지한다. plan_10-set_working tool의 step_id에 next_step_id를 전달해 Step을 선택한다.
+새 회차의 첫 Step 또는 `resume=true`인 최신 회차의 첫 미완료 Step을 시작하고 산출물 경로를 반환한다. 연결에 활성 Plan이 있으면 해당 `plan_id`를 안내하고 변경하지 않는다. 직전 회차의 미완료 기록은 새 회차를 막지 않는다. 필요한 지침은 context_01-get_policy tool에서 고른다.
+
+저장된 시작 선택이 현재 회차·판본 또는 실행 Step과 맞지 않으면 `stale_loop`로 거절하며 선택을 쓰거나 새 회차를 시작하지 않는다. 이전 경로는 plan_05-get tool에 `loop_no`와 `include_details=true`를 지정해 조회한다. 최신 기록을 확인하고 Rhino 변경·Temp 정리의 미확정 상태를 해결한 뒤, 남은 작업이 있을 때만 새 연결에서 `resume=true`로 명시적으로 재개한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -16129,6 +16327,77 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
         }
       ]
     },
+    "current_step": {
+      "anyOf": [
+        {
+          "properties": {
+            "depends_on": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "design_rationale": {
+              "type": "string"
+            },
+            "input_refs": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "loop_no": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "output_refs": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "position": {
+              "type": "integer"
+            },
+            "status": {
+              "enum": [
+                "pending",
+                "running",
+                "paused",
+                "completed",
+                "failed",
+                "blocked"
+              ],
+              "type": "string"
+            },
+            "step_id": {
+              "type": "string"
+            },
+            "step_type": {
+              "type": "string"
+            },
+            "takeaways": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "step_id",
+            "name",
+            "step_type",
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "error_code": {
       "type": "string"
     },
@@ -16144,6 +16413,9 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
     "message": {
       "type": "string"
     },
+    "next_step_guide": {
+      "type": "string"
+    },
     "next_step_id": {
       "anyOf": [
         {
@@ -16153,7 +16425,7 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
           "type": "null"
         }
       ],
-      "description": "다음 작업으로 선택할 첫 미완료 Step."
+      "description": "이미 선택·시작한 Step. 완료 회차를 재개하면 null."
     },
     "plan_artifact_dir": {
       "type": "string"
@@ -16201,6 +16473,9 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
                   "kind": {
                     "type": "string"
                   },
+                  "loop_no": {
+                    "type": "integer"
+                  },
                   "name": {
                     "type": "string"
                   },
@@ -16209,6 +16484,9 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
                       "type": "string"
                     },
                     "type": "array"
+                  },
+                  "position": {
+                    "type": "integer"
                   },
                   "status": {
                     "enum": [
@@ -16256,6 +16534,9 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
     "status": {
       "type": "string"
     },
+    "step_id": {
+      "type": "string"
+    },
     "steps": {
       "items": {
         "properties": {
@@ -16277,6 +16558,9 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
           "kind": {
             "type": "string"
           },
+          "loop_no": {
+            "type": "integer"
+          },
           "name": {
             "type": "string"
           },
@@ -16285,6 +16569,9 @@ Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 �
               "type": "string"
             },
             "type": "array"
+          },
+          "position": {
+            "type": "integer"
           },
           "status": {
             "enum": [
@@ -17568,7 +17855,7 @@ Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset`
 **beyond · RhinoTerminal**
 
 ```txt
-첫 Loop를 시작하기 전에 현재 Plan의 산출물 폴더명을 바꾼다. 먼저 plan_10-set_working tool로 폴더를 만든다.
+첫 Loop 전에 이미 산출물 폴더를 소유한 Plan의 폴더명을 바꾼다. 새 Plan은 첫 plan_03-execute_looping tool에서 `artifact_name`으로 이름을 정한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -17662,18 +17949,18 @@ Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset`
 </details>
 
 
-### 50. plan_10-set_working
+### 50. plan_11-next_step
 
 **beyond · RhinoTerminal**
 
 ```txt
-현재 연결의 산출물 작업 대상으로 Plan과 선택적인 Step 지정. 작업 실행과 Plan·Step 상태 변경은 별도.
+현재 Step을 완료하고 Temp 정리 확인 후 다음 Step을 시작한다. 앞에 미완료 Step이 있으면 변경 없이 거절하고, 모든 Step이 완료되어야 회차를 닫고 `artifact_dir`을 반환한다. 실제 결과를 한 번 보고하고 멈춘다. 도면이 있으면 반환 경로를 사용한다. Plan은 사용자 확인 후 plan_12-update tool로 별도 완료한다. 결과가 불명확하면 재호출하지 말고 context_04-get_project_info tool 및 plan_05-get tool로 확인한다.
 
-Step을 시작하기 전에 plan_03-execute_looping tool에서 반환한 Goal과 최신 피드백을 대조한다. 목표·범위·확정안이 달라졌으면 기존 Plan Goal을 먼저 갱신하고, 단순 수정이면 유지한다.
+같은 연결에서 이미 전환 중이면 겹친 호출은 `step_transition_in_progress`로 거절하며 아무것도 바꾸지 않는다. 첫 요청의 결과를 기다린다.
 
-첫 Step을 제외하면 같은 Plan·최신 Loop의 직전 Step이 완료되어야 선택할 수 있다. 직전 Step에 저장된 결론과 판단 이유는 `previous_step`으로 넘긴다.
+`step_temp_cleanup_failed`이면 Step 완료는 저장됐으나 Temp 정리가 확인되지 않아 전환을 멈춘 상태다. 요청을 반복하거나 바로 다른 연결로 넘어가지 않는다. 같은 연결에서 Rhino의 Temp와 Plan·Step을 확인하고 정리 문제를 해결한다. 남은 Step이 있을 때만 해결 후 새 연결에서 plan_03-execute_looping tool에 `resume=true`를 명시한다.
 
-최초 선택에서 산출물 경로를 정하면 리비전이 증가할 수 있음. 이후 같은 경로 재사용. `artifact_dir`은 Loop 시작 전 Plan 루트, 시작 후 현재 회차 폴더.
+`step_selection_unconfirmed`(`cleanup_state=confirmed`)이면 Step 완료와 Temp 정리는 확인됐으나 선택 전환은 확인되지 않았다. Temp 정리를 반복하지 않는다. 선택이 복구되지 않으면 모델과 Plan 기록을 확인한 뒤 해당 회차가 최신이고 미완료 Step이 남은 경우에만 새 연결에서 `resume=true`로 이어간다. 모두 완료됐다면 새 회차를 시작하지 말고 plan_05-get tool의 Plan 상세에 `loop_no`를 지정해 `plan.loop_artifact_dir`을 확인한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -17682,39 +17969,15 @@ Step을 시작하기 전에 plan_03-execute_looping tool에서 반환한 Goal과
 {
   "additionalProperties": false,
   "properties": {
-    "artifact_name": {
-      "description": "최초 폴더명. 생략하면 목표에서 정하고 `YYMMDD_` 접두사를 붙임. 기존 폴더와 다른 이름은 거부.",
-      "type": "string"
-    },
     "connection_id": {
       "maxLength": 32,
       "minLength": 32,
       "pattern": "^[0-9a-f]{32}$",
       "type": "string"
-    },
-    "loop_no": {
-      "anyOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "지정한 회차가 최신 회차인지 확인한다."
-    },
-    "plan_id": {
-      "description": "plan_08-list tool의 request.target=plan 응답에 있는 plans[].plan_id 또는 plan_05-get tool의 plan_id",
-      "type": "string"
-    },
-    "step_id": {
-      "description": "생략하면 Plan만 선택.",
-      "type": "string"
     }
   },
   "required": [
-    "connection_id",
-    "plan_id"
+    "connection_id"
   ],
   "type": "object"
 }
@@ -17727,34 +17990,7 @@ Step을 시작하기 전에 plan_03-execute_looping tool에서 반환한 Goal과
 ```json
 {
   "additionalProperties": false,
-  "properties": {
-    "artifact_name": {
-      "description": "최초 폴더명. 생략하면 목표에서 정하고 `YYMMDD_` 접두사를 붙임. 기존 폴더와 다른 이름은 거부.",
-      "type": "string"
-    },
-    "loop_no": {
-      "anyOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "지정한 회차가 최신 회차인지 확인한다."
-    },
-    "plan_id": {
-      "description": "plan_08-list tool의 request.target=plan 응답에 있는 plans[].plan_id 또는 plan_05-get tool의 plan_id",
-      "type": "string"
-    },
-    "step_id": {
-      "description": "생략하면 Plan만 선택.",
-      "type": "string"
-    }
-  },
-  "required": [
-    "plan_id"
-  ],
+  "properties": {},
   "type": "object"
 }
 ```
@@ -17774,11 +18010,158 @@ Step을 시작하기 전에 plan_03-execute_looping tool에서 반환한 Goal과
         {
           "type": "null"
         }
+      ]
+    },
+    "changed": {
+      "type": "boolean"
+    },
+    "cleanup_state": {
+      "type": "string"
+    },
+    "completed_step": {
+      "properties": {
+        "depends_on": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "design_rationale": {
+          "type": "string"
+        },
+        "input_refs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "loop_no": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "output_refs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "position": {
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "running",
+            "paused",
+            "completed",
+            "failed",
+            "blocked"
+          ],
+          "type": "string"
+        },
+        "step_id": {
+          "type": "string"
+        },
+        "step_type": {
+          "type": "string"
+        },
+        "takeaways": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "step_id",
+        "name",
+        "step_type",
+        "status"
       ],
-      "description": "script_01-run_project_python tool의 작업 디렉터리."
+      "type": "object"
+    },
+    "current_step": {
+      "anyOf": [
+        {
+          "properties": {
+            "depends_on": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "design_rationale": {
+              "type": "string"
+            },
+            "input_refs": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "loop_no": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            },
+            "output_refs": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "position": {
+              "type": "integer"
+            },
+            "status": {
+              "enum": [
+                "pending",
+                "running",
+                "paused",
+                "completed",
+                "failed",
+                "blocked"
+              ],
+              "type": "string"
+            },
+            "step_id": {
+              "type": "string"
+            },
+            "step_type": {
+              "type": "string"
+            },
+            "takeaways": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "step_id",
+            "name",
+            "step_type",
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "error_code": {
       "type": "string"
+    },
+    "issues": {
+      "items": {},
+      "type": "array"
+    },
+    "loop_finished": {
+      "type": "boolean"
     },
     "loop_no": {
       "type": "integer"
@@ -17786,29 +18169,31 @@ Step을 시작하기 전에 plan_03-execute_looping tool에서 반환한 Goal과
     "message": {
       "type": "string"
     },
+    "next_step_guide": {
+      "type": "string"
+    },
+    "plan": {
+      "additionalProperties": true,
+      "type": "object"
+    },
     "plan_artifact_dir": {
       "type": "string"
     },
     "plan_id": {
       "type": "string"
     },
-    "previous_step": {
-      "description": "같은 회차의 직전 Step에 값이 저장된 메모만 원문 그대로 반환.",
-      "properties": {
-        "design_rationale": {
-          "type": "string"
-        },
-        "takeaways": {
-          "type": "string"
-        }
-      },
-      "type": "object"
+    "requires_reconciliation": {
+      "type": "boolean"
     },
     "revision": {
       "type": "integer"
     },
     "status": {
       "type": "string"
+    },
+    "step": {
+      "additionalProperties": true,
+      "type": "object"
     },
     "step_id": {
       "type": "string"
@@ -17828,13 +18213,15 @@ Step을 시작하기 전에 plan_03-execute_looping tool에서 반환한 Goal과
 ```txt
 Phase·Plan 작업 정보 또는 Step 상태·입출력 참조·판단 기록 수정. Plan·Step은 현재 회차만 수정 가능.
 
+현재 연결의 활성 Plan·Loop·Step을 `completed`로 바꾸려 하면 `active_step_requires_next_step`으로 거절한다. 함께 보낸 필드와 Rhino Temp는 바꾸지 않는다. 활성 Step의 기록은 `status`를 빼고 수정하고, 완료·전환에는 plan_11-next_step tool을 쓴다.
+
 첫 Step을 제외하면 같은 Plan·최신 Loop의 직전 Step이 `completed`여야 이 Step을 `running` 또는 `completed`로 지정할 수 있다.
 
 `depends_on`, `input_refs`, `output_refs`는 `add`/`remove` 패치. 나머지 대상·산출물·상하위 관계 배열은 전체 교체. 생략·`null`은 기존 값 유지, 교체 배열의 `[]`는 전체 삭제.
 
 응답 `status`는 모두 반영해 값이 바뀌면 `updated`, 바뀐 값이 없으면 `no_change`, 변경과 건너뛴 항목이 함께 있으면 `partial_success`. 이미 추가된 값, 없어서 지울 수 없는 값, 중복·잘못된 값과 두 목록에 동시에 넣은 값은 issues에서 확인. Step을 `completed`로 지정하면 함께 전달한 필드와 한 번에 저장.
 
-Plan 완료는 사용자 확인 후 지정.
+Plan 완료는 사용자 확인 후 지정. 최종 관리 출력은 모든 Step을 완료하고 정상 종료한 최신 회차의 기존 폴더에, 같은 연결에서만 가능하다. 이미 완료된 Plan의 새 회차는 정상 종료한 같은 연결에서 `target="plan"`, `status="completed"`, 해당 `loop_no`를 지정해 다른 수정과 별도로 승인한다. 이 승인은 `no_change`를 유지하며 첫 유효 승인에만 출력 안내를 반환한다. 종료가 미확정이거나 연결이 바뀌면 plan_05-get tool로 기존 파일 위치만 확인한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -18036,7 +18423,7 @@ Plan 완료는 사용자 확인 후 지정.
                   "type": "null"
                 }
               ],
-              "description": "빈 목표는 거부."
+              "description": "이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 합의한 범위·완료 기준·고정 조건은 사용자 확인 후에만 변경한다."
             },
             "holon_ids": {
               "anyOf": [
@@ -18497,7 +18884,7 @@ Plan 완료는 사용자 확인 후 지정.
                   "type": "null"
                 }
               ],
-              "description": "빈 목표는 거부."
+              "description": "이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 합의한 범위·완료 기준·고정 조건은 사용자 확인 후에만 변경한다."
             },
             "holon_ids": {
               "anyOf": [
@@ -19589,8 +19976,7 @@ Plan 완료는 사용자 확인 후 지정.
 **beyond · RhinoTerminal**
 
 ```txt
-Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구성원을 복원
-응답의 인덱스는 object_ids에서 0부터 센다.
+Rhino 객체 또는 일반 그룹을 Scene에 추가한다. Holon과 그 내부 중첩 그룹은 일반 그룹으로 등록하지 않는다. 인덱스는 각 배열에서 0부터 센다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -19609,8 +19995,15 @@ Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구�
       "description": "생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.",
       "type": "string"
     },
+    "group_ids": {
+      "description": "현재 문서의 일반 Rhino 그룹 GUID, 최대 64개.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "object_ids": {
-      "description": "일반 형상·클리핑 평면의 Rhino 객체 GUID, 최대 4096개.",
+      "description": "최대 4096개. object_ids 또는 group_ids가 필요하다.",
       "items": {
         "type": "string"
       },
@@ -19623,7 +20016,6 @@ Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구�
   },
   "required": [
     "connection_id",
-    "object_ids",
     "scene_id"
   ],
   "type": "object"
@@ -19642,8 +20034,15 @@ Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구�
       "description": "생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.",
       "type": "string"
     },
+    "group_ids": {
+      "description": "현재 문서의 일반 Rhino 그룹 GUID, 최대 64개.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "object_ids": {
-      "description": "일반 형상·클리핑 평면의 Rhino 객체 GUID, 최대 4096개.",
+      "description": "최대 4096개. object_ids 또는 group_ids가 필요하다.",
       "items": {
         "type": "string"
       },
@@ -19655,7 +20054,6 @@ Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구�
     }
   },
   "required": [
-    "object_ids",
     "scene_id"
   ],
   "type": "object"
@@ -19673,6 +20071,12 @@ Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구�
       "contentMediaType": "application/json",
       "contentSchema": {
         "properties": {
+          "already_present_group_indices": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "already_present_indices": {
             "description": "Holon을 통해 이미 포함된 객체도 해당",
             "items": {
@@ -19680,8 +20084,40 @@ Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구�
             },
             "type": "array"
           },
+          "display_sync": {
+            "properties": {
+              "changed_groups": {
+                "type": "integer"
+              },
+              "changed_objects": {
+                "type": "integer"
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "confirmed",
+                  "not_connected",
+                  "not_applied",
+                  "unconfirmed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          },
           "error_code": {
             "type": "string"
+          },
+          "failed_group_indices": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
           },
           "failed_indices": {
             "items": {
@@ -20290,6 +20726,12 @@ Holon의 유효 구성원을 선택·격리·확대한다. 격리 해제는 view
             "properties": {
               "description": {
                 "type": "string"
+              },
+              "direct_group_ids": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "direct_holons": {
                 "items": {
@@ -21412,8 +21854,7 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존. 변경 여부가 불확�
 **beyond · RhinoTerminal**
 
 ```txt
-객체를 Scene에서 제외. Rhino 형상과 Holon 그룹은 보존.
-응답의 인덱스는 object_ids에서 0부터 센다.
+객체를 Scene에서 제외하거나 일반 그룹의 직접 등록을 해제한다. Rhino 형상과 그룹, 다른 Scene 관계는 보존한다. 인덱스는 각 배열에서 0부터 센다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -21432,8 +21873,15 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존. 변경 여부가 불확�
       "description": "생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.",
       "type": "string"
     },
+    "group_ids": {
+      "description": "직접 등록한 일반 Rhino 그룹 GUID, 최대 64개.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "object_ids": {
-      "description": "일반 형상·클리핑 평면의 Rhino 객체 GUID, 최대 4096개.",
+      "description": "최대 4096개. object_ids 또는 group_ids가 필요하다.",
       "items": {
         "type": "string"
       },
@@ -21446,7 +21894,6 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존. 변경 여부가 불확�
   },
   "required": [
     "connection_id",
-    "object_ids",
     "scene_id"
   ],
   "type": "object"
@@ -21465,8 +21912,15 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존. 변경 여부가 불확�
       "description": "생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.",
       "type": "string"
     },
+    "group_ids": {
+      "description": "직접 등록한 일반 Rhino 그룹 GUID, 최대 64개.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "object_ids": {
-      "description": "일반 형상·클리핑 평면의 Rhino 객체 GUID, 최대 4096개.",
+      "description": "최대 4096개. object_ids 또는 group_ids가 필요하다.",
       "items": {
         "type": "string"
       },
@@ -21478,7 +21932,6 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존. 변경 여부가 불확�
     }
   },
   "required": [
-    "object_ids",
     "scene_id"
   ],
   "type": "object"
@@ -21496,14 +21949,52 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존. 변경 여부가 불확�
       "contentMediaType": "application/json",
       "contentSchema": {
         "properties": {
+          "already_absent_group_indices": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "already_absent_indices": {
             "items": {
               "type": "integer"
             },
             "type": "array"
           },
+          "display_sync": {
+            "properties": {
+              "changed_groups": {
+                "type": "integer"
+              },
+              "changed_objects": {
+                "type": "integer"
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "confirmed",
+                  "not_connected",
+                  "not_applied",
+                  "unconfirmed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          },
           "error_code": {
             "type": "string"
+          },
+          "failed_group_indices": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
           },
           "failed_indices": {
             "items": {
@@ -21539,7 +22030,7 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존. 변경 여부가 불확�
 **beyond · RhinoTerminal**
 
 ```txt
-현재 Rhino 구성원으로 Holon 등록 정보를 갱신한다. holon_ids 또는 scene_id로 대상을 선택한다. 둘 다 생략하면 연결 모델 전체를 확인한다. holon_ids는 서로 다른 ID 1~64개다. 한 Holon의 그룹 일치를 확인하려면 holon_id와 rhino_group_id를 함께 보낸다. Scene 범위에 부모 Holon이 빠져 있으면 응답의 next_action을 따른다.
+현재 Rhino 구성원으로 Holon 등록 정보를 갱신한다. holon_ids 또는 scene_id로 대상을 선택한다. 둘 다 생략하면 연결 모델 전체를 확인한다. holon_ids는 서로 다른 ID 1~64개다. 한 Holon의 그룹 일치를 확인하려면 holon_id와 rhino_group_id를 함께 보낸다. Scene 범위에 부모 Holon이 빠져 있거나 Undo 복원이 해당 문서의 일반 그룹 상한을 넘기면 쓰지 않고 거절한다. 응답의 next_action을 확인한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -21687,6 +22178,32 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존. 변경 여부가 불확�
           "checked": {
             "type": "integer"
           },
+          "display_sync": {
+            "properties": {
+              "changed_groups": {
+                "type": "integer"
+              },
+              "changed_objects": {
+                "type": "integer"
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "confirmed",
+                  "not_connected",
+                  "not_applied",
+                  "unconfirmed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          },
           "error_code": {
             "type": "string"
           },
@@ -21762,7 +22279,7 @@ Holon 등록 해제. Rhino 형상과 그룹은 보존. 변경 여부가 불확�
 **beyond · RhinoTerminal**
 
 ```txt
-Scene의 이름, 설명, 프로젝트 파일 연결 수정. 생략하거나 null인 항목은 기존 값을 유지한다.
+Scene의 이름, 설명, 프로젝트 파일 연결 수정. 생략하거나 null인 항목은 기존 값을 유지한다. DB 이름 저장과 Rhino 표시 반영은 별도 결과다. Undo/Redo 보존을 위해 현재 Rhino 표시를 쓰지 않으며 타 문서도 열지 않는다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -21887,6 +22404,32 @@ Scene의 이름, 설명, 프로젝트 파일 연결 수정. 생략하거나 null
       "contentMediaType": "application/json",
       "contentSchema": {
         "properties": {
+          "display_sync": {
+            "properties": {
+              "changed_groups": {
+                "type": "integer"
+              },
+              "changed_objects": {
+                "type": "integer"
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "confirmed",
+                  "not_connected",
+                  "not_applied",
+                  "unconfirmed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          },
           "error_code": {
             "type": "string"
           },
@@ -21933,7 +22476,7 @@ Scene의 이름, 설명, 프로젝트 파일 연결 수정. 생략하거나 null
 **beyond · RhinoTerminal**
 
 ```txt
-건축 요소의 묶음을 Holon으로 등록하거나 갱신한다. 기존 Rhino 그룹의 이름은 Rhino에서 읽는다. 새 Holon은 Scene 연결 없이 등록하며, 기존 Holon을 갱신해도 Scene 연결은 유지된다. Scene 연결은 scene_14-change_holon_membership tool에서 변경한다. 등록 변경 여부가 불확실하면 scene_11-sync_holon tool로 확인한다.
+건축 요소의 묶음을 Holon으로 등록하거나 갱신한다. 기존 그룹 이름은 Rhino에서 읽는다. 같은 그룹의 일반 Scene 소속은 Holon 연결로 이전한다. 일반 소속이 없는 새 Holon은 Scene 연결 없이 등록한다. 등록 변경 여부가 불확실하면 scene_11-sync_holon tool로 확인한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -22090,6 +22633,32 @@ Scene의 이름, 설명, 프로젝트 파일 연결 수정. 생략하거나 null
       "contentMediaType": "application/json",
       "contentSchema": {
         "properties": {
+          "display_sync": {
+            "properties": {
+              "changed_groups": {
+                "type": "integer"
+              },
+              "changed_objects": {
+                "type": "integer"
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "confirmed",
+                  "not_connected",
+                  "not_applied",
+                  "unconfirmed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          },
           "error_code": {
             "type": "string"
           },
@@ -22244,6 +22813,32 @@ Scene의 이름, 설명, 프로젝트 파일 연결 수정. 생략하거나 null
           "changed": {
             "type": "boolean"
           },
+          "display_sync": {
+            "properties": {
+              "changed_groups": {
+                "type": "integer"
+              },
+              "changed_objects": {
+                "type": "integer"
+              },
+              "message": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "confirmed",
+                  "not_connected",
+                  "not_applied",
+                  "unconfirmed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "type": "object"
+          },
           "error_code": {
             "type": "string"
           },
@@ -22379,7 +22974,7 @@ Scene의 이름, 설명, 프로젝트 파일 연결 수정. 생략하거나 null
 **beyond · RhinoTerminal**
 
 ```txt
-선택한 Plan·Loop 폴더에서 Python을 실행한다. 상대 경로로 산출물을 쓰고 JSON 결과는 result에 할당한다.
+실행 중인 회차 폴더에서 Python을 실행한다. 같은 연결에서 최신 회차를 정상 종료하고 사용자 확인 후 Plan을 완료했다면 기존 회차 폴더를 최종 출력에 사용할 수 있다. 상대 경로로 산출물을 쓰고 JSON 결과는 result에 할당한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -22579,7 +23174,7 @@ Scene의 이름, 설명, 프로젝트 파일 연결 수정. 생략하거나 null
 **beyond · RhinoTerminal**
 
 ```txt
-RhinoCode에서 스크립트나 명령을 실행한다. 완료가 불확실하면 request_id로 실행 기록과 모델 상태를 확인한다.
+RhinoCode에서 스크립트나 명령을 실행한다. 관리 출력은 실행 중인 회차 또는 같은 연결에서 정상 종료하고 Plan 완료까지 확인한 최신 회차에 한한다. 실행 완료가 불확실하면 request_id로 실행 기록과 모델 상태를 확인한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>

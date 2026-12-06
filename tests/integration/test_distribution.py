@@ -9,6 +9,7 @@ import sys
 
 from jsonschema import Draft202012Validator
 from mcp.client.stdio import StdioServerParameters
+from mcp.types import BlobResourceContents
 import pytest
 
 from render_tool_declarations import ROOT, isolated_environment, open_stdio, stdio_parameters
@@ -159,6 +160,52 @@ def test_installed_wheel_policy(tmp_path, wheel_install):
                 else:
                     assert value["text"] == next(iter(expected.values())).strip()
                     assert value["text"]
+
+    asyncio.run(inspect())
+
+
+def test_installed_rhinobeyond_guides(tmp_path, wheel_install):
+    sources = ROOT / "src/mcp/context/guides"
+    cases = {"fundamental": ("drawing-analysis", "space-and-assembly"),
+             "framework": ("defining-goal", "about-rhino"),
+             "workflow": ("inspection", "drawing", "construction_detail", "feedback_reporting")}
+    params = StdioServerParameters(command=sys.executable, args=["-I", "-B", "-X", "utf8", "-c", _ENTRY_POINT,
+                                                                str(wheel_install), "serve"], cwd=tmp_path,
+                                   env=isolated_environment(tmp_path / "state"))
+
+    async def inspect():
+        async with open_stdio(params) as (client, _):
+            name = "context_01-get_policy"
+            tool = next(t for t in (await client.list_tools()).tools if t.name == name)
+            assert tool.output_schema is not None
+            validate = Draft202012Validator(tool.output_schema).validate
+            for selector, names in cases.items():
+                for key in names:
+                    reply = await client.call_tool(name, {selector: key})
+                    assert not reply.is_error, reply.content
+                    value = reply.structured_content
+                    validate(value)
+                    relative = f"{selector}/{key}.md"
+                    expected = (sources / relative).read_text(encoding="utf-8-sig")
+                    assert value["text"] == expected
+                    assert value["source_refs"][0] == {
+                        "path": f"src/mcp/context/guides/{relative}",
+                        "sha256": sha256(expected.encode("utf-8")).hexdigest(),
+                    }
+                    if key == "space-and-assembly":
+                        images = [b64decode(item.data) for item in reply.content if item.type == "image"]
+                        assert images == [(sources / "fundamental/assets" / name).read_bytes()
+                                          for name in ("resident-porch.png", "roof-drainage.png")]
+                    if key == "drawing":
+                        asset, = [item.resource for item in reply.content if item.type == "resource"]
+                        assert isinstance(asset, BlobResourceContents)
+                        assert b64decode(asset.blob) == (sources / "workflow/assets/layout-review.svg").read_bytes()
+            for args in ({"policy": "basic", "framework": "defining-goal"},
+                         {"framework": "defining-goal", "workflow": "inspection"},
+                         {"fundamental": "drawing-analysis", "policy": "basic"},
+                         {"framework": "space-and-assembly"}):
+                reply = await client.call_tool(name, args)
+                assert reply.structured_content["error_code"] == "invalid_arguments"
 
     asyncio.run(inspect())
 

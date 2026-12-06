@@ -56,19 +56,9 @@ For multi-mode work, identify relevant phase transitions and what each transitio
 
 Discuss any material uncertainty concerning scope, mode choice, allowed changes, or authority with the user. Be especially clear about whether the task is limited to investigation/recommendation or extends to changing the subject.
 
-Before starting the Loop, choose or confirm the Plan's workflow:
+Choose a Plan template by the result the user needs. Develop spatial alternatives with spatial development; develop the design through drawings with drawing development; correct existing geometry with model revision; produce already-decided sheets with drawing. A distinct design question or deliverable can justify a separate Plan. When continuing an existing Plan, read its actual Steps, applicable dependencies, and project-file scope; a project may remap a named template.
 
-1. Find the current Plan with `context_04-get_project_info` tool (`option=["current_plan_loop_step"]`, `include_ids=true`). Use `plan_08-list` tool with `request.target="plan"` to find related Plans and `request.target="step"` plus `plan_id` to read actual Steps. When continuing the same Plan, record any agreed change to its Goal before the next Loop. Use a separate Plan when taking on a distinct design question or workflow, and carry forward the applicable decisions.
-2. Compare the available scopes against the task. The `plan_02-create` tool's `request.scope` description lists built-in keys. Use `spatial_development` to develop spatial alternatives, `model_revision` to correct existing geometry, and `drawing_development` to develop the design through drawings. Use `drawing` for production of already-decided drawings. Choose by the result the user needs.
-3. Check the template registry only if a custom mapping could change the choice. On the same connection request `option=["project","current_plan_loop_step"]`. Resolve the relative `current_plan_loop_step.database` under the returned absolute `project.project_root` and confirm the existing file is inside that project. Open it in SQLite read-only mode and run the query below. A project can remap a built-in scope. If the registry is unavailable, use the existing Plan's actual Steps and leave the mapping unverified.
-
-   ```sql
-   SELECT scope, template_scope FROM planning_scopes ORDER BY scope;
-   ```
-
-Record one sentence in the Goal explaining why the scope and existing or separate Plan fit this round. After creating an authorized Plan, check its actual Step order before starting the Loop.
-
-Confirm the Plan's project files against the project catalog before the Loop. Select the files covered by this Plan and choose its Phase separately.
+Keep the current review question and feedback outside the Plan Goal. Update a previously agreed outcome, scope, or fixed condition only after the user confirms the change.
 
 ### 5. Define quality, evidence, and completion
 
@@ -80,7 +70,7 @@ Make the intended end state concrete with a representative use case or before/af
 
 ### 6. Synthesize, challenge, and explicitly confirm
 
-Propose a coherent **Plan Goal** that says what to develop, why, and what must hold while exploring it. It preserves material user decisions and their rationale, separates facts from assumptions, and identifies unresolved consequential issues.
+Propose a **Plan Goal** that says what must be true or confirmed, and to what extent, for this Plan to be done. It preserves material user decisions and their rationale, separates facts from assumptions, and identifies unresolved consequential issues.
 
 **Present the draft or an accurate decision-level synopsis to the user for explicit alignment.** Invite corrections, challenges, and revisions. Do not equate “I can proceed” with “we agree,” and do not treat the absence of objection as consent.
 
@@ -88,7 +78,7 @@ Revise with the user as needed. A consequential unresolved user-owned decision r
 
 ### 7. Record the Goal and carry it into the design work
 
-After alignment, set or update the Plan Goal. State what to develop and why, the conditions to keep, and the choices left open for exploration. When execution is authorized, start or resume the Loop with `plan_03-execute_looping` and follow the Steps of that Plan.
+Record the agreed outcome, scope, fixed conditions, and choices left open for exploration. Keep the reason for significant decisions in the decision record.
 
 Carry the reasoning into the drawing and modeling. The Goal sets a direction to test, not an answer to implement unchanged. Revisit relevant choices when work or critique uncovers evidence that changes the direction. Discuss consequential changes to user-set conditions with the user and record what prompted the change. Do not restart the whole interview for an unaffected decision.
 

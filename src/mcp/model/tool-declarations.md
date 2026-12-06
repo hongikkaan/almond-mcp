@@ -16,7 +16,7 @@ declare const tools: {
     material_id: string;
     // 객체 속성 User Text의 부재 역할. 구법 분류와 column, beam, frame, support 중 선택. ""는 기존 값을 보존하고 키가 없으면 빈값을 기록.
     structural_role: StructuralRole | "";
-    // research_01-get_construction_guidance tool에 field_groups: ["rules"]를 요청하고 선택한 구법 행의 systems[].construction_detail(라이브러리 등록명)을 그대로 전달. 생략 시 기존 값 유지, 키가 없으면 빈값 생성. ""는 기존 상세 설명을 비움.
+    // research_01-get_construction_guidance tool에 field_groups: ["rules"]를 요청하고 선택한 구법 행의 systems[].construction_detail(라이브러리 등록명)을 그대로 전달. 생략 시 기존 값을 유지하고 없는 키는 만들지 않음. ""는 빈값을 기록.
     construction_detail?: string;
     // research_01-get_construction_guidance tool에서 선택한 같은 행의 systems[].system_id(라이브러리 ID)를 전달. 기록된 ID로 같은 도구에서 역조회. 생략 또는 ""는 기존 상태 보존.
     construction_system?: string;

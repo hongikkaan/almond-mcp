@@ -71,15 +71,15 @@ def test_retiring_one_connection_keeps_the_other_and_shared_work(tmp_path):
         first = Workspace(paths_a, AlmondStore(paths_a["state_db"]))
         second = Workspace(paths_b, AlmondStore(paths_b["state_db"]))
         plan_id = first.store.create_plan(goal="Record the lobby proposal")["plan_id"]
-        first.select(plan_id, artifact_name="261126_lobby")
+        first.execute_looping(plan_id, artifact_name="261126_lobby")
         second.select(plan_id)
-        first.execute_looping(plan_id)
 
         drawing = first.artifact_path() / "section.txt"
         drawing.parent.mkdir(parents=True)
         drawing.write_text(proof, encoding="utf-8")
-        assert second.store.get_plan(plan_id)["loop_no"] == 1
-        assert second.current()["loop_no"] == 0
+        first.store.execute_looping(plan_id)
+        assert second.store.get_plan(plan_id)["loop_no"] == 2
+        assert second.current()["loop_no"] == 1
         with pytest.raises(ValueError, match="read-only"):
             second.artifact_path()
 
@@ -94,7 +94,7 @@ def test_retiring_one_connection_keeps_the_other_and_shared_work(tmp_path):
         assert (scratch_b / "operation.txt").read_text(encoding="utf-8") == scratch_b.name
         assert drawing.read_text(encoding="utf-8") == proof
         second.select(plan_id)
-        assert second.artifact_path() == drawing.parent
+        assert second.artifact_path() == drawing.parent.with_name("02")
 
 
 def test_step_selection_uses_immediate_current_predecessor(tmp_path):
@@ -119,6 +119,8 @@ def test_step_selection_uses_immediate_current_predecessor(tmp_path):
     store.update_plan_step(plan_id, first, "paused")
     assert workspace.select(plan_id, third)["previous_step"] == {"design_rationale": "Use the existing wall."}
 
+    _, new_paths = _connect(tmp_path, "Study.3dm", "B")
+    workspace = Workspace(new_paths, store)
     next_loop = workspace.execute_looping(plan_id)
     with pytest.raises(ValueError):
         workspace.select(plan_id, second, loop_no=loop["loop_no"])
@@ -157,7 +159,6 @@ def test_pre_loop_database_keeps_step_history_and_files(tmp_path):
     workspace = Workspace(paths, store)
     before = store.get_plan(plan_id)
     first, second = [item["step_id"] for item in before["steps"]]
-    workspace.select(plan_id, second)
     workspace.execute_looping(plan_id)
     with pytest.raises(ValueError, match=first):
         workspace.select(plan_id, second)
@@ -171,8 +172,6 @@ def test_failed_loop_keeps_selected_step_and_revision(tmp_path):
     _, paths = _connect(tmp_path, "Study.3dm", "A")
     store = AlmondStore(paths["state_db"])
     workspace = Workspace(paths, store)
-    selected = store.create_plan(goal="Keep this selection")
-    workspace.select(selected["plan_id"], selected["steps"][0]["step_id"])
     current = workspace.current()
     other = store.create_plan(goal="Try another Loop")
 
@@ -189,7 +188,8 @@ def test_failed_loop_keeps_selected_step_and_revision(tmp_path):
     assert not (tmp_path / ".almond" / "produced").exists()
 
 
-def test_retry_recovers_loop_after_selection_publication_fails(tmp_path):
+@pytest.mark.parametrize("superseded", (False, True))
+def test_retry_recovers_loop_after_selection_publication_fails(tmp_path, monkeypatch, superseded):
     _, paths = _connect(tmp_path, "Study.3dm", "A")
     store = AlmondStore(paths["state_db"])
     workspace = Workspace(paths, store)
@@ -197,22 +197,241 @@ def test_retry_recovers_loop_after_selection_publication_fails(tmp_path):
 
     # Block only the connection-local write after the SQLite commit.
     selection = Path(paths["session_dir"]) / "work.json"
-    selection.mkdir()
-    with pytest.raises(OSError):
-        workspace.execute_looping(plan_id, feedback="Keep the section")
+
+    def fail_publish(path, payload):
+        if path == selection:
+            raise OSError("selection publication failed")
+        write_json(path, payload)
+
+    with monkeypatch.context() as fault:
+        fault.setattr("workspace.write_json", fail_publish)
+        with pytest.raises(OSError, match="publication failed"):
+            workspace.execute_looping(plan_id, feedback="Keep the section")
     committed = store.get_plan(plan_id)
     first, second = [item["step_id"] for item in committed["steps"][:2]]
     # A blocked Step must leave the pending publication for the Loop retry.
     with pytest.raises(ValueError, match=first):
         workspace.select(plan_id, second)
-    selection.rmdir()
+    if superseded:
+        _, other_paths = _connect(tmp_path, "Study.3dm", "B")
+        current = Workspace(other_paths, store).execute_looping(plan_id)
+        assert current["loop_no"] == 2
 
     reopened = Workspace(paths, AlmondStore(paths["state_db"]))
     retry = reopened.execute_looping(plan_id, feedback="Keep the section")
+    if superseded:
+        assert retry["error_code"] == "stale_loop" and retry["plan_id"] == plan_id
+        assert reopened.current()["plan_id"] == "" and not selection.exists()
+        assert reopened.store.get_plan(plan_id, loop_no=1)["loop_artifact_dir"] == committed["loop_artifact_dir"]
+        assert reopened.store.get_plan(plan_id)["loop_no"] == 2
+        return
     assert retry["loop_no"] == committed["loop_no"] == 1
     assert retry["revision"] == committed["revision"]
     assert reopened.current()["artifact_dir"] == retry["artifact_dir"]
-    assert reopened.execute_looping(plan_id)["loop_no"] == 2
+    assert committed["steps"][0]["status"] == "running"
+    assert reopened.current()["step_id"] == first == retry["step_id"]
+    assert reopened.execute_looping(plan_id)["error_code"] == "loop_already_active"
+
+
+@pytest.mark.parametrize("first_call", ["retry", "query", "completion"])
+def test_advanced_start_receipt(tmp_path, monkeypatch, first_call):
+    _, a_paths = _connect(tmp_path, "Study.3dm", "A")
+    _, b_paths = _connect(tmp_path, "Study.3dm", "B")
+    monkeypatch.setenv("ALMOND_MODEL_PATH", a_paths["model_path"])
+    store = AlmondStore(a_paths["state_db"])
+    a = Workspace(a_paths, store)
+    b = Workspace(b_paths, store)
+    plan_id = store.create_plan(goal="Keep the evidence")["plan_id"]
+    work_file = Path(a_paths["session_dir"]) / "work.json"
+
+    def fail_publish(path, payload):
+        if path == work_file:
+            raise OSError("selection publication failed")
+        write_json(path, payload)
+
+    with monkeypatch.context() as fault:
+        fault.setattr("workspace.write_json", fail_publish)
+        with pytest.raises(OSError, match="publication failed"):
+            a.execute_looping(plan_id, feedback="Keep the section")
+    started = store.get_plan(plan_id)
+    first, second = [step["step_id"] for step in started["steps"][:2]]
+    calls = []
+
+    def native(payload, **kwargs):
+        kind = json.loads(payload)["type"]
+        calls.append(kind)
+        if kind == "get_rhino_context":
+            return '{"status":"success","capabilities":{"step_temp_cleanup":1}}'
+        assert kind == "cleanup_step_temp"
+        return '{"status":"success","cleanup":{"deleted_layers":0,"deleted_objects":0}}'
+
+    assert a.step_selection()["step_id"] == first
+    assert b.execute_looping(plan_id, resume=True)["step_id"] == first
+    moved = b.next_step(native)["current_step"]
+    assert isinstance(moved, dict) and moved["step_id"] == second
+    current = store.get_plan(plan_id)
+    assert current["steps"][0]["status"] == "completed"
+    if first_call == "query":
+        assert a.current()["plan_id"] == ""
+    if first_call == "completion":
+        assert not a.step_selection().get("step_id")
+
+    for _ in range(2):
+        rejected = a.execute_looping(plan_id, feedback="Keep the section")
+        assert rejected["error_code"] == "stale_loop"
+        assert "plan_05-get" in rejected["next_step_guide"] and "resume=true" in rejected["next_step_guide"]
+        assert a.current()["plan_id"] == "" and not work_file.exists()
+    assert a.next_step(native)["error_code"] == "stale_loop"
+    assert store.get_plan(plan_id) == current
+    assert calls == ["get_rhino_context", "cleanup_step_temp"]
+
+
+@pytest.mark.parametrize(("cleanup_state", "position"), [
+    ("unknown", "first"), ("not_started", "first"), ("unknown", "last"),
+])
+def test_failed_cleanup_stops_loop(tmp_path, monkeypatch, cleanup_state, position):
+    _, paths = _connect(tmp_path, "Study.3dm", "A")
+    store = AlmondStore(paths["state_db"])
+    workspace = Workspace(paths, store)
+    monkeypatch.setenv("ALMOND_MODEL_PATH", paths["model_path"])
+    plan_id = store.create_plan(goal="Verify the entrance", scope="inspection")["plan_id"]
+    started = workspace.execute_looping(plan_id)
+    step_ids = [step["step_id"] for step in started["steps"]]
+    completed, *remaining = step_ids
+    calls = []
+
+    def success(payload, **kwargs):
+        if json.loads(payload)["type"] == "get_rhino_context":
+            return '{"status":"success","capabilities":{"step_temp_cleanup":1}}'
+        return '{"status":"success","cleanup":{"deleted_layers":0,"deleted_objects":0}}'
+
+    if position == "last":
+        for step_id in remaining:
+            selected = workspace.next_step(success)["current_step"]
+            assert isinstance(selected, dict) and selected["step_id"] == step_id
+        completed, remaining = step_ids[-1], []
+
+    def send(payload, **kwargs):
+        operation = json.loads(payload)["type"]
+        calls.append(operation)
+        if cleanup_state == "unknown" and operation == "get_rhino_context":
+            return success(payload)
+        raise TimeoutError("Fixture lost the native reply")
+
+    failed = workspace.next_step(send)
+    assert failed["error_code"] == "step_temp_cleanup_failed" and failed["cleanup_state"] == cleanup_state
+    assert failed["changed"] and failed["requires_reconciliation"]
+    assert "saved as completed" in str(failed["message"])
+    guide = str(failed["next_step_guide"])
+    assert all(text in guide for text in ("Do not repeat", "plan_05-get tool", "layer_tree", "before changing connections"))
+    if remaining:
+        assert "Only after resolving" in guide and "resume=true" in guide
+    else:
+        assert "Do not start a new Loop or complete the Plan automatically" in guide
+    assert store.get_step(plan_id, completed)["step"]["status"] == "completed"
+    assert all(store.get_step(plan_id, step)["step"]["status"] == "pending" for step in remaining)
+    assert workspace.current()["step_id"] == completed
+    assert workspace.next_step(send)["error_code"] == "step_not_running"
+    assert workspace.execute_looping(plan_id, resume=True)["error_code"] == "loop_already_active"
+    assert calls == (["get_rhino_context", "cleanup_step_temp"] if cleanup_state == "unknown" else ["get_rhino_context"])
+    plan = store.get_plan(plan_id)
+    assert plan["loop_no"] == started["loop_no"] and plan["status"] == started["plan_status"]
+
+
+@pytest.mark.parametrize(("fault", "last"), [
+    ("intent", False), ("intent", True), ("receipt", False), ("publish", False), ("publish", True),
+    ("later_loop", True), ("later_revision", True), ("during_cleanup", True),
+])
+def test_selection_after_cleanup(tmp_path, monkeypatch, fault, last):
+    _, paths = _connect(tmp_path, "Study.3dm", "A")
+    _, other_paths = _connect(tmp_path, "Study.3dm", "B")
+    store = AlmondStore(paths["state_db"])
+    work, other = Workspace(paths, store), Workspace(other_paths, store)
+    monkeypatch.setenv("ALMOND_MODEL_PATH", paths["model_path"])
+    plan_id = store.create_plan(goal="Verify the entrance", scope="inspection")["plan_id"]
+    loop = work.execute_looping(plan_id)
+    first, second, *tail = [step["step_id"] for step in loop["steps"]]
+    active = tail[-1] if last else first
+    calls = []
+    during_cleanup = False
+
+    def send(payload, **kwargs):
+        if json.loads(payload)["type"] == "get_rhino_context":
+            return '{"status":"success","capabilities":{"step_temp_cleanup":1}}'
+        calls.append("cleanup")
+        if during_cleanup:
+            store.update_plan_step(plan_id, first, "pending")
+        return '{"status":"success","cleanup":{"deleted_layers":0,"deleted_objects":0}}'
+
+    if last:
+        for expected in (second, *tail):
+            current_step = work.next_step(send)["current_step"]
+            assert isinstance(current_step, dict) and current_step["step_id"] == expected
+    calls.clear()
+    state_path = Path(paths["session_dir"]) / "work.json"
+    intent_path = state_path.with_name("workspace-loop.json")
+    selected = state_path.read_bytes()
+    during_cleanup = fault == "during_cleanup"
+
+    def fail_write(path, payload):
+        if ((fault == "intent" and path == intent_path)
+                or (fault in {"publish", "later_loop", "later_revision"} and path == state_path)):
+            raise OSError("Fixture refused the selection write")
+        write_json(path, payload)
+
+    with closing(sqlite3.connect(paths["state_db"])) as db, db:
+        if fault == "receipt":
+            db.execute("""CREATE TRIGGER fail_receipt BEFORE INSERT ON workspace_loop_transitions
+                          BEGIN SELECT RAISE(ABORT, 'receipt failed'); END""")
+    with monkeypatch.context() as injection:
+        injection.setattr("workspace.write_json", fail_write)
+        failure = work.next_step(send)
+    during_cleanup = False
+
+    assert failure["error_code"] == "step_selection_unconfirmed"
+    assert failure["cleanup_state"] == "confirmed" and calls == ["cleanup"]
+    completed = failure["step"]
+    assert isinstance(completed, dict) and completed == {"step_id": active, "status": "completed"}
+    assert "loop_finished" not in failure and "artifact_dir" not in failure
+    guide = str(failure["next_step_guide"])
+    assert all(text in guide for text in ("Do not repeat Temp cleanup", "loop_artifact_dir", "resume=true"))
+    assert state_path.read_bytes() == selected
+    with closing(sqlite3.connect(paths["state_db"])) as db, db:
+        db.execute("DROP TRIGGER IF EXISTS fail_receipt")
+
+    if fault == "later_loop":
+        latest = other.execute_looping(plan_id)
+        assert latest["loop_no"] != loop["loop_no"]
+    elif fault == "later_revision":
+        store.update_plan_step(plan_id, first, "pending")
+    historical = store.get_plan(plan_id, loop_no=loop["loop_no"])
+    assert historical["loop_artifact_dir"] == loop["artifact_dir"]
+    assert historical["status"] == loop["plan_status"]
+
+    # Querying settles only a matching committed receipt; it never runs cleanup.
+    current = work.current()
+    assert calls == ["cleanup"]
+    if fault == "publish":
+        assert current["step_id"] == ("" if last else second)
+        assert current["plan_id"] == ("" if last else plan_id)
+        assert not intent_path.exists()
+        return
+
+    assert current["step_id"] == active and current["plan_id"] == plan_id
+    if fault == "later_loop":
+        assert current["read_only"]
+        assert work.next_step(send)["error_code"] == "stale_loop"
+    else:
+        assert work.next_step(send)["error_code"] == "step_not_running"
+        assert work.execute_looping(plan_id, resume=True)["error_code"] == "loop_already_active"
+        if not last:
+            assert historical["steps"][1]["status"] == "pending"
+            resumed = other.execute_looping(plan_id, resume=True)
+            assert resumed["current_step"]["step_id"] == second
+            assert resumed["loop_no"] == loop["loop_no"] and resumed["artifact_dir"] == loop["artifact_dir"]
+        elif fault in {"during_cleanup", "later_revision"}:
+            assert historical["steps"][0]["status"] == "pending"
+    assert calls == ["cleanup"]
 
 
 def test_conflicting_artifact_rename_preserves_both_folders_and_references(tmp_path):

@@ -24,7 +24,7 @@ declare const tools: {
       status?: PlanningStatus;
     } | {
       target: "plan";
-      // 공백만 있는 목표는 거부.
+      // 이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 회차 질문은 별도로 둔다.
       goal: string;
       // 공백만 있는 제목은 거부.
       title: string;
@@ -63,11 +63,14 @@ declare const tools: {
 
 ### plan_03-execute_looping
 
-새 회차를 시작하거나 resume으로 최신 회차를 재개한다. 호출 전에 저장된 Plan Goal과 최신 사용자 피드백을 대조한다. 피드백이 목표·범위·확정안을 바꾸면 Plan Goal부터 갱신하고, 단순 수정 피드백이면 Goal은 유지한다. plan_10-set_working tool의 step_id에 next_step_id를 전달해 Step을 선택한다.
+새 회차의 첫 Step 또는 `resume=true`인 최신 회차의 첫 미완료 Step을 시작하고 산출물 경로를 반환한다. 연결에 활성 Plan이 있으면 해당 `plan_id`를 안내하고 변경하지 않는다. 직전 회차의 미완료 기록은 새 회차를 막지 않는다. 필요한 지침은 context_01-get_policy tool에서 고른다.
+
+저장된 시작 선택이 현재 회차·판본 또는 실행 Step과 맞지 않으면 `stale_loop`로 거절하며 선택을 쓰거나 새 회차를 시작하지 않는다. 이전 경로는 plan_05-get tool에 `loop_no`와 `include_details=true`를 지정해 조회한다. 최신 기록을 확인하고 Rhino 변경·Temp 정리의 미확정 상태를 해결한 뒤, 남은 작업이 있을 때만 새 연결에서 `resume=true`로 명시적으로 재개한다.
 
 ```ts
 type LoopStep = PlanningStep & {
   kind?: string;
+  loop_no?: Integer; position?: Integer;
   depends_on?: string[]; input_refs?: string[]; output_refs?: string[];
   design_rationale?: string; takeaways?: string;
 };
@@ -90,8 +93,11 @@ declare const tools: {
     goal?: string;
     loop_no?: Integer;
     message?: string;
-    // 다음 작업으로 선택할 첫 미완료 Step.
+    // 이미 선택·시작한 Step. 완료 회차를 재개하면 null.
     next_step_id?: string | null;
+    current_step?: LoopStep | null;
+    step_id?: string;
+    next_step_guide?: string;
     plan_artifact_dir?: string;
     plan_id?: string;
     // 회차를 시작해도 Plan 상태는 유지.
@@ -329,7 +335,7 @@ declare const tools: {
 
 ### plan_09-rename_artifact_folder
 
-첫 Loop를 시작하기 전에 현재 Plan의 산출물 폴더명을 바꾼다. 먼저 plan_10-set_working tool로 폴더를 만든다.
+첫 Loop 전에 이미 산출물 폴더를 소유한 Plan의 폴더명을 바꾼다. 새 Plan은 첫 plan_03-execute_looping tool에서 `artifact_name`으로 이름을 정한다.
 
 ```ts
 declare const tools: {
@@ -350,38 +356,35 @@ declare const tools: {
 };
 ```
 
-### plan_10-set_working
+### plan_11-next_step
 
-현재 연결의 산출물 작업 대상으로 Plan과 선택적인 Step 지정. 작업 실행과 Plan·Step 상태 변경은 별도.
+현재 Step을 완료하고 Temp 정리 확인 후 다음 Step을 시작한다. 앞에 미완료 Step이 있으면 변경 없이 거절하고, 모든 Step이 완료되어야 회차를 닫고 `artifact_dir`을 반환한다. 실제 결과를 한 번 보고하고 멈춘다. 도면이 있으면 반환 경로를 사용한다. Plan은 사용자 확인 후 plan_12-update tool로 별도 완료한다. 결과가 불명확하면 재호출하지 말고 context_04-get_project_info tool 및 plan_05-get tool로 확인한다.
 
-Step을 시작하기 전에 plan_03-execute_looping tool에서 반환한 Goal과 최신 피드백을 대조한다. 목표·범위·확정안이 달라졌으면 기존 Plan Goal을 먼저 갱신하고, 단순 수정이면 유지한다.
+같은 연결에서 이미 전환 중이면 겹친 호출은 `step_transition_in_progress`로 거절하며 아무것도 바꾸지 않는다. 첫 요청의 결과를 기다린다.
 
-첫 Step을 제외하면 같은 Plan·최신 Loop의 직전 Step이 완료되어야 선택할 수 있다. 직전 Step에 저장된 결론과 판단 이유는 `previous_step`으로 넘긴다.
+`step_temp_cleanup_failed`이면 Step 완료는 저장됐으나 Temp 정리가 확인되지 않아 전환을 멈춘 상태다. 요청을 반복하거나 바로 다른 연결로 넘어가지 않는다. 같은 연결에서 Rhino의 Temp와 Plan·Step을 확인하고 정리 문제를 해결한다. 남은 Step이 있을 때만 해결 후 새 연결에서 plan_03-execute_looping tool에 `resume=true`를 명시한다.
 
-최초 선택에서 산출물 경로를 정하면 리비전이 증가할 수 있음. 이후 같은 경로 재사용. `artifact_dir`은 Loop 시작 전 Plan 루트, 시작 후 현재 회차 폴더.
+`step_selection_unconfirmed`(`cleanup_state=confirmed`)이면 Step 완료와 Temp 정리는 확인됐으나 선택 전환은 확인되지 않았다. Temp 정리를 반복하지 않는다. 선택이 복구되지 않으면 모델과 Plan 기록을 확인한 뒤 해당 회차가 최신이고 미완료 Step이 남은 경우에만 새 연결에서 `resume=true`로 이어간다. 모두 완료됐다면 새 회차를 시작하지 말고 plan_05-get tool의 Plan 상세에 `loop_no`를 지정해 `plan.loop_artifact_dir`을 확인한다.
 
 ```ts
 declare const tools: {
-  mcp__rhino__plan_10_set_working(args: {
-    connection_id: string;
-    // plan_08-list tool의 request.target=plan 응답에 있는 plans[].plan_id 또는 plan_05-get tool의 plan_id
-    plan_id: string;
-    // 최초 폴더명. 생략하면 목표에서 정하고 `YYMMDD_` 접두사를 붙임. 기존 폴더와 다른 이름은 거부.
-    artifact_name?: string;
-    // 지정한 회차가 최신 회차인지 확인한다.
-    loop_no?: Integer | null;
-    // 생략하면 Plan만 선택.
-    step_id?: string;
-  }): Promise<CallToolResult<{
-    // script_01-run_project_python tool의 작업 디렉터리.
+  mcp__rhino__plan_11_next_step(args: { connection_id: string }): Promise<CallToolResult<{
     artifact_dir?: string | null;
+    cleanup_state?: string;
+    completed_step?: LoopStep;
+    current_step?: LoopStep | null;
     error_code?: string;
+    loop_finished?: boolean;
     loop_no?: Integer;
     message?: string;
+    next_step_guide?: string;
+    changed?: boolean;
+    issues?: unknown[];
+    plan?: Record<string, unknown>;
+    step?: Record<string, unknown>;
     plan_artifact_dir?: string;
     plan_id?: string;
-    // 같은 회차의 직전 Step에 값이 저장된 메모만 원문 그대로 반환.
-    previous_step?: { takeaways?: string; design_rationale?: string };
+    requires_reconciliation?: boolean;
     revision?: Integer;
     status?: string;
     step_id?: string;
@@ -393,13 +396,15 @@ declare const tools: {
 
 Phase·Plan 작업 정보 또는 Step 상태·입출력 참조·판단 기록 수정. Plan·Step은 현재 회차만 수정 가능.
 
+현재 연결의 활성 Plan·Loop·Step을 `completed`로 바꾸려 하면 `active_step_requires_next_step`으로 거절한다. 함께 보낸 필드와 Rhino Temp는 바꾸지 않는다. 활성 Step의 기록은 `status`를 빼고 수정하고, 완료·전환에는 plan_11-next_step tool을 쓴다.
+
 첫 Step을 제외하면 같은 Plan·최신 Loop의 직전 Step이 `completed`여야 이 Step을 `running` 또는 `completed`로 지정할 수 있다.
 
 `depends_on`, `input_refs`, `output_refs`는 `add`/`remove` 패치. 나머지 대상·산출물·상하위 관계 배열은 전체 교체. 생략·`null`은 기존 값 유지, 교체 배열의 `[]`는 전체 삭제.
 
 응답 `status`는 모두 반영해 값이 바뀌면 `updated`, 바뀐 값이 없으면 `no_change`, 변경과 건너뛴 항목이 함께 있으면 `partial_success`. 이미 추가된 값, 없어서 지울 수 없는 값, 중복·잘못된 값과 두 목록에 동시에 넣은 값은 issues에서 확인. Step을 `completed`로 지정하면 함께 전달한 필드와 한 번에 저장.
 
-Plan 완료는 사용자 확인 후 지정.
+Plan 완료는 사용자 확인 후 지정. 최종 관리 출력은 모든 Step을 완료하고 정상 종료한 최신 회차의 기존 폴더에, 같은 연결에서만 가능하다. 이미 완료된 Plan의 새 회차는 정상 종료한 같은 연결에서 `target="plan"`, `status="completed"`, 해당 `loop_no`를 지정해 다른 수정과 별도로 승인한다. 이 승인은 `no_change`를 유지하며 첫 유효 승인에만 출력 안내를 반환한다. 종료가 미확정이거나 연결이 바뀌면 plan_05-get tool로 기존 파일 위치만 확인한다.
 
 ```ts
 type StringListPatch = { add?: string[]; remove?: string[] };
@@ -433,7 +438,7 @@ declare const tools: {
       expected_revision?: Integer | null;
       // context_04-get_project_info tool의 `project.files`에 등록된 파일명 배열로 교체. 입력 순서를 유지. 생략·`null`은 유지, `[]`는 연결 해제.
       file_name?: string[] | null;
-      // 빈 목표는 거부.
+      // 이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 합의한 범위·완료 기준·고정 조건은 사용자 확인 후에만 변경한다.
       goal?: string | null;
       holon_ids?: string[] | null;
       // 현재 회차만 허용. 생략하면 현재 회차 적용.
