@@ -11,18 +11,15 @@ from codex_host import Worker
 from fixtures import worker_stdio
 
 
-@pytest.mark.parametrize("declaration", [
-    host_runtime.PACKAGE / "capture" / "tool-declarations.md",
-    host_runtime.ROOT / "tool-declarations.md",
-])
-def test_edited_declaration_blocks_connection(monkeypatch, tmp_path, declaration):
+def test_edited_declaration_blocks_connection(monkeypatch, tmp_path):
+    declaration = host_runtime.CHECKOUT / "TOOL-DECLARATIONS-CURRENT.md"
     catalog = host_runtime.load_catalog()
     revised = tmp_path / declaration.name
     revised.write_bytes(declaration.read_bytes() + b"\nUpdated description.\n")
     read_bytes = Path.read_bytes
     # Redirect only this source read so an existing checkout stays untouched.
     monkeypatch.setattr(Path, "read_bytes", lambda path: read_bytes(revised if path == declaration else path))
-    with pytest.raises(RuntimeError, match="tool-declarations.md changed"):
+    with pytest.raises(RuntimeError, match="TOOL-DECLARATIONS-CURRENT.md changed"):
         host_runtime.check_contract(catalog)
 
 

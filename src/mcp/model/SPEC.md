@@ -32,4 +32,4 @@ The construction catalog provides preliminary guidance. The object stores the hu
 
 `stop_on_prepare_error`가 true면 준비 실패 시 교체를 시작하지 않고, false면 실패 항목을 제외한다. 준비와 원본 확인을 마친 복제본을 단일 Undo 구간에서 교체한다. 교체 중 실패하면 중단하며, 단일 Undo는 자동 rollback을 뜻하지 않는다. `excuted`는 적용을 확인한 GUID이고, `error.items`는 이유와 함께 미적용·미시도·미확인을 구분한다. 다음 면 편집에는 새 면과 CRC 관찰이 필요하며, 불확실한 수정은 자동으로 재시도하지 않는다.
 
-[공개 도구 선언](tool-declarations.md)
+[공개 도구 선언](../../../TOOL-DECLARATIONS-CURRENT.md#model)

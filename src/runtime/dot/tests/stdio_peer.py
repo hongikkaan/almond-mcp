@@ -48,7 +48,8 @@ async def _call_tool(_, params):
         await anyio.sleep_forever()
     if not connection:
         return types.CallToolResult(
-            content=[types.TextContent(type="text", text="connection_id가 지정되지 않았습니다")],
+            content=[], structuredContent={"status": "error", "error_code": "invalid_arguments",
+                                           "message": "connection_id가 지정되지 않았습니다"},
             isError=True,
         )
     return types.CallToolResult(

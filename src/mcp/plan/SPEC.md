@@ -2,13 +2,13 @@
 
 계획 도구는 생성 `plan_02-create` tool, 조회 `plan_05-get` tool, 목록 `plan_08-list` tool, 수정 `plan_12-update` tool 네 가지다. 각 호출은 단일 `request` 객체를 받고 `request.target`으로 대상을 선택한다. create는 `phase | plan`, get/list/update는 `phase | plan | step`을 지원한다. Step은 Plan 생성 시 scope 템플릿에서 자동 생성하며 독립 생성·추가·삭제 도구는 없다.
 
-기본 조회 순서는 `plan_08-list` tool의 `request.target="phase"` → 같은 도구의 `request.target="plan"`과 `phase_id` → `plan_05-get` tool이다. 각 target에 허용된 필드만 입력할 수 있으며 다른 대상의 필드와 알 수 없는 필드는 요청 전체를 거절한다. 도구별 입력·출력과 필드 제약은 [Plan 도구 선언](tool-declarations.md)을 따른다.
+기본 조회 순서는 `plan_08-list` tool의 `request.target="phase"` → 같은 도구의 `request.target="plan"`과 `phase_id` → `plan_05-get` tool이다. 각 target에 허용된 필드만 입력할 수 있으며 다른 대상의 필드와 알 수 없는 필드는 요청 전체를 거절한다. 도구별 입력·출력과 필드 제약은 [Plan 도구 선언](../../../TOOL-DECLARATIONS-CURRENT.md#plan)을 따른다.
 
 ```json
 {"request":{"target":"step","plan_id":"plan_example","step_id":"step_example","include_details":true}}
 ```
 
-이 모듈의 조회에는 `include_ids`가 없고 ID를 항상 출력한다. 작업 상태값은 `pending | running | paused | completed | failed | blocked`다. 통합 상세 응답의 최상위 `status`는 선택한 항목의 작업 상태다. 목록·생성 성공은 `status: success`, 오류는 `status: error`와 message를 사용한다. 수정 응답의 적용 여부와 부분 성공은 아래 계약을 따른다.
+이 모듈의 조회에는 `include_ids`가 없고 ID를 항상 출력한다. 작업 상태값은 `pending | running | paused | completed | failed | blocked`다. 통합 상세 응답의 최상위 `status`는 선택한 항목의 작업 상태다. 목록·생성 성공은 `status: executed`, 오류는 `status: error`와 message를 사용한다. 수정 응답의 적용 여부와 부분 성공은 아래 계약을 따른다.
 
 ## 통합 상세 조회
 
@@ -42,16 +42,16 @@ Step 목록은 한 Plan 스냅샷에서만 읽으며 없는 Plan·Loop·revision
 
 ## 생성과 수정
 
-생성의 depends_on은 전체 초기 배열이다. 수정의 depends_on·input_refs·output_refs는 add/remove 객체만 받으며 기존 전체 교체 배열은 받지 않는다. 생략/null/{} 및 빈 add/remove는 유지다. 모두 비우려면 조회한 기존 값을 remove에 넣는다. scene_ids·holon_ids·artifact_refs는 기존 전체 교체 방식으로, 생략/null은 유지하고 []는 비운다.
+생성의 `depends_on`은 전체 초기 배열이다. 수정의 `depends_on`만 `add`/`remove` 객체를 받는다. 생략·`null`·`{}` 및 빈 `add`/`remove`는 유지다. Step의 `input_refs`·`output_refs`는 문자열 배열을 받아 지정된 목록 전체를 교체한다. `scene_ids`·`holon_ids`·`artifact_refs`와 마찬가지로 생략·`null`은 유지하고 `[]`는 비운다.
 
 항목은 앞뒤 공백을 제외해 비교하고 새 값은 정규화해 추가한다. 기존 항목 순서는 보존하고 새 항목은 add 순서로 뒤에 붙인다. 같은 값이 add/remove 양쪽에 있으면 양쪽 모두 건너뛰며 다른 정상 항목은 적용한다. 같은 작업 내 반복 입력은 첫 항목을 처리하고 이후 항목을 중복으로 보고한다. 비어 있는 문자열, 잘못된 종류의 의존 ID, 이미 있는 값의 추가, 없는 값의 제거는 해당 항목만 건너뛴다.
 
 모두 반영해 저장 값이 바뀌면 `updated`다. 변경과 건너뛴 항목이 함께 있으면 `partial_success`다. 값이 그대로면 `no_change`와 `changed=false`를 반환하고 revision·시각을 유지한다. 같은 값을 다시 요청하면 `issues=[]`이고, 건너뛴 항목이 있으면 해당 항목을 모두 표시한다. Phase·Plan·Step의 업무 상태는 각 대상의 `status`에서 확인한다.
 
-잘못된 일반 필드, 존재하지 않는 수정 대상, 예상 revision 불일치는 요청 전체 미적용이다. 자료형·입력 구조 오류도 전체 거절한다. 예를 들어 add=["기록", 42], add=null, 알 수 없는 patch 키, 기존 배열 형식은 MCP 입력 검증에서 거절된다. 이 오류는 MCP isError=true이고, 저장소의 일반 필드 오류는 기존처럼 본문 status=error를 반환한다. 배열 항목별 부분 성공은 입력 형식이 올바른 문자열의 내용 문제에 적용된다.
+잘못된 일반 필드, 존재하지 않는 수정 대상, 예상 revision 불일치는 요청 전체 미적용이다. 자료형·입력 구조 오류도 전체 거절한다. `depends_on`에 배열 또는 알 수 없는 패치 키를 넘기거나, Step 참조에 `add`/`remove` 객체 또는 문자열이 아닌 항목을 넘기면 MCP 입력 검증에서 거절된다. 이 오류는 MCP isError=true이고, 저장소의 일반 필드 오류는 기존처럼 본문 status=error를 반환한다. 항목별 부분 성공은 `depends_on` 패치의 문자열 내용 문제에 적용된다.
 
 ```json
-{"request":{"target":"step","plan_id":"plan_example","step_id":"step_4cfa2ee3887946c4967dfb844cfe8022","takeaways":"북쪽 출입을 유지한다.","design_rationale":"기존 보행 축을 살린다.","input_refs":{"add":["source/survey.md"]},"output_refs":{"add":[".almond/produced/261116_review/01/entrance.pdf"]},"loop_no":1,"expected_revision":7}}
+{"request":{"target":"step","plan_id":"plan_example","step_id":"step_4cfa2ee3887946c4967dfb844cfe8022","takeaways":"북쪽 출입을 유지한다.","design_rationale":"기존 보행 축을 살린다.","input_refs":["file: source/survey.md","named view: Entrance"],"output_refs":["layout: A-101","file: .almond/produced/261116_review/01/entrance.pdf"],"loop_no":1,"expected_revision":7}}
 ```
 
 Plan의 Holon과 Scene은 실제 저장된 대상을 참조한다. `depends_on`에는 Phase의 `phase_` ID 또는 Plan의 `plan_` ID를 사용한다. Phase·Plan 간 미생성 참조·자기 참조·순환을 허용한다. 이 관계는 Step 실행을 막지 않는다.
@@ -75,7 +75,7 @@ Plan의 Holon과 Scene은 실제 저장된 대상을 참조한다. `depends_on`�
 ## 다음 Loop 또는 연결에서 Step 인계 읽기
 
 - `takeaways`에는 다음 작업에 전달할 결론과 확인 사항을, `design_rationale`에는 설계 결정의 이유와 근거를 작성한다. 각각 문자열을 그대로 저장하며 생략·null이면 유지하고 빈 문자열 `""`로 비운다.
-- 실제로 읽은 입력과 보존한 출력 파일은 `input_refs.add`·`output_refs.add`에 프로젝트 루트 기준 경로를 넣는다. Loop 산출물은 `plan_03-execute_looping` tool 또는 `plan_11-next_step` tool의 `artifact_dir`에 둔다.
+- 실제로 읽은 입력과 보존한 출력은 `input_refs`·`output_refs`에 `<항목 유형>: <참조 내용>` 문자열 목록으로 넣는다. 파일은 `file: <프로젝트 루트 기준 상대경로>`, Rhino Layout은 `layout: <이름>`, Named View는 `named view: <이름>`으로 적는다. Loop 산출물은 `plan_03-execute_looping` tool 또는 `plan_11-next_step` tool의 `artifact_dir`에 둔다.
 - 새 연결에서 `plan_08-list` tool로 Plan과 Step의 ID를 찾는다. `plan_05-get` tool의 `request`에 `target="step"`, `plan_id`, `step_id`, `include_details=true`를 지정한다. 이전 회차를 찾으려면 `loop_no`를 넣고, 특정 작업 시점이 필요하면 `plan_07-list_revisions` tool로 번호를 찾아 `revision`도 넣는다.
 - 조회한 프로젝트 상대경로를 연결된 모델의 프로젝트 루트 기준으로 해석해 실제 파일을 연다. 안정적으로 보존한 경로를 다음 Loop의 입력으로 재사용하기 전에 파일의 존재와 내용을 확인한다. Revision은 판단 기록과 경로를 보존한다. 파일 바이트는 파일 시스템에서 관리한다.
 

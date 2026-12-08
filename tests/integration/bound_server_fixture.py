@@ -106,6 +106,7 @@ def native_transport(model, token, session):
                     "scene_groups": 1,
                     "object_observation": 10, "asset_placement_space": 1, "step_temp_cleanup": 1,
                     "inspection_capture": 1, "view_manipulation": 1, "block_analysis": 1,
+                    "modeling_materials": 2, "material_assignment_metadata": 5, "material_layer_assignment": 2,
                 }}
                 sections = operation.get("sections", [])
                 if "document" in sections:
@@ -128,6 +129,12 @@ def native_transport(model, token, session):
                     value["layouts"] = [LAYOUT]
                 if "display_modes" in sections:
                     value["display_modes"] = [{"id": DISPLAY_MODE_ID, "name": "Fixture mode"}]
+            case "execute" if "wood-oak" in operation["script"] and ASSET_INSTANCE in operation["script"]:
+                value = {"status": "success", "result": {
+                    "material_id": "wood-oak", "applied_guids": [ASSET_INSTANCE], "metadata_attached": True,
+                    "layer_path": "M::wood::wood-oak", "layer_action": "created", "render_material_applied": True,
+                    "changed_guids": [ASSET_INSTANCE], "layer_changed_guids": [ASSET_INSTANCE],
+                }}
             case "save_rhino_document" if Path(operation["expected_model_path"]) == model:
                 if model.read_bytes() == b"saved once":
                     model.write_bytes(b"saved twice")
@@ -331,8 +338,8 @@ def native_transport(model, token, session):
                 # The native receipt arrived without evidence of the relative camera move.
                 assert operation["operation"] == "zoom" and operation["factor"] == 2
                 value = {}
-            case "get_defined_viewcapture" if (Path(operation["expected_model_path"]) == model
-                                              and operation["display_mode"] == DISPLAY_MODE_ID):
+            case ("get_defined_viewcapture" | "get_current_viewcapture") if (
+                    Path(operation["expected_model_path"]) == model and operation["display_mode"] == DISPLAY_MODE_ID):
                 output = io.BytesIO()
                 Image.new("RGB", (CAPTURE_SIZE, CAPTURE_SIZE), "#" + token[0] * 3).save(output, format="PNG")
                 value = {"status": "success", "image": {
@@ -340,6 +347,8 @@ def native_transport(model, token, session):
                     "width": CAPTURE_SIZE, "height": CAPTURE_SIZE,
                     "source_width": CAPTURE_SIZE, "source_height": CAPTURE_SIZE,
                 }}
+                if operation["type"] == "get_current_viewcapture":
+                    value = {**value, "warnings": ["Fixture: some labels were clipped."], "mutation_applied": True}
             case _:
                 raise ValueError(f"Fixture cannot serve {operation['type']} for {model.name}")
 

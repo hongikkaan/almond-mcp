@@ -8,6 +8,7 @@ from fastmcp import FastMCP
 
 from almond_mcp.scene import tools as scene_tools
 from almond_mcp.plan.tools import register
+from almond_mcp.plan.workspace import PlanArtifacts
 from almond_mcp.retrieval_store import AlmondStore
 
 
@@ -41,13 +42,17 @@ def test_step_history_and_pause(tmp_path, call_tool):
     paused_revision = paused["plan"]["revision"]
     _, saved = call_tool(server, UPDATE, request={
         **step, "expected_revision": paused_revision, "status": "running",
-        "input_refs": {"add": ["survey.md"]}, "output_refs": {"add": ["entrance.png"]},
+        "input_refs": ["file: source/survey.md", "named view: Entrance: north"],
+        "output_refs": ["layout: A-101", "file: drawings/entrance.png"],
     })
     assert saved["plan"]["revision"] == paused_revision + 1
 
     reopened = planning_server(database)
+    for invalid in ({"add": ["layout: A-102"]}, '["layout: A-102"]', ["layout: A-102", 42]):
+        response, error = call_tool(reopened, UPDATE, request={**step, "output_refs": invalid})
+        assert response.is_error and error["status"] == "error"
     _, rejected = call_tool(reopened, UPDATE, request={
-        **step, "expected_revision": paused_revision, "output_refs": {"remove": ["entrance.png"]},
+        **step, "expected_revision": paused_revision, "output_refs": [],
     })
     assert rejected["status"] == "error"
     _, current = call_tool(reopened, GET, request={**step, "include_details": True})
@@ -60,9 +65,37 @@ def test_step_history_and_pause(tmp_path, call_tool):
     assert selected_plan["plan_id"] == plan["plan_id"]
     assert current["step_id"] == previous["step_id"] == step["step_id"]
     assert current["status"] == "running" and current["revision"] == paused_revision + 1
-    assert current["step"]["input_refs"] == ["survey.md"]
-    assert current["step"]["output_refs"] == ["entrance.png"]
+    assert current["step"]["input_refs"] == ["file: source/survey.md", "named view: Entrance: north"]
+    assert current["step"]["output_refs"] == ["layout: A-101", "file: drawings/entrance.png"]
     assert previous["read_only"] and previous["step"]["output_refs"] == []
+
+    _, cleared = call_tool(reopened, UPDATE, request={**step, "input_refs": None, "output_refs": []})
+    assert cleared["plan"]["revision"] == paused_revision + 2
+    _, current = call_tool(reopened, GET, request={**step, "include_details": True})
+    assert current["step"]["input_refs"] == ["file: source/survey.md", "named view: Entrance: north"]
+    assert current["step"]["output_refs"] == []
+
+
+def test_rename_artifact_folder_updates_only_file_refs(tmp_path):
+    store = AlmondStore(tmp_path / "project.sqlite3")
+    workspace = PlanArtifacts(store, tmp_path, tmp_path / "rename.json",
+                              lambda path: json.loads(path.read_text(encoding="utf-8")),
+                              lambda path, value: path.write_text(json.dumps(value), encoding="utf-8"))
+    plan = store.create_plan("Review entrance")
+    pid, sid = plan["plan_id"], plan["steps"][0]["step_id"]
+    owner = workspace.select(pid, sid, "261208_before", 0)["plan_artifact_dir"]
+    source = tmp_path / owner / "entrance.pdf"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(b"artifact")
+    ref = owner + "/entrance.pdf"
+    store.update_plan_step(pid, sid, input_refs=[ref, "named view: " + ref],
+                           output_refs=["file: " + ref, "layout: " + ref])
+    destination = workspace.rename("261208_after", pid)["artifact_dir"]
+    step = store.get_step(pid, sid)["step"]
+    replacement = destination + "/entrance.pdf"
+    assert not source.exists() and (tmp_path / replacement).read_bytes() == b"artifact"
+    assert step["input_refs"] == [replacement, "named view: " + ref]
+    assert step["output_refs"] == ["file: " + replacement, "layout: " + ref]
 
 
 def test_plan_file_edit_is_atomic(tmp_path, call_tool):
@@ -75,7 +108,7 @@ def test_plan_file_edit_is_atomic(tmp_path, call_tool):
         "target": "plan", "title": "Survey", "goal": "Record existing circulation",
         "file_name": ["Proposed.3dm", "Existing.3dm"],
     })
-    assert created["status"] == "success", created
+    assert created["status"] == "executed", created
     plan = {"target": "plan", "plan_id": created["plan"]["plan_id"]}
 
     _, rejected = call_tool(server, UPDATE, request={
@@ -174,11 +207,11 @@ def test_saved_plan_holon_lookup(tmp_path, monkeypatch, call_tool):
 
     scene_tools.register(server, SimpleNamespace(_send_and_receive=bridge, retrieval_store=store))
     _, holon = call_tool(server, "scene_13-upsert_holon", name="Canopy", object_ids=[object_id])
-    assert holon["status"] == "success", holon
+    assert holon["status"] == "executed", holon
     holon_id = holon["holon"]["holon_id"]
     _, linked = call_tool(server, "scene_14-change_holon_membership", scene_id=scene_id,
                           holon_id=holon_id, operation="add")
-    assert linked["status"] == "success" and linked["changed"], linked
+    assert linked["status"] == "executed" and linked["changed"], linked
     _, created = call_tool(server, CREATE, request={
         "target": "plan", "scope": "inspection", "title": "Entrance review", "goal": "Review canopy",
         "scene_ids": [scene_id], "holon_ids": [holon_id],

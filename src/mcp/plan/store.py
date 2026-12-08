@@ -827,8 +827,8 @@ class PlanningStore(LoopingStore):
 
     def edit_step(
         self, plan_id: str, step_id: str, status: str | None = None,
-        input_refs: list[str] | StringListPatch | None = None,
-        output_refs: list[str] | StringListPatch | None = None,
+        input_refs: list[str] | None = None,
+        output_refs: list[str] | None = None,
         expected_revision: int | None = None,
         loop_no: int | None = None,
         *,
@@ -851,21 +851,14 @@ class PlanningStore(LoopingStore):
             current_outputs = _decode(step["output_refs_json"], [])
 
             status = step["status"] if status is None else status
-            issues = []
-            def refs(value, current, field):
-                if isinstance(value, StringListPatch):
-                    result, skipped = apply_list_patch(current, value, field)
-                    issues.extend(skipped)
-                    return result
-                return current if value is None else self._generation_refs(value, field)
-            inputs = refs(input_refs, current_inputs, "input_refs")
-            outputs = refs(output_refs, current_outputs, "output_refs")
+            inputs = current_inputs if input_refs is None else self._generation_refs(input_refs, "input_refs")
+            outputs = current_outputs if output_refs is None else self._generation_refs(output_refs, "output_refs")
             takeaways = step["takeaways"] if takeaways is None else takeaways
             design_rationale = step["design_rationale"] if design_rationale is None else design_rationale
             if (status, inputs, outputs, takeaways, design_rationale) == (
                 step["status"], current_inputs, current_outputs, step["takeaways"], step["design_rationale"]
             ):
-                return PlanningUpdate(self._read_generation_plan(connection, plan_id), False, issues)
+                return PlanningUpdate(self._read_generation_plan(connection, plan_id), False, [])
             connection.execute(
                 """
                 UPDATE generation_loop_steps
@@ -876,4 +869,4 @@ class PlanningStore(LoopingStore):
             )
             # Plan status is an explicit decision, not an aggregate of Steps.
             result = self._record_generation_revision(connection, plan_id, "update_step:" + step_id, step_id)
-        return PlanningUpdate(result, True, issues)
+        return PlanningUpdate(result, True, [])

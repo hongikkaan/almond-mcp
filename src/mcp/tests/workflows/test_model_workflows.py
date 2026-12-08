@@ -204,7 +204,7 @@ def test_lost_holon_reply(tmp_path, monkeypatch, call_tool, operation):
     scene_tools.register(server, SimpleNamespace(_send_and_receive=bridge, retrieval_store=store))
     _, created = call_tool(server, "scene_13-upsert_holon", name="Entrance canopy", object_ids=[FIRST])
     if operation == "unregister":
-        assert created["status"] == "success"
+        assert created["status"] == "executed"
         _, evidence = call_tool(server, "scene_09-remove_holon", holon_id=created["holon"]["holon_id"])
     else:
         evidence = created
@@ -288,7 +288,7 @@ def test_lost_section_reply(tmp_path, monkeypatch, call_tool):
 
 @pytest.mark.parametrize(
     ("native_status", "cut_status", "expected_status"),
-    [("success", "completed", "success"), ("runtime_error", "unconfirmed", "error")],
+    [("success", "completed", "executed"), ("runtime_error", "unconfirmed", "error")],
 )
 def test_section_cut_evidence(tmp_path, monkeypatch, call_tool, native_status, cut_status, expected_status):
     monkeypatch.setenv("ALMOND_MODEL_PATH", str(tmp_path / "Courtyard.3dm"))

@@ -2,7 +2,7 @@
 
 An Ontological_Holon is an explicitly registered meaning unit bound to a persistent Rhino group GUID. Ordinary groups and reusable block definitions remain ordinary modeling structure. Names, layers, group indices and copied object metadata are not registration identities. Public fields use `holon_id`/`holon_ids`, `parent_holon_id`/`child_holon_ids`, and `holon`/`holons` envelopes. Plan detail uses `include_holons`; focus uses the `scene_03-focus_holons` tool. For overlaps, use the `inspect_02-get_objects` tool with `scope="document"`, the Rhino group GUID in `group_ids`, and `include_ids=true`. Pass the resulting object GUIDs to the `intersect_01-find` tool. Internal store projections and native serialization retain their older spelling so saved Rhino registrations and historical ID values remain unchanged.
 
-The [public declarations](tool-declarations.md) describe the fourteen Scene and Holon operations. The Scene store owns its revision ledger and direct object links. The Holon store owns the semantic graph and reconciliation with the saved document.
+The [public declarations](../../../TOOL-DECLARATIONS-CURRENT.md#scene) describe the fourteen Scene and Holon operations. The Scene store owns its revision ledger and direct object links. The Holon store owns the semantic graph and reconciliation with the saved document.
 
 ## Document truth and metadata
 

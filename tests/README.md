@@ -22,13 +22,13 @@
 
 검사를 추가하기 전에 어떤 입력에서 사용자에게 보이는 결과가 어떻게 달라지는지 정한다. 저장과 복구는 새 연결에서 다시 읽은 값으로, 구조 계산은 독립적인 손계산으로, 공개 계약은 실제 메시지로 판정한다. 실패 시 보존해야 할 파일이나 기록도 확인한다. 동일한 고장을 기존 검사에서 재현할 수 있으면 그 사례를 사용한다.
 
-## 공개 선언 이관과 생성
+## 공개 선언 편집과 생성
 
-[도면](../src/mcp/drawing/tool-declarations.md)과 [다이어그램](../src/mcp/diagram/tool-declarations.md)처럼 기능 폴더의 `tool-declarations.md`에서 공개명·설명·TypeScript 입출력·입력 제약을 함께 관리한다. 연결 관리 도구는 [beyond 선언](../src/runtime/beyond/tool-declarations.md)에 둔다.
+공개 도구의 이름·설명·TypeScript 입출력·입력 제약과 `## 공통 타입`은 저장소 루트의 [현행 툴 선언](../TOOL-DECLARATIONS-CURRENT.md) 한 파일에서 통합 관리한다. 기능 폴더에 별도 `tool-declarations.md`를 두지 않는다.
 
-1. 한 동작의 `### 공개명`부터 다음 도구 앞까지 전체 블록을 기능 파일의 같은 `## 카테고리` 아래로 옮긴다. 한 기능에서 여러 카테고리를 맡으면 같은 파일에서 각 카테고리 제목으로 나눈다. 카테고리 전체를 옮길 때는 파일을 이동한다. 기존 원본에서 해당 블록을 제거하고 마지막 도구를 옮기면 빈 파일도 제거한다.
-2. 카테고리 안의 타입 별칭은 파일이 나뉘어도 한 번만 정의한다. 여러 카테고리가 공유하는 별칭은 [공통 타입](../src/mcp/tool-types.ts)에 둔다. TypeScript로 표현할 수 없는 범위·패턴은 도구 블록 끝의 **입력 제약** JSON에 둔다. 키는 입력 `properties` 기준 JSON Pointer다. 예를 들어 `"/clipping_ids": {"minItems": 1}`은 빈 클리핑 목록을 거부한다. `anyOf` 순서를 고칠 때는 제약이 가리키는 분기도 확인한다. [beyond 연결 ID 규칙](../src/runtime/beyond/connection_id.schema.json)은 이 인자를 받는 모든 도구에 적용된다.
-3. 아래 명령으로 [전체 선언집](../TOOL-DECLARATIONS-CURRENT.md)과 [패키지 JSON](../src/mcp/public_contract_data.json)을 생성한다. 생성기는 Git이 추적하거나 무시하지 않는 `src/**/tool-declarations.md`와 각 기능의 `@public_tool`, beyond의 `MANAGEMENT_TOOLS`를 대조해 입출력 계약과 실행 이름 대응표를 생성한다. 원본 누락·중복·미등록 이름은 오류다. 소유권만 이동하면 두 생성물은 동일하다. 단독 호출의 문서 필요 여부 같은 내부 실행 정책은 해당 등록 코드에서 이관한다.
+1. 도구를 추가·수정할 때는 [현행 툴 선언](../TOOL-DECLARATIONS-CURRENT.md)의 해당 `## 카테고리` 아래에서 `### 공개명` 블록을 편집한다. 여러 카테고리가 공유하는 별칭은 같은 문서 상단의 `## 공통 타입`에 둔다.
+2. TypeScript로 표현할 수 없는 범위·패턴은 도구 블록 끝의 **입력 제약** JSON에 둔다. 키는 입력 `properties` 기준 JSON Pointer다. 예를 들어 `"/clipping_ids": {"minItems": 1}`은 빈 클리핑 목록을 거부한다. `anyOf` 순서를 고칠 때는 제약이 가리키는 분기도 확인한다. [beyond 연결 ID 규칙](../src/runtime/beyond/connection_id.schema.json)은 이 인자를 받는 모든 도구에 적용된다.
+3. 아래 명령으로 [현행 툴 선언](../TOOL-DECLARATIONS-CURRENT.md)의 헤더·정렬을 검증하고 [패키지 JSON](../src/mcp/public_contract_data.json)을 생성한다. 생성기는 루트 `TOOL-DECLARATIONS-CURRENT.md`와 각 기능의 `@public_tool`, beyond의 `MANAGEMENT_TOOLS`를 대조해 입출력 계약과 실행 이름 대응표를 생성한다. 원본 누락·중복·미등록 이름은 오류다. 단독 호출의 문서 필요 여부 같은 내부 실행 정책은 해당 등록 코드에서 관리한다.
 4. 공개 계약을 바꾼 경우 beyond와 RhinoTerminal의 오프라인 stdio로 두 기준 파일을 갱신한다. `Integration`은 stdio에 다시 연결해 실제 공개 결과와 대조한다.
 
 ```powershell

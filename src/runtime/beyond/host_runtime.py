@@ -36,7 +36,7 @@ def source_paths(engine: Path) -> dict[str, Path]:
         "external_execution_recovery": ROOT / "execution_recovery.py",
         "external_execution_invocation": ROOT / "execution_invocation.py",
         "external_session_close": ROOT / "session_close.py",
-        "external_tool_declarations": ROOT / "tool-declarations.md",
+        "tool_declarations": CHECKOUT / "TOOL-DECLARATIONS-CURRENT.md",
         "project": engine / "project.py",
         "process_identity": engine / "process_identity.py",
         "entry": engine / "mcp_server.py",
@@ -68,12 +68,6 @@ def source_paths(engine: Path) -> dict[str, Path]:
         if parts and parts[0] in owners:
             package_sources.extend(root / name for name in files
                                    if name.endswith((".py", ".json", ".py.txt", ".cs.txt")))
-        # A declaration may live under a different owner than its public tool prefix.
-        if "tool-declarations.md" in files:
-            declaration = root / "tool-declarations.md"
-            if not declaration.resolve().is_relative_to(package):
-                raise RuntimeError("Tool declarations must be inside the checkout.")
-            package_sources.append(declaration)
     for path in sorted(package_sources):
         if path not in covered:
             paths["package/" + path.relative_to(package).as_posix()] = path

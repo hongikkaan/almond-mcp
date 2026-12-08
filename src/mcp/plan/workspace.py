@@ -294,16 +294,26 @@ class PlanArtifacts:
                 matches = key == prefix_key or key.startswith(prefix_key + "\\")
                 return destination + value[len(prefix):] if matches else ref
 
+            def rewrite_step_ref(ref):
+                kind, marker, value = ref.partition(":")
+                if not marker or re.match(r"^[A-Za-z]:[/\\]", ref):
+                    return rewrite(ref)  # Untyped legacy file reference.
+                if kind.strip().casefold() not in {"file", "파일"}:
+                    return ref  # Layout, Named View, URL or other typed/opaque reference.
+                path = value.lstrip()
+                return kind + marker + value[:len(value) - len(path)] + rewrite(path) if path else ref
+
             # A different Plan may already have consumed this pre-execution
             # folder. Its immutable past Loop paths must not be invalidated.
             for row in db.execute("""SELECT r.snapshot_json FROM generation_plan_revisions r
                 JOIN generation_plans p ON p.plan_id=r.plan_id WHERE r.loop_no<p.loop_no"""):
                 snapshot = json.loads(row[0])
-                refs = list(snapshot.get("artifact_refs", []))
+                refs = snapshot.get("artifact_refs", [])
+                step_refs = []
                 for step in snapshot.get("steps", []):
-                    refs.extend(step.get("input_refs", []))
-                    refs.extend(step.get("output_refs", []))
-                if any(rewrite(ref) != ref for ref in refs):
+                    step_refs.extend(step.get("input_refs", []))
+                    step_refs.extend(step.get("output_refs", []))
+                if any(rewrite(ref) != ref for ref in refs) or any(rewrite_step_ref(ref) != ref for ref in step_refs):
                     raise ValueError("Cannot rename a folder referenced by a past Loop; its file paths must remain unchanged.")
 
             try:
@@ -319,7 +329,8 @@ class PlanArtifacts:
                     db.execute("UPDATE generation_plans SET artifact_refs_json = ?, artifact_dir = ? WHERE plan_id = ?",
                                (json.dumps(refs), destination if current["plan_id"] == plan_id else current["artifact_dir"], current["plan_id"]))
                     for step in current["steps"]:
-                        inputs, outputs = [rewrite(ref) for ref in step["input_refs"]], [rewrite(ref) for ref in step["output_refs"]]
+                        inputs = [rewrite_step_ref(ref) for ref in step["input_refs"]]
+                        outputs = [rewrite_step_ref(ref) for ref in step["output_refs"]]
                         if (inputs, outputs) != (step["input_refs"], step["output_refs"]):
                             changed = True
                             db.execute("UPDATE generation_loop_steps SET input_refs_json = ?, output_refs_json = ? WHERE plan_id = ? AND loop_no = ? AND step_id = ?",

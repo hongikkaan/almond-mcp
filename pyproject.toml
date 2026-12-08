@@ -51,7 +51,7 @@ path = "src/mcp/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 include = [
-    "src/mcp/*.py", "src/mcp/QUERY_OUTPUT.md", "src/mcp/tool-types.ts",
+    "src/mcp/*.py", "src/mcp/QUERY_OUTPUT.md",
     "src/mcp/metadata_library.json", "src/mcp/public_contract_data.json",
     "src/mcp/*/**",
 ]

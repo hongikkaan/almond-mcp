@@ -26,14 +26,14 @@ STEP_HANDOFF = {
 async def call(client, name, **arguments):
     result = await client.call_tool(name, arguments)
     assert not result.is_error, result.content
-    text = result.content[0].text
-    value = json.loads(text)
-    if name in {"plan_02-create", "plan_05-get", "plan_12-update", "inspect_03-get_document_context"}:
-        assert result.structured_content == {"result": text}
-    else:
-        assert result.structured_content == value
+    value = payload(result)
     assert value.get("status") != "error", value
     return value
+
+
+def payload(result):
+    assert result.content == [] and result.structured_content is not None, result
+    return result.structured_content
 
 
 async def start_plan(client, model, folder):
@@ -52,22 +52,24 @@ def selected_step(plan_id, loop):
 
 
 async def assert_scripts(client, model, artifact, **routing):
-    user_data = {"reference": r"Z:\catalog\A.3dm", "nested": [{"object_id": "custom"}]}
+    user_data = {"reference": r"Z:\catalog\A.3dm", "status": "success",
+                 "nested": [{"object_id": "custom", "status": "success"}],
+                 "raw": '{"status":"success"}'}
     for tool, field in (("script_01-run_project_python", "code"), ("script_02-run_rhino", "script")):
         receipt = await client.call_tool(tool, {**routing, field: json.dumps(user_data)})
         assert not receipt.is_error, receipt.content
-        body = json.loads(receipt.content[0].text)
+        body = payload(receipt)
         assert body["result"] == user_data and body["completed"] is True
         if field == "code":
             assert Path(body["artifact_dir"]).as_posix() == artifact
 
     saved = await client.call_tool("script_04-save_document", routing)
     assert not saved.is_error, saved.content
-    assert json.loads(saved.content[0].text) == {"status": "success", "saved": True, "modified": False}
+    assert payload(saved) == {"status": "executed", "saved": True, "modified": False}
     assert model.read_bytes() == b"saved once"
 
     unclear = await client.call_tool("script_04-save_document", routing)
-    evidence = json.loads(unclear.content[0].text)
+    evidence = payload(unclear)
     assert evidence["error_code"] == "save_result_unconfirmed"
     assert evidence["saved"] is None and evidence["requires_reconciliation"] is True
     assert model.read_bytes() == b"saved twice"
@@ -86,13 +88,14 @@ async def save_capture(client, model, directory, step, root):
     assert saved["status"] == "saved" and saved["lifetime"] == "plan"
     path = saved["path"]
     assert Path(path).parent.as_posix() == f".almond/produced/{directory}/captures"
-    image = next(content for content in result.content if content.type == "image")
+    image, = result.content
+    assert image.type == "image"
     assert (root / path).read_bytes() == base64.b64decode(image.data)
-    metadata, usage = [json.loads(block.text) for block in result.content if block.type == "text"]
-    assert metadata == result.structured_content == {"status": "success", "image_file": saved}
+    usage = result.structured_content["usage"]
+    assert result.structured_content == {"status": "executed", "image_file": saved, "usage": usage}
     assert usage["width"] == usage["height"] == CAPTURE_SIZE
     await call(client, "plan_12-update", request={
-        "target": "step", **step, "output_refs": {"add": [path]},
+        "target": "step", **step, "output_refs": [f"file: {path}", "named view: Entrance"],
     })
     return path
 
@@ -112,7 +115,7 @@ async def current_work(client, *, include_ids=False):
 async def assert_project_page(client, models, step, folder):
     for model in models:
         result = await call(client, "context_05-upsert_project_file", file_name=model)
-        assert result == {"status": "success", "file_name": model, "description": None}
+        assert result == {"status": "executed", "file_name": model, "description": None}
 
     query = {"option": ["project", "document", "current_plan_loop_step"], "files_limit": 1}
     first = await call(client, "context_04-get_project_info", **query)
@@ -208,7 +211,7 @@ def test_bound_workspace_isolation(tmp_path):
             entrance_step = selected_step(entrance_plan, loop)
             blocked_step = {**entrance_step, "step_id": loop["steps"][1]["step_id"]}
             start = await entrance.call_tool("plan_12-update", {"request": {"target": "step", "status": "running", **blocked_step}})
-            error = json.loads(start.content[0].text)
+            error = payload(start)
             assert error["status"] == "error" and error["error_code"] == "step_predecessor_incomplete"
             assert entrance_step["step_id"] in error["message"]
             assert (await current_work(courtyard))["plan"] is None
@@ -227,8 +230,8 @@ def test_bound_workspace_isolation(tmp_path):
             assert not (tmp_path / ".almond" / "produced" / folders[0] / "01" / "rejected").exists()
             first = await save_capture(entrance, models[0], f"{folders[0]}/01", entrance_step, tmp_path)
             second = await save_capture(courtyard, models[1], f"{folders[1]}/01", courtyard_step, tmp_path)
-            assert await step_refs(courtyard, entrance_step) == [first]
-            assert await step_refs(entrance, courtyard_step) == [second]
+            assert await step_refs(courtyard, entrance_step) == [f"file: {first}", "named view: Entrance"]
+            assert await step_refs(entrance, courtyard_step) == [f"file: {second}", "named view: Entrance"]
 
             assert (tmp_path / first).read_bytes() != (tmp_path / second).read_bytes()
 
@@ -240,7 +243,7 @@ def test_bound_workspace_isolation(tmp_path):
             value = rejected.structured_content
             assert set(value) == {"status", "message", "error_code"}
             assert value["status"] == "error" and value["error_code"] == "invalid_arguments"
-            assert json.loads(rejected.content[0].text) == value
+            assert rejected.is_error and rejected.content == []
 
             # One connection keeps its original selection while another advances the Plan.
             original_work = await current_work(entrance, include_ids=True)
@@ -290,14 +293,14 @@ def test_plan_step_handoff(tmp_path, route, publish):
             assert loop["current_step"]["status"] == "running"
             for target in (plan_id, "plan_other"):
                 duplicate = await client.call_tool("plan_03-execute_looping", {**routing, "plan_id": target})
-                denial = json.loads(duplicate.content[0].text)
+                denial = payload(duplicate)
                 assert denial["error_code"] == "loop_already_active" and denial["plan_id"] == plan_id
             queried = await call(client, "plan_05-get", **routing, request={"target": "plan", "plan_id": plan_id})
             assert (queried["loop_no"], queried["revision"]) == (loop["loop_no"], loop["revision"])
             blocked = await client.call_tool("plan_12-update", {**routing, "request": {
                 "target": "step", "plan_id": plan_id, "step_id": second, "status": "completed",
             }})
-            error = json.loads(blocked.content[0].text)
+            error = payload(blocked)
             assert error["status"] == "error" and error["error_code"] == "step_predecessor_incomplete"
             assert first in error["message"]
 
@@ -308,8 +311,7 @@ def test_plan_step_handoff(tmp_path, route, publish):
             blocked = await client.call_tool("plan_12-update", {**routing, "request": {
                 **active_step, "status": "completed", "takeaways": "Must not be saved",
             }})
-            assert blocked.content[0].type == "text"
-            error = json.loads(blocked.content[0].text)
+            error = payload(blocked)
             assert error["error_code"] == "active_step_requires_next_step"
             assert not error["changed"] and error["cleanup_state"] == "not_started"
             assert "plan_11-next_step tool" in error["next_step_guide"]
@@ -349,8 +351,7 @@ def test_plan_step_handoff(tmp_path, route, publish):
             selection = state.read_bytes()
             cleanup = cleanup_log.read_bytes()
             blocked = await client.call_tool("plan_11-next_step", routing)
-            assert blocked.content[0].type == "text"
-            error = json.loads(blocked.content[0].text)
+            error = payload(blocked)
             assert error["error_code"] == "step_predecessor_incomplete" and first in error["message"]
             assert not error["changed"] and error["cleanup_state"] == "not_started"
             assert "plan_05-get tool" in error["next_step_guide"]
@@ -435,8 +436,7 @@ def test_overlapping_next_step(tmp_path, route):
                 (root / "fixture-release-admission").touch()
 
             advanced, duplicate = await asyncio.gather(first, second)
-            assert duplicate.content[0].type == "text"
-            value = json.loads(duplicate.content[0].text)
+            value = payload(duplicate)
             current = await call(client, "plan_05-get", **routing, request={
                 "target": "plan", "plan_id": plan_id, "loop_no": loop["loop_no"], "include_details": True,
             })
@@ -481,8 +481,7 @@ def test_final_script_output(tmp_path, route, ending):
             filename = f"{label}-{field}.txt"
             body = json.dumps({"fixture_output": filename})
             reply = await client.call_tool(tool, {**routing, field: body})
-            assert reply.content[0].type == "text"
-            value = json.loads(reply.content[0].text)
+            value = payload(reply)
             if not allowed and field == "code":
                 assert value.get("error_code") == "invalid_arguments", value
             else:
@@ -505,8 +504,7 @@ def test_final_script_output(tmp_path, route, ending):
     async def reject_collision(client, routing, path, reason):
         for tool, field in (("script_01-run_project_python", "code"), ("script_02-run_rhino", "script")):
             reply = await client.call_tool(tool, {**routing, field: '{"fixture_output":"blocked.txt"}'})
-            assert reply.content[0].type == "text"
-            value = json.loads(reply.content[0].text)
+            value = payload(reply)
             assert reply.is_error and value["error_code"] == "invalid_arguments", value
             assert reason in value["message"], value
         assert not (path / "blocked.txt").exists()
@@ -576,8 +574,7 @@ def test_final_script_output(tmp_path, route, ending):
                 reply = await client.call_tool("plan_11-next_step", routing)
                 marker.unlink()
                 expected = "step_selection_unconfirmed" if failed_publish else "step_temp_cleanup_failed"
-                assert reply.content[0].type == "text"
-                assert json.loads(reply.content[0].text)["error_code"] == expected
+                assert payload(reply)["error_code"] == expected
 
             work = await call(client, "context_04-get_project_info", **routing, option=["current_plan_loop_step"])
             if not failed_cleanup:
@@ -608,8 +605,7 @@ def test_final_script_output(tmp_path, route, ending):
                 wrong_loop = await client.call_tool("plan_12-update", {
                     **routing, "request": {**approval, "loop_no": previous_loop},
                 })
-                assert wrong_loop.content[0].type == "text"
-                assert json.loads(wrong_loop.content[0].text)["status"] == "error"
+                assert payload(wrong_loop)["status"] == "error"
                 implicit = await call(client, "plan_12-update", **routing, request=approval)
                 assert implicit["status"] == "no_change"
                 await probe(client, routing, directory, "implicit", allowed=False)
@@ -710,8 +706,8 @@ def test_final_script_output(tmp_path, route, ending):
                 return
             if succeeded and not warm:
                 reply = await client.call_tool("script_02-run_rhino", {**routing, "script": '{"fixture_no_write":true}'})
-                assert not reply.is_error and reply.content[0].type == "text"
-                assert json.loads(reply.content[0].text)["result"] == {"fixture_no_write": True}
+                assert not reply.is_error
+                assert payload(reply)["result"] == {"fixture_no_write": True}
                 assert not directory.exists()
             await probe(client, routing, directory, "approved", allowed=succeeded)
             assert directory.exists() == (warm or succeeded)
@@ -801,9 +797,7 @@ def test_next_step_after_lost_reply(tmp_path, route, fault):
                 assert "unconfirmed" in text or "lost the worker" in text
                 return
 
-            failed = result.structured_content
-            assert isinstance(failed, dict), result.content
-            assert failed == json.loads(text)
+            failed = payload(result)
             assert failed["status"] == "error" and failed["error_code"] == "step_temp_cleanup_failed"
             assert failed["changed"] and failed["cleanup_state"] == "unknown" and failed["requires_reconciliation"]
             assert failed["plan"]["plan_id"] == plan_id and failed["plan"]["loop_no"] == loop["loop_no"]
@@ -850,9 +844,7 @@ def assert_native_reply_lost(root, acknowledged):
 
 
 def reply_text(result):
-    content = result.content[0]
-    assert content.type == "text"
-    return content.text
+    return payload(result)["message"]
 
 
 def test_beyond_save_after_lost_reply(tmp_path):
@@ -899,8 +891,7 @@ def test_cleanup_unknown_after_reopen(tmp_path, route):
             assert resumed["step_id"] == first
             (root / "fixture-temp-cleanup-unknown").touch()
             reply = await client.call_tool("plan_11-next_step", routing)
-            assert reply.content[0].type == "text"
-            failed = json.loads(reply.content[0].text)
+            failed = payload(reply)
             assert failed["error_code"] == "step_temp_cleanup_failed" and failed["cleanup_state"] == "unknown"
             guide = failed["next_step_guide"]
             assert "Temp" in guide and "Do not repeat" in guide and "resume=true" not in guide
@@ -982,8 +973,7 @@ def test_new_connection_resumes_explicitly(tmp_path, route, cleanup):
             else:
                 (model_root / "fixture-temp-cleanup-unknown").touch()
                 reply = await client.call_tool("plan_11-next_step", routing)
-                assert reply.content[0].type == "text"
-                advanced = json.loads(reply.content[0].text)
+                advanced = payload(reply)
                 assert advanced["error_code"] == "step_temp_cleanup_failed" and advanced["cleanup_state"] == "unknown"
                 assert advanced["step"]["status"] == "completed"
                 assert "Only after resolving" in advanced["next_step_guide"]
@@ -1071,8 +1061,7 @@ def test_stale_start_stdio(tmp_path, route, case):
             else:
                 fault.touch()
                 failed = await a.call_tool("plan_03-execute_looping", start)
-                text = failed.content[0]
-                assert failed.is_error and text.type == "text" and "work selection publication failed" in text.text
+                assert failed.is_error and "work selection publication failed" in reply_text(failed)
                 fault.unlink()
                 intent, = sessions.glob("*/workspace-loop.json")
                 saved = intent.with_name("work.json")
@@ -1101,9 +1090,7 @@ def test_stale_start_stdio(tmp_path, route, case):
                         await check_history()
                     for _ in range(2):
                         for tool, args in (("plan_03-execute_looping", start), ("plan_11-next_step", routing)):
-                            text = (await a.call_tool(tool, args)).content[0]
-                            assert text.type == "text"
-                            error = json.loads(text.text)
+                            error = payload(await a.call_tool(tool, args))
                             assert error["error_code"] == "stale_loop"
                             guide = error["next_step_guide"]
                             assert "resume=true" in guide
@@ -1124,15 +1111,13 @@ def test_stale_start_stdio(tmp_path, route, case):
 
                 if selected is not None:
                     for _ in range(2):
-                        text = (await a.call_tool("plan_11-next_step", routing)).content[0]
-                        assert text.type == "text"
-                        error = json.loads(text.text)
+                        error = payload(await a.call_tool("plan_11-next_step", routing))
                         assert error["error_code"] == "step_not_running"
                         assert "Nothing was changed" in error["message"]
                         guide = error["next_step_guide"]
                         assert all(text in guide for text in ("plan_05-get", "Rhino", "Temp", "resume=true", "unfinished"))
-                        text = (await a.call_tool("plan_03-execute_looping", {**start, "resume": True})).content[0]
-                        assert text.type == "text" and json.loads(text.text)["error_code"] == "loop_already_active"
+                        error = payload(await a.call_tool("plan_03-execute_looping", {**start, "resume": True}))
+                        assert error["error_code"] == "loop_already_active"
                     assert saved.read_bytes() == selected
                     assert await call(b, "plan_05-get", request=request) == baseline
                     assert (root / "fixture-temp-cleanup.txt").read_text(encoding="utf-8").splitlines() == ["cleanup"]
@@ -1143,9 +1128,7 @@ def test_stale_start_stdio(tmp_path, route, case):
                     assert current["current_plan_loop_step"]["plan"] is None
                 for _ in range(2):
                     reply = await a.call_tool("plan_03-execute_looping", start)
-                    text = reply.content[0]
-                    assert text.type == "text"
-                    error = json.loads(text.text)
+                    error = payload(reply)
                     assert error["error_code"] == "stale_loop" and "resume=true" in error["next_step_guide"]
                     assert not saved.exists()
 
@@ -1191,32 +1174,60 @@ def test_terminal_reads_late_receipt(tmp_path, monkeypatch):
 
     asyncio.run(run())
 
-def test_partial_observations_and_camera(tmp_path):
+@pytest.mark.parametrize("route", ("terminal", "beyond"))
+def test_partial_observations_and_camera(tmp_path, route):
     async def check():
-        async with open_stdio(stdio_parameters("terminal", tmp_path)) as (client, _):
+        async with lost_reply_session(tmp_path, route, "") as (client, routing, root):
             nested = await client.call_tool("inspect_01-analyze_nested_blocks", {
-                "mode": "resolve-block", "options": {"path": METADATA_IDS[:2]}, "include_ids": True,
+                **routing, "mode": "resolve-block", "options": {"path": METADATA_IDS[:2]}, "include_ids": True,
             })
             assert not nested.is_error, nested.content
-            data = json.loads(nested.structured_content["result"])["data"]
+            data = payload(nested)["data"]
             assert data["id"] == METADATA_IDS[1] and data["definition_impact"] == {
                 "complete": False, "observed_occurrence_count": 1, "occurrence_count": None,
             }
 
             sheet = await client.call_tool("capture_02-inspection", {
-                "views": [{"direction": "current", "object_ids": []}, {"direction": "top", "object_ids": METADATA_IDS}],
+                **routing, "views": [{"direction": "current", "object_ids": []},
+                                     {"direction": "top", "object_ids": METADATA_IDS}],
                 "width": CAPTURE_SIZE, "height": CAPTURE_SIZE,
             })
             assert not sheet.is_error, sheet.content
             body = sheet.structured_content
+            assert body["status"] == "executed"
+            assert [tile["status"] for tile in body["tiles"]] == ["executed", "error"]
             assert body["complete"] is False and body["tiles"][1]["error_code"] == "scope_filter_unverified"
-            image, = (item for item in sheet.content if item.type == "image")
-            assert (tmp_path / body["image_file"]["path"]).read_bytes() == base64.b64decode(image.data)
+            image, = sheet.content
+            assert image.type == "image" and body["image_file"]["status"] == "saved"
+            assert (root / body["image_file"]["path"]).read_bytes() == base64.b64decode(image.data)
 
-            camera = await client.call_tool("capture_05-manipulate_view", {"operation": "zoom", "factor": 2})
+            view = await call(client, "inspect_03-get_document_context", **routing, sections=["display_modes"])
+            defined = await client.call_tool("capture_04-defined_view", {
+                **routing, "target_kind": "named_view", "target": "Entrance", "include_usage": True,
+                "scale_percent": FULL_SCALE, "display_mode": view["display_modes"][0]["id"],
+            })
+            assert not defined.is_error
+            image, = defined.content
+            evidence = defined.structured_content
+            assert image.type == "image" and evidence["status"] == "executed"
+            assert evidence["usage"]["width"] == evidence["usage"]["height"] == CAPTURE_SIZE
+            saved = evidence["image_file"]
+            assert saved["status"] == "saved" and (root / saved["path"]).read_bytes() == base64.b64decode(image.data)
+
+            current = await client.call_tool("capture_03-current_view", {
+                **routing, "scale_percent": FULL_SCALE, "display_mode": view["display_modes"][0]["id"],
+            })
+            assert not current.is_error and current.structured_content["status"] == "executed"
+            image, = current.content
+            assert image.type == "image"
+            assert current.structured_content["warnings"] == ["Fixture: some labels were clipped."]
+            assert "usage" not in current.structured_content
+
+            camera = await client.call_tool("capture_05-manipulate_view", {**routing, "operation": "zoom", "factor": 2})
             assert camera.is_error
-            evidence = camera.structured_content
+            evidence = payload(camera)
             assert evidence["error_code"] == "view_manipulation_bridge_error"
+            assert "Verify the current viewport" in evidence["message"]
             assert evidence["mutation_applied"] is None and evidence["requires_reconciliation"] is True
 
     asyncio.run(check())

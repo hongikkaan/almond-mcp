@@ -21,7 +21,9 @@ from winpipe import read_hosts
 async def call(client, name, arguments):
     reply = await client.call_tool(name, arguments)
     if reply.is_error or not isinstance(reply.structured_content, dict):
-        detail = " ".join(item.text for item in reply.content if item.type == "text")
+        detail = (reply.structured_content or {}).get("message")
+        if not detail:
+            detail = " ".join(item.text for item in reply.content if item.type == "text")
         raise RuntimeError(f"{name}: {detail or 'invalid Beyond response'}")
     return reply.structured_content
 

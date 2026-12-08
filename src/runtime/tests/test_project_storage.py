@@ -554,7 +554,7 @@ def test_duplicate_timeout_fences_scene_add(tmp_path, monkeypatch, settled_by):
 
         reply = asyncio.run(request())
         assert reply.structured_content is not None
-        evidence = json.loads(reply.structured_content["result"])
+        evidence = reply.structured_content
         count = store.get_scene(scene["scene_id"])["direct_objects"]
         if blocked:
             assert reply.is_error and evidence["error_code"] == "duplicate_removal_pending"

@@ -3,6 +3,8 @@ import json
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+import pytest
+
 import codex_host
 import offline_rhino
 from codex_host import SessionAdapter
@@ -11,6 +13,18 @@ from offline_rhino import (
 )
 from session_start import RhinoStart
 from tools import verify_integration_connection
+
+
+def test_policy_read_failure_has_structured_error(monkeypatch, tmp_path):
+    def unavailable(**_):
+        raise FileNotFoundError("Policy source is unavailable.")
+
+    monkeypatch.setattr(codex_host, "policy_result", unavailable)
+    adapter = SessionAdapter(CATALOG, data=tmp_path)
+    result = asyncio.run(adapter.call("context_01-get_policy", {"policy": "metadata"}))
+    assert result.is_error and result.content == []
+    assert result.structured_content == {"status": "error", "error_code": "tool_call_failed",
+                                         "message": "Policy source is unavailable."}
 
 
 def test_attachments_route_and_release_by_document(tmp_path):
@@ -187,7 +201,7 @@ def test_material_inputs_validate_before_dispatch(monkeypatch, tmp_path):
                 reply = await adapter.call(name, arguments | fields)
                 assert not target.begin_received.is_set()
                 assert reply.is_error
-                assert json.loads(reply.structured_content["result"])["error_code"] == "invalid_arguments"
+                assert reply.content == [] and reply.structured_content["error_code"] == "invalid_arguments"
 
             async def echo(tool, forwarded):
                 assert tool == name
@@ -211,6 +225,8 @@ def test_integration_probe_uses_exact_advertisement(monkeypatch, tmp_path):
         ])
         async with broker_for(tmp_path / "host", [prior, target]) as broker:
             client = SimpleNamespace(call_tool=broker.call)
+            with pytest.raises(RuntimeError, match="connection_id"):
+                await verify_integration_connection.call(client, OBSERVE, {})
             result = await verify_integration_connection.verify_connection(
                 client, target.advertisement["pid"], target.advertisement["process_start_ticks"], target.model,
             )

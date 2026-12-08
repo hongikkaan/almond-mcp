@@ -2,6 +2,7 @@
 import asyncio
 from base64 import b64decode
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
@@ -9,7 +10,7 @@ import sys
 
 from jsonschema import Draft202012Validator
 from mcp.client.stdio import StdioServerParameters
-from mcp.types import BlobResourceContents
+from PIL import Image
 import pytest
 
 from render_tool_declarations import ROOT, isolated_environment, open_stdio, stdio_parameters
@@ -67,7 +68,7 @@ def test_installed_wheel_policy(tmp_path, wheel_install):
     # The installed feature must include the same Rhino sources and tool contracts as the checkout.
     for feature in ("inspect", "capture"):
         source = ROOT / "src/mcp" / feature
-        for artifact in [source / "tool-declarations.md", source / "SPEC.md", *source.glob("native/*.cs")]:
+        for artifact in [source / "SPEC.md", *source.glob("native/*.cs")]:
             shipped = package / feature / artifact.relative_to(source)
             assert shipped.read_text(encoding="utf-8") == artifact.read_text(encoding="utf-8")
 
@@ -98,14 +99,14 @@ def test_installed_wheel_policy(tmp_path, wheel_install):
             assert json.loads(catalogue.contents[0].text)["library_id"] == "model_assets"
             rejected = await client.call_tool("inspect_03-get_document_context", {})
             assert rejected.is_error
-            assert json.loads(rejected.content[0].text)["error_code"] == "document_connection_required"
+            assert rejected.structured_content["error_code"] == "document_connection_required"
             assert {"script_01-run_project_python", "script_03-get_execution"}.isdisjoint(tools)
             for tool, args, evidence in (
                 ("script_02-run_rhino", {"script": "result = 1"}, {"mutation_state": "not_started"}),
                 ("script_04-save_document", {}, {"saved": False}),
             ):
                 response = await client.call_tool(tool, args)
-                error = json.loads(response.content[0].text)
+                error = response.structured_content
                 assert response.is_error and error["error_code"] == "document_connection_required"
                 assert evidence.items() <= error.items()
             name = "context_01-get_policy"
@@ -122,7 +123,7 @@ def test_installed_wheel_policy(tmp_path, wheel_install):
                 "query": "Catal Huyuk", "field_groups": ["narrative", "source"],
             })
             assert not result.is_error, result.content
-            narrative = json.loads(result.structured_content["result"])
+            narrative = result.structured_content
             entry, = narrative["entries"]
             assert entry["typology_id"] == "dense-roof-access-settlement"
             assert "Catal Huyuk" in entry["narrative"]
@@ -197,9 +198,18 @@ def test_installed_rhinobeyond_guides(tmp_path, wheel_install):
                         assert images == [(sources / "fundamental/assets" / name).read_bytes()
                                           for name in ("resident-porch.png", "roof-drainage.png")]
                     if key == "drawing":
-                        asset, = [item.resource for item in reply.content if item.type == "resource"]
-                        assert isinstance(asset, BlobResourceContents)
-                        assert b64decode(asset.blob) == (sources / "workflow/assets/layout-review.svg").read_bytes()
+                        image, = reply.content
+                        assert image.type == "image" and image.mime_type == "image/png"
+                        asset = Path("assets/layout-review.png")
+                        assert f"]({asset.as_posix()})" in value["text"]
+                        data = b64decode(image.data, validate=True)
+                        assert data == (sources / selector / asset).read_bytes()
+                        assert value["source_refs"][1:] == [{
+                            "path": f"src/mcp/context/guides/{selector}/{asset.as_posix()}",
+                            "sha256": sha256(data).hexdigest(),
+                        }]
+                        with Image.open(BytesIO(data), formats=["PNG"]) as png:
+                            png.load()
             for args in ({"policy": "basic", "framework": "defining-goal"},
                          {"framework": "defining-goal", "workflow": "inspection"},
                          {"fundamental": "drawing-analysis", "policy": "basic"},

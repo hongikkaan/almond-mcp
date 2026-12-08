@@ -16,6 +16,7 @@ import mcp_types as types
 from almond_mcp.plan.completion import CLEANUP_UNKNOWN, TEMP_CLEANUP_FAILED
 from almond_mcp.plan.workspace import overlapping_step_error
 from almond_mcp.tool_declarations import public_result
+from almond_mcp.tool_response import error_payload
 
 
 SCRIPT_TOOLS = frozenset({"script_01-run_project_python", "script_02-run_rhino"})
@@ -24,15 +25,13 @@ NEXT_STEP = "plan_11-next_step"
 RECOVERY_TIMEOUT = 10.0
 
 
-def json_result(value: dict, name: str = "", *, wrapped=False) -> types.CallToolResult:
+def json_result(value: dict, name: str = "") -> types.CallToolResult:
     value = public_result(name, value) if name else value
-    serialized = json.dumps(value, ensure_ascii=False)
-    return types.CallToolResult(content=[types.TextContent(type="text", text=serialized)],
-                                structured_content={"result": serialized} if wrapped else value)
+    return types.CallToolResult(content=[], structured_content=value)
 
 
-def error_result(message: str) -> types.CallToolResult:
-    return types.CallToolResult(content=[types.TextContent(type="text", text=message)], is_error=True)
+def error_result(message: str, *, code="tool_call_failed") -> types.CallToolResult:
+    return types.CallToolResult(content=[], structured_content=error_payload(message, error_code=code), is_error=True)
 
 
 def result_dict(result: types.CallToolResult) -> dict:
@@ -61,12 +60,11 @@ class Invocation:
 class ExecutionInvocations:
     """Operate an already selected connection through narrow lifecycle ports."""
 
-    def __init__(self, *, call_timeout, queue_timeout, reject_pending_close, check_binding,
-                 read_execution, wrapped_tools=()):
+    def __init__(self, *, call_timeout, queue_timeout, reject_pending_close, check_binding, read_execution):
         self.call_timeout, self.queue_timeout = call_timeout, queue_timeout
         self.reject_pending_close, self.check_binding = reject_pending_close, check_binding
         self.read_execution = read_execution
-        self.wrapped_tools = frozenset(wrapped_tools)
+
         self._step_admissions: set[str] = set()
 
     async def _fail(self, conn, reason):
@@ -147,7 +145,7 @@ class ExecutionInvocations:
             "For beyond, also pass the original connection_id. Do not repeat the Rhino work.")
         if not value.get("completed"):
             value["timed_out"] = True
-        return json_result(value, name, wrapped=name in self.wrapped_tools)
+        return json_result(value, name)
 
     async def recover_execution(self, conn, arguments):
         active_call = conn.retained_call is not None and not conn.retained_call.done()

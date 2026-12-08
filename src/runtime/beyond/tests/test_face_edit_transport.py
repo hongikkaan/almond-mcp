@@ -1,6 +1,5 @@
 """Beyond preserves per-target uncertainty when the worker receipt is lost."""
 import asyncio
-import json
 from uuid import UUID
 
 import pytest
@@ -29,9 +28,8 @@ def test_face_edit_worker_loss(tmp_path, monkeypatch, object_id, expected_target
             })
 
             assert result.is_error
-            serialized = result.structured_content["result"]
-            assert serialized == result.content[0].text
-            body = json.loads(serialized)
+            assert result.content == []
+            body = result.structured_content
             assert body["excuted"] == []
             assert body["error_code"] == "face_edit_unconfirmed"
             assert body["status"] == "error" and body["mutation_state"] == "unknown"

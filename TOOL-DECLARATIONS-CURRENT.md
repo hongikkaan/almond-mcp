@@ -1,6 +1,6 @@
 # 현행 툴 선언
 
-이 문서는 기능별 원본에서 생성한다. beyond는 도구 72개, RhinoTerminal은 연결 관리 도구 5개를 제외한 67개를 제공한다. RhinoTerminal은 현재 문서에 연결되어 있어 `connection_id`를 받지 않는다. 실제 두 경로의 스키마는 [런타임 선언 스냅샷](tests/integration/tool_catalogs.md)에서 확인한다. [원본 편집·생성 절차](tests/README.md#공개-선언-이관과-생성)를 따른다.
+이 문서는 공개 도구의 단일 원본이다. beyond는 도구 72개, RhinoTerminal은 연결 관리 도구 5개를 제외한 67개를 제공한다. RhinoTerminal은 현재 문서에 연결되어 있어 `connection_id`를 받지 않는다. 실제 두 경로의 스키마는 [런타임 선언 스냅샷](tests/integration/tool_catalogs.md)에서 확인한다. [원본 편집·생성 절차](tests/README.md#공개-선언-편집과-생성)를 따른다.
 
 `connection_id`는 `connect_02-session` 또는 `connect_03-start_session`에서 받는다. 이 인자를 받는 도구에는 다음 공통 입력 제약이 적용된다.
 
@@ -8,7 +8,7 @@
 {"pattern":"^[0-9a-f]{32}$","minLength":32,"maxLength":32}
 ```
 
-`Integer`는 정수다. `JsonResult<T>`는 `CallToolResult<{ result: string }>`이며, `result`를 JSON으로 파싱하면 `T`를 얻는다. `ConditionalInput<T>`는 검증 분기를 유지하면서 전체 인자를 최상위에 표시한다.
+`Integer`는 정수다. `CallToolResult<T>`는 `structuredContent`에 JSON 객체 `T`를 반환한다. 이미지나 파일 콘텐츠는 별도로 전달한다. `ConditionalInput<T>`는 검증 분기를 유지하면서 전체 인자를 최상위에 표시한다.
 
 ## 공통 타입
 
@@ -32,7 +32,7 @@ type PlacementDestination = { space: "ModelSpace"; layout_id?: never } | {
 
 ### connect_01-list_up
 
-열린 Rhino 문서와 연결 상태를 조회한다. available이면 host_id와 model_path로 connect_02-session tool에 연결을 요청한다. ready이면 connection_id로 바로 작업한다.
+열린 Rhino 문서와 연결 상태를 조회한다. 이미 작업 문서의 유효한 connection_id가 있으면 매 턴 다시 호출하지 않고 그대로 재사용한다. available이면 host_id와 model_path로 connect_02-session tool에 연결을 요청한다. ready이면 connection_id로 바로 작업한다.
 
 ```ts
 declare const tools: {
@@ -268,7 +268,7 @@ declare const tools: {
     // 생략하거나 null이면 기존 설명을 유지하고, 빈 문자열이면 지운다.
     description?: string | null;
   }): Promise<CallToolResult<
-    | { status: "success"; file_name: string; description: string | null }
+    | { status: "executed"; file_name: string; description: string | null }
     | { status: "error"; message: string }
   >>;
 };
@@ -320,7 +320,7 @@ declare const tools: {
       // Step 템플릿. 기본 제공 키는 `spatial_development`, `drawing_development`, `semantic_exploration`, `plan_editing`, `model_revision`, `inspection`, `structure`, `construction_detail`, `drawing`, `component`, `house`, `interior`. 등록된 사용자 템플릿도 사용 가능. · 기본값 "house"
       scope?: string;
     };
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     message?: string;
     phase?: {
@@ -424,7 +424,7 @@ declare const tools: {
       // 생략·`null`은 선택한 회차의 최신 상태.
       revision?: Integer | null;
     };
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     // Plan의 순서 있는 프로젝트 파일명. 기록에 없는 과거 리비전에서는 생략.
     file_name?: string[];
@@ -505,7 +505,7 @@ declare const tools: {
     loop_no?: Integer | null;
     // 생략하거나 비우면 Step으로 필터링하지 않음.
     step_id?: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     limit?: Integer;
     message?: string;
@@ -560,7 +560,7 @@ declare const tools: {
       // 생략·`null`은 선택한 회차의 최신 상태. 지정하면 읽기 전용 스냅샷.
       revision?: Integer | null;
     };
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     limit?: Integer;
     loop_no?: Integer;
@@ -676,7 +676,7 @@ Phase·Plan 작업 정보 또는 Step 상태·입출력 참조·판단 기록 �
 
 첫 Step을 제외하면 같은 Plan·최신 Loop의 직전 Step이 `completed`여야 이 Step을 `running` 또는 `completed`로 지정할 수 있다.
 
-`depends_on`, `input_refs`, `output_refs`는 `add`/`remove` 패치. 나머지 대상·산출물·상하위 관계 배열은 전체 교체. 생략·`null`은 기존 값 유지, 교체 배열의 `[]`는 전체 삭제.
+`depends_on`은 `add`/`remove` 패치. Step의 `input_refs`, `output_refs` 및 나머지 대상·산출물·상하위 관계 배열은 전체 교체. 생략·`null`은 기존 값 유지, 교체 배열의 `[]`는 전체 삭제.
 
 응답 `status`는 모두 반영해 값이 바뀌면 `updated`, 바뀐 값이 없으면 `no_change`, 변경과 건너뛴 항목이 함께 있으면 `partial_success`. 이미 추가된 값, 없어서 지울 수 없는 값, 중복·잘못된 값과 두 목록에 동시에 넣은 값은 issues에서 확인. Step을 `completed`로 지정하면 함께 전달한 필드와 한 번에 저장.
 
@@ -740,15 +740,17 @@ declare const tools: {
       design_rationale?: string | null;
       // 현재 리비전과 다르면 수정 거부. Loop 시작 후에는 `loop_no`도 함께 지정.
       expected_revision?: Integer | null;
-      input_refs?: StringListPatch | null;
+      // 문자열 배열로 전체 교체. 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. 예: `file: drawings/A-101.pdf`(프로젝트 루트 기준 상대경로), `layout: A-101`(Rhino Layout 이름), `named view: Entrance`(Named View 이름). 생략·`null`은 유지, `[]`는 비운다.
+      input_refs?: string[] | null;
       // 현재 회차만 허용. 생략하면 현재 회차 적용.
       loop_no?: Integer | null;
-      output_refs?: StringListPatch | null;
+      // 문자열 배열로 전체 교체. 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. 예: `file: drawings/A-101.pdf`(프로젝트 루트 기준 상대경로), `layout: A-101`(Rhino Layout 이름), `named view: Entrance`(Named View 이름). 생략·`null`은 유지, `[]`는 비운다.
+      output_refs?: string[] | null;
       status?: PlanningStatus | null;
       // 다음 작업에 넘길 핵심 결론과 확인 사항. 빈 문자열은 내용 삭제.
       takeaways?: string | null;
     };
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     // 실제 저장 값이 바뀌었으면 true. Step 완료 후 Rhino 후속 작업이 실패해도 저장된 변경은 유지.
     changed?: boolean;
     // 실패 시 확인된 Rhino 후속 작업 상태.
@@ -834,7 +836,7 @@ declare const tools: {
 
 ### script_02-run_rhino
 
-RhinoCode에서 스크립트나 명령을 실행한다. 관리 출력은 실행 중인 회차 또는 같은 연결에서 정상 종료하고 Plan 완료까지 확인한 최신 회차에 한한다. 실행 완료가 불확실하면 request_id로 실행 기록과 모델 상태를 확인한다.
+RhinoCode에서 스크립트나 명령을 실행한다. 관리 출력은 실행 중인 회차 또는 같은 연결에서 정상 종료하고 Plan 완료까지 확인한 최신 회차에 한한다. 실행 완료가 불확실하면 request_id로 실행 기록과 모델 상태를 확인한다. Rhino 모달 대화상자나 명령 대기로 막히면 GUI/Computer Use로 우회하지 말고 원인을 보고한다.
 
 ```ts
 declare const tools: {
@@ -846,7 +848,7 @@ declare const tools: {
     language?: "python" | "python2" | "csharp" | "csharp-script" | "command";
     // 1~600초, 기본 60. 60초 이내에 완료를 확인하지 못하면 pending과 request_id를 반환할 수 있다.
     timeout_seconds?: Integer;
-  }): Promise<JsonResult<ExecutionReceipt>>;
+  }): Promise<CallToolResult<ExecutionReceipt>>;
 };
 ```
 
@@ -905,13 +907,13 @@ declare const tools: {
 
 ### script_04-save_document
 
-사용자가 영구 저장을 요청하면 연결 문서 전체를 기존 .3dm 경로에 저장한다.
+연결 문서 전체를 기존 .3dm 경로에 저장한다. 작업 결과 제출·보고 전이나 사용자가 영구 저장을 요청할 때 사용한다.
 
 ```ts
 declare const tools: {
   mcp__rhino__script_04_save_document(args: {
     connection_id: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     message?: string;
     modified?: boolean;
@@ -947,7 +949,7 @@ declare const tools: {
     // 생략하면 연결 문서 사용. 지정하면 일치하는 경로에서만 조회.
     expected_model_path?: string;
     include_ids?: boolean;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     data?: {
       items?: Integer;
       depth_limited?: boolean;
@@ -1103,7 +1105,7 @@ declare const tools: {
     scope?: "current" | "document" | "inside_viewport";
     // current 전용. 화면 밖에서 선택된 객체도 포함. inside_window와 동시 지정 불가.
     selected?: boolean;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     // 계층 하위의 관찰 상태는 각 children_state 참조
     complete?: boolean;
     editing?: { mode?: string; target?: unknown; stable?: boolean; warnings?: string[] };
@@ -1246,7 +1248,7 @@ declare const tools: {
     include_ids?: boolean;
     // 기본값: document, named_views, layouts, layer_tree, display_modes. []이면 조회 항목 없음.
     sections?: Array<"document" | "viewport" | "editor" | "viewports" | "named_views" | "layouts" | "layer_tree" | "display_modes"> | null;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     document?: {
       // 문서 길이 단위
       absolute_tolerance?: number | null;
@@ -1307,7 +1309,7 @@ declare const tools: {
     construction_system?: string;
     // 구법 라이브러리 분류를 객체 속성 User Text에 기록. 생략 시 기존 상태 보존.
     category?: "floor" | "wall" | "roof" | "foundation";
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     applied_guids?: string[];
     category?: string;
     changed_guids?: string[];
@@ -1353,8 +1355,8 @@ declare const tools: {
     stop_on_prepare_error: boolean;
     // 생략 시 연결의 저장 문서 경로를 사용한다. 지정 값은 연결 경로와 일치해야 한다.
     expected_model_path?: string;
-  }): Promise<JsonResult<{
-    status?: "success" | "error";
+  }): Promise<CallToolResult<{
+    status?: "executed" | "error";
     // 적용을 확인한 객체 GUID.
     excuted?: string[];
     error?: {
@@ -1400,7 +1402,7 @@ declare const tools: {
     field_groups?: string[] | null;
     // 대소문자 구분 없는 부분 일치
     query?: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     materials?: Array<{
       category?: string;
@@ -1443,7 +1445,7 @@ declare const tools: {
 
 ### intersect_01-find
 
-닫힌 솔리드에서 양의 부피가 겹치는 쌍과 형상이 완전히 동일한 쌍을 각각 센다. 완전 중복 판정은 레이어와 메타데이터에 관계없다. assessment=incomplete여도 확인된 건수는 표시한다.
+닫힌 솔리드에서 양의 부피가 겹치는 쌍과 형상이 완전히 동일한 쌍을 각각 센다. 완전 중복 판정은 레이어와 메타데이터에 관계없다. assessment=incomplete여도 확인된 건수는 표시하며, intersections.number=0이어도 unassessed_pairs > 0이거나 assessment=incomplete이면 간섭 없음으로 판정하지 않는다.
 
 블록 내부를 검사하려면 RhinoCode에서 블록 인스턴스를 선택하고 BlockEditNew를 실행한다. inspect_02-get_objects tool을 scope=current, include_ids=true로 호출하고, 현재 편집 레벨의 직속 솔리드 작업 GUID만 object_ids에 전달한다. 하위 블록을 펼치지 않는다. 블록 편집기에서 intersect_02-resolve tool은 사용할 수 없다.
 
@@ -1455,7 +1457,7 @@ declare const tools: {
     object_ids: string[];
     // true이면 배치 변환을 적용해 중첩 블록 구성원까지 검사.
     include_block?: boolean;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     assessment?: "incomplete";
     // 미판정 검사에서 확인한 문서 길이 단위
     document_units?: string | null;
@@ -1607,7 +1609,7 @@ declare const tools: {
     structure_type?: string;
     // 라이브러리 ID와 대소문자까지 일치하는 구법을 조회. 기본값은 전체.
     system_id?: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     message?: string;
     reference?: {
@@ -1658,7 +1660,7 @@ declare const tools: {
     query?: string;
     // research_01-get_construction_guidance tool과 같은 구조 유형.
     structure_type?: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     entries?: Array<{
       era?: string;
       name?: string;
@@ -1736,7 +1738,7 @@ declare const tools: {
     asset_id: string;
     field_groups?: DiagramGroup[] | null;
     include_ids?: boolean;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     asset?: Omit<DiagramAsset, "asset_id"> & {
       // 라이브러리 기준 원본 상대 경로.
       file?: string;
@@ -1764,7 +1766,7 @@ declare const tools: {
     limit?: Integer;
     // 다음 페이지에는 `next_offset` 사용. 기본값 0.
     offset?: Integer;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     assets?: DiagramAsset[];
     error_code?: string;
 
@@ -1795,7 +1797,7 @@ declare const tools: {
     x?: number;
     y?: number;
     z?: number;
-  } & PlacementDestination>): Promise<JsonResult<(({ status: "success"; object_guid: string } & PlacementDestination) |
+  } & PlacementDestination>): Promise<CallToolResult<(({ status: "executed"; object_guid: string } & PlacementDestination) |
     { status: "error"; object_guid?: string | null }) & {
     definition_created?: boolean;
     block_definition?: string | null;
@@ -1834,7 +1836,7 @@ declare const tools: {
     offset?: Integer;
     // 여러 검색어는 OR로 결합. 비워 두면 키워드 조건 없이 검색.
     query?: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     assets?: DiagramAsset[];
     error_code?: string;
     message?: string;
@@ -1856,7 +1858,7 @@ declare const tools: {
     connection_id: string;
     // 기본은 요약. 수치와 조합식은 `parameters`로 요청.
     field_groups?: ("parameters" | "source" | "audit" | "all")[] | null;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     default?: string;
     error_code?: string;
     message?: string;
@@ -1946,7 +1948,7 @@ declare const tools: {
     detail?: boolean;
     // beam(기본), truss, shell, frame, canopy, gridshell, membrane, highrise.
     structure_type?: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     assumptions?: string[];
     checks?: StructureReviewCheck[];
     confidence?: string;
@@ -2039,7 +2041,7 @@ declare const tools: {
     title?: string;
     // deflection은 처짐, buckling은 native 해석의 첫 ULS 조합에 대한 좌굴 모드와 alpha_cr을 표시한다. 저장 실행의 좌굴 표시에는 해당 조합의 기록된 alpha_cr이 필요하다.
     view?: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     analysis_method?: string;
     buckling?: { alpha_cr: number; combination?: string };
     checks?: StructureReviewCheck[];
@@ -2087,7 +2089,7 @@ declare const tools: {
     path?: string;
     // analysis_02-validate_structure tool의 실행 ID. 지정한 실행 1건만 내보내며, 없는 ID는 오류.
     run_id?: Integer | null;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     latest_method?: string;
     message?: string;
@@ -2129,7 +2131,7 @@ declare const tools: {
     stories?: Integer;
     // 입력한 보행거리 중 최댓값을 검사하며, 빈 배열은 미검토다. · 기본값 []
     travel_distances_m?: Array<number>;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     area_m2?: number;
     checks?: Array<{
       basis?: string;
@@ -2157,7 +2159,7 @@ declare const tools: {
     // 필수 항목의 통과·실패·일부 통과·미검토. 정상 입력은 출구 수·폭을 항상 검토한다.
     review_status?: AnalysisReviewStatus;
     source_note?: string;
-    status?: "success" | "error";
+    status?: "executed" | "error";
     warnings?: string[];
     xy_tolerance_mm?: number;
     z_tolerance_mm?: number;
@@ -2208,7 +2210,7 @@ declare const tools: {
     scene_id: string;
     // 생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.
     expected_model_path?: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     // Holon을 통해 이미 포함된 객체도 해당
     already_present_indices?: Integer[];
     already_present_group_indices?: Integer[];
@@ -2236,7 +2238,7 @@ declare const tools: {
     // context_04-get_project_info tool의 project.files에 등록된 파일명으로, 폴더 제외
     file_name?: string;
     units?: SceneUnits;  // 기본 mm
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     message?: string;
     scene?: { scene_id: string; revision: Integer };
@@ -2264,7 +2266,7 @@ declare const tools: {
     connection_id: string;
     // 서로 다른 ID 1~32개. 유효 최상위 객체는 최대 4096개
     holon_ids: string[];
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     // validate, select, isolate, verify_selection, zoom_selected, redraw 중 실패한 단계.
     failed_stage?: string;
@@ -2316,7 +2318,7 @@ declare const tools: {
     // scene_07-list tool에서 조회하거나 이전에 기록한 Scene ID
     scene_id: string;
     field_groups?: SceneFieldGroup[] | null;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     message?: string;
     scene?: Omit<SceneRecord, "scene_id" | "created_at"> & {
@@ -2348,7 +2350,7 @@ declare const tools: {
     include_ids?: boolean;
     live?: boolean;
     recursive?: boolean;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     holon?: HolonDetails & {
       // 등록 정보와 현재 관찰 결과의 구분은 live_verified로 확인
@@ -2385,7 +2387,7 @@ declare const tools: {
     expected_model_path?: string;
     field_groups?: SceneFieldGroup[] | null;
     include_ids?: boolean;
-  }): Promise<JsonResult<ScenePage & {
+  }): Promise<CallToolResult<ScenePage & {
     error_code?: string;
     message?: string;
     model_path?: string;
@@ -2409,7 +2411,7 @@ declare const tools: {
     file_name?: string;
     // 대소문자를 구분하지 않는 부분 검색
     name?: string;
-  }): Promise<JsonResult<ScenePage & {
+  }): Promise<CallToolResult<ScenePage & {
     error_code?: string;
     message?: string;
     scenes?: SceneRecord[];
@@ -2434,7 +2436,7 @@ declare const tools: {
     include_ids?: boolean;
     recursive?: boolean;
     scene_id?: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     holons?: HolonRecord[];
     message?: string;
@@ -2453,7 +2455,7 @@ declare const tools: {
     connection_id: string;
     // 이 Holon을 참조하는 부모 Holon과 Plan의 관계를 먼저 해제
     holon_id: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     expected_model_path?: string;
     holon_id?: string;
@@ -2480,7 +2482,7 @@ declare const tools: {
     scene_id: string;
     // 생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.
     expected_model_path?: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     already_absent_indices?: Integer[];
     already_absent_group_indices?: Integer[];
     failed_group_indices?: Integer[];
@@ -2507,7 +2509,7 @@ declare const tools: {
     | { holon_ids: string[]; holon_id?: never; scene_id?: never; rhino_group_id?: never }
     | { holon_id: string; rhino_group_id?: string; holon_ids?: never; scene_id?: never }
     | { scene_id?: string; holon_ids?: never; holon_id?: never; rhino_group_id?: never }
-  )): Promise<JsonResult<{
+  )): Promise<CallToolResult<{
     // 등록 내용이 바뀐 항목만 계산하며 변경이 없으면 리비전 유지
     changed?: Integer;
     checked?: Integer;
@@ -2546,7 +2548,7 @@ declare const tools: {
     description?: string | null;
     // 빈 문자열은 파일 연결 해제.
     file_name?: string | null;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     display_sync?: SceneDisplaySync;
     error_code?: string;
     message?: string;
@@ -2578,7 +2580,7 @@ declare const tools: {
     object_ids?: string[] | null;
     // 기존 Rhino 그룹을 새 Holon으로 등록하면서 이름을 생략할 때 이 GUID가 필요하다.
     rhino_group_id?: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     display_sync?: SceneDisplaySync;
     error_code?: string;
     expected_model_path?: string;
@@ -2609,7 +2611,7 @@ declare const tools: {
     operation: "add" | "remove";
     // 생략 시 연결된 문서를 사용한다. 지정 시 그 문서 경로와 일치해야 한다.
     expected_model_path?: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     changed?: boolean;
     display_sync?: SceneDisplaySync;
     error_code?: string;
@@ -2642,6 +2644,10 @@ declare const tools: {
 type DisplayModeId = string;
 // path는 프로젝트 상대 경로. connection 파일은 연결 해제 때 정리된다.
 type CaptureFile = { status?: "saved" | "error"; path?: string; lifetime?: "plan" | "connection"; bytes?: Integer; sha256?: string; error_code?: string; message?: string };
+type CaptureUsage = {
+  width: Integer; height: Integer; scale_percent: Integer;
+  patches_32px: Integer; estimated_image_tokens: Integer; assumption: string;
+};
 
 declare const tools: {
   mcp__rhino__capture_02_inspection(args: {
@@ -2685,7 +2691,7 @@ declare const tools: {
       };
       // 0부터 시작.
       index?: Integer;
-      status?: "success" | "error";
+      status?: "executed" | "error";
       error_code?: string;
       message?: string;
       scope?: {
@@ -2717,7 +2723,7 @@ declare const tools: {
 
 현재 모델 뷰를 PNG로 캡처한다. 대상을 지정하면 실제 선택과 카메라가 바뀌며 isolate와 display_mode도 작업 화면에 적용된다. 고정 크기는 width·height와 scale_percent=100을 함께 지정한다.
 
-현재 화면만 캡처하며 객체의 저장 공간을 확인하지 않는다. 활성 Detail을 포함한 Layout 탭은 지원하지 않는다.
+현재 화면만 캡처하며 객체의 저장 공간을 확인하지 않는다. 응답의 status="executed"는 캡처 실행 성공만 뜻하므로 실제 이미지에서 가림·과도한 축소 여부를 확인한다. 활성 Detail을 포함한 Layout 탭은 지원하지 않는다.
 
 ```ts
 type FocusCamera = {
@@ -2777,6 +2783,8 @@ declare const tools: {
     // true면 현재 Rhino 상태를 확인한 뒤 다음 작업을 결정.
     requires_reconciliation?: boolean;
     status?: string;
+    usage?: CaptureUsage;
+    warnings?: string[];
     view_change?: {
       display_mode_changed?: boolean | null;
       // Unisolate로 가시성을 복구. 카메라와 선택은 별도로 확인.
@@ -2806,7 +2814,7 @@ declare const tools: {
 
 Named View는 저장된 카메라로 캡처한다. Layout은 용지와 Detail의 인쇄 설정을 사용하므로 픽셀 크기·표시 모드·Detail 레이블을 생략한다.
 
-Layout은 현재 탭과 관계없이 명시한 시트를 캡처하며, 이미지가 개별 객체의 실제 저장 공간을 증명하지는 않는다.
+Layout은 현재 탭과 관계없이 명시한 시트를 캡처하며, 이미지가 개별 객체의 실제 저장 공간을 증명하지는 않는다. 출력 이미지에서 Detail이 비어 있거나 잘리지 않았는지 직접 확인한다.
 
 ```ts
 declare const tools: {
@@ -2835,6 +2843,8 @@ declare const tools: {
     image_file?: CaptureFile;
     message?: string;
     status?: string;
+    usage?: CaptureUsage;
+    warnings?: string[];
   }>>;
 };
 ```
@@ -2881,10 +2891,11 @@ declare const tools: {
     // 주면 현재 활성 뷰포트 ID와 일치해야 한다.
     expected_viewport_id?: string;
   }>): Promise<CallToolResult<{
-    status: "success" | "error";
+    status: "executed" | "error";
     camera_location?: [number, number, number];
     camera_target?: [number, number, number];
     error_code?: string;
+    message?: string;
     mutation_applied?: boolean | null;
     requires_reconciliation?: boolean;
     viewport_id?: string;
@@ -2916,7 +2927,7 @@ declare const tools: {
     logic_id: string;
     field_groups?: GrasshopperGroup[] | null;
     include_ids?: boolean;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     all_descriptions?: string[];
     components?: Array<{
       category?: string;
@@ -2954,7 +2965,7 @@ declare const tools: {
     // analyze, generate, form_find, aggregate. 대소문자 구분 없음.
     capability?: string;
     field_groups?: GrasshopperGroup[] | null;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     capsules?: Array<{
       audited?: boolean;
       capability?: string;
@@ -2984,7 +2995,7 @@ declare const tools: {
     connection_id: string;
     // `paths` 또는 `all`로 라이브러리 경로 포함.
     field_groups?: GrasshopperGroup[] | null;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     library_dir?: string;
     logic_names?: string[];
@@ -3010,7 +3021,7 @@ declare const tools: {
     seed?: Integer | null;
     // 솔버 시간 한도(초). 0 초과, 600 이하. · 기본값 60.0
     timeout_s?: number;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     analysis_method?: string;
     // 미등록 ID 요청 시 반환. 감사 상태는 목록에서 확인.
     available_capsules?: string[];
@@ -3048,7 +3059,7 @@ declare const tools: {
     // true로 표준 D 기존 정의 덮어쓰기. 생략하면 표준 D는 보존하고 다른 레이어는 덮어쓴다.
     overwrite?: boolean;
     recipe_id?: string;  // 기본 standard_d
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     layers?: Array<{
       linetype?: string;
@@ -3092,7 +3103,7 @@ declare const tools: {
     // 이미 확인한 레시피 ID 또는 drawing_05-list_recipes tool의 recipe_id.
     recipe_id: string;
     field_groups?: RecipeFieldGroup[];
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     message?: string;
     recipe?: RecipeSummary & RecipeFields & {
@@ -3112,7 +3123,7 @@ declare const tools: {
   mcp__rhino__drawing_04_import_hatches(args: {
     connection_id: string;
     asset_id: string;
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     message?: string;
     patterns?: string[];
@@ -3130,7 +3141,7 @@ declare const tools: {
   mcp__rhino__drawing_05_list_recipes(args: {
     connection_id: string;
     field_groups?: RecipeFieldGroup[];
-  }): Promise<JsonResult<{
+  }): Promise<CallToolResult<{
     error_code?: string;
     message?: string;
     recipes?: (RecipeSummary & RecipeFields & { recipe_id: string; projection?: string | null })[];
@@ -3156,7 +3167,7 @@ type PlanSectionStyle = {
   far_dark?: number;    // 기본 45%, near_dark 이하
   hatch?: boolean;     // 기본 true, 원본 채움·형상에 따라 생성
   small_details?: boolean;
-  section_width_source?: "source" | "output_layer";  // 기본 source, 원본 또는 D::PlanSection::Section 선폭
+  section_width_source?: "source" | "output_layer";  // 기본 source(원본 선폭), output_layer는 D::PlanSection::Section 선폭. Update 시 선폭이 다시 계산되므로 가독성을 확인.
 };
 
 type PlanSectionSources = {
@@ -3173,7 +3184,7 @@ declare const tools: {
     | { operation: "Create"; points?: Record<string, DrawingPoint> } & PlanSectionStyle & PlanSectionSources
     | { operation: "Update"; points?: never } & PlanSectionStyle & PlanSectionSources
     | { operation: "Move"; points: Record<string, DrawingPoint>; include_attachments?: never }
-  )): Promise<JsonResult<{
+  )): Promise<CallToolResult<{
     error_code?: string;
     message?: string;
     mutation_state?: string;
@@ -3209,7 +3220,7 @@ declare const tools: {
       status?: "completed" | "failed" | "skipped" | "cancelled" | "not_started" | "unconfirmed";
     }[];
     // timeout은 120초 취소 요청 뒤 중단·정리가 확인된 경우.
-    status?: "success" | "partial" | "cancelled" | "timeout" | "error";
+    status?: "executed" | "partial" | "cancelled" | "timeout" | "error";
     // 최종 변경 상태를 확인할 수 없는 클리핑 GUID
     unconfirmed_clipping_ids?: string[];
   }>>;

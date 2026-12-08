@@ -53,7 +53,10 @@ def test_dot_uses_one_session_and_preserves_connection_choice_and_wire_results(t
     by_id = {reply["id"]: reply for reply in replies[1:-1]}
     assert by_id["schema"]["tools"][0]["inputSchema"]["required"] == ["connection_id"]
     assert by_id["failed_attach"]["tool_result"]["isError"] is True
-    assert by_id["missing"]["tool_result"]["content"][0]["text"] == "connection_id가 지정되지 않았습니다"
+    missing = by_id["missing"]["tool_result"]
+    assert missing["isError"] and missing["content"] == []
+    assert missing["structuredContent"] == {"status": "error", "error_code": "invalid_arguments",
+                                            "message": "connection_id가 지정되지 않았습니다"}
     assert by_id["explicit"]["tool_result"]["structuredContent"] == {"document": "courtyard"}
     assert by_id[None]["ok"] is False
     selected = by_id["selected"]["tool_result"]

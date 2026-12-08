@@ -90,13 +90,19 @@ class UpdatePlan(PlanningRequest):
     child_plan: list[str] | None = Field(None, description='상대 Plan을 자동 수정하거나 참조 대상의 존재를 검사하지 않음.')
     loop_no: StrictInt | None = Field(None, description='현재 회차만 허용. 생략하면 현재 회차 적용.')
 
+STEP_REFS_DESCRIPTION = ('문자열 배열로 전체 교체. 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. '
+                         '예: `file: drawings/A-101.pdf`(프로젝트 루트 기준 상대경로), '
+                         '`layout: A-101`(Rhino Layout 이름), `named view: Entrance`(Named View 이름). '
+                         '생략·`null`은 유지, `[]`는 비운다.')
+
+
 class UpdateStep(PlanningRequest):
     target: Literal['step']
     plan_id: str = Field(..., description='plan_08-list tool의 request.target=plan 응답에 있는 plans[].plan_id 또는 plan_05-get tool의 plan_id')
     step_id: str = Field(..., description='plan_05-get tool의 Plan 상세에서 확인한 Step ID.')
     status: Literal['pending', 'running', 'paused', 'completed', 'failed', 'blocked'] | None = None
-    input_refs: StringListPatch | None = None
-    output_refs: StringListPatch | None = None
+    input_refs: list[str] | None = Field(None, description=STEP_REFS_DESCRIPTION)
+    output_refs: list[str] | None = Field(None, description=STEP_REFS_DESCRIPTION)
     takeaways: str | None = Field(None, description='다음 작업에 넘길 핵심 결론과 확인 사항. 빈 문자열은 내용 삭제.')
     design_rationale: str | None = Field(None, description='설계 결정의 이유와 근거. 빈 문자열은 내용 삭제.')
     expected_revision: StrictInt | None = Field(None, description='현재 리비전과 다르면 수정 거부. Loop 시작 후에는 `loop_no`도 함께 지정.')

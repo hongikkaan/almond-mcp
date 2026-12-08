@@ -106,7 +106,7 @@ Bridge와 AlmondRhino 출력은 위의 각 `plugin-runtime` 폴더다. Engine을
 
 공개 MCP 도구의 응답은 구조화된 객체로 반환한다. 성공한 읽기 조회에는 공통 `status`를 두지 않는다. 작업 상태를 전달할 때 완료 성공은 `status: "executed"`로 표기한다. 실패는 고정된 `error_code`와 읽기 쉬운 `message`를 반환한다. 후속 행동이 필요하면 `next_step_guide`에 방법을 적는다.
 
-공개 도구의 설명·인자·응답을 바꿀 때는 해당 기능의 `tool-declarations.md`와 실행 함수를 함께 수정한다. [이관·생성 절차](tests/README.md#공개-선언-이관과-생성)에 따라 전체 선언집과 패키지 계약을 생성하고 실제 stdio 응답과 대조한다. 코드 기반 예시와 실제 Rhino 검증 결과를 구분한다.
+공개 도구의 설명·인자·응답을 바꿀 때는 루트 [`TOOL-DECLARATIONS-CURRENT.md`](TOOL-DECLARATIONS-CURRENT.md)와 실행 함수를 함께 수정한다. 기능별 폴더에 `tool-declarations.md`를 분산해 두지 않는다. [편집·생성 절차](tests/README.md#공개-선언-편집과-생성)에 따라 패키지 계약을 생성하고 실제 stdio 응답과 대조한다. 코드 기반 예시와 실제 Rhino 검증 결과를 구분한다.
 
 커밋 전 현재 체크아웃에서 beyond·RhinoTerminal의 `initialize`와 `tools/list`를 수집한다. 공통 시작 안내와 도구 목록·설명·입출력 스키마를 확인하고 [런타임 선언 스냅샷](tests/integration/tool_catalogs.md)과 [공통 스키마 기준](tests/integration/tool_schemas.json)을 같은 변경에 반영한다.
 

@@ -27,7 +27,7 @@ from storage_cleanup import (
 import anyio
 from fastmcp.server.middleware import Middleware
 from fastmcp.tools import ToolResult
-from mcp.types import TextContent
+
 
 from project import (ExclusiveFile, LOCK_WAIT_SECONDS, STORAGE_PROTOCOL, serial_gate, read_binding,
                      read_json, verify_process, write_json)
@@ -511,7 +511,7 @@ class ProjectRuntime(Middleware):
                 # Reject overlap before waiting can retarget the call to the next Step.
                 if self._step_admission.locked():
                     body = overlapping_step_error()
-                    return ToolResult(content=json.dumps(body), structured_content=body, is_error=True)
+                    return ToolResult(content=[], structured_content=body, is_error=True)
                 await admission.enter_async_context(self._step_admission)
             try:
                 await admission.enter_async_context(serial_gate(self.serial, self.queue_timeout))
@@ -538,7 +538,7 @@ class ProjectRuntime(Middleware):
                     body.update(mutation_applied=False, mutation_state="not_started")
                 elif name in {"register_drawing_asset", "refresh_asset"}:
                     body["registration_applied"] = False
-                return ToolResult(content=json.dumps(body), structured_content=body, is_error=True)
+                return ToolResult(content=[], structured_content=body, is_error=True)
 
             artifact_write = writes_artifacts(name, context.message.arguments or {})
             artifact_gate = StoreGate(self.locations["storage"])
@@ -614,13 +614,7 @@ class ProjectRuntime(Middleware):
             # Known pre-dispatch input rejection is a tool error. Transport,
             # ownership and uncertain completion errors still propagate/fence.
             value = error_payload(str(exc), error_code="invalid_arguments")
-            serialized = json.dumps(value)
-            server_context = getattr(context, "fastmcp_context", None)
-            tool = await server_context.fastmcp.get_tool(context.message.name) if server_context else None
-            schema = tool.output_schema if tool else None
-            structured = {"result": serialized} if (schema or {}).get("x-fastmcp-wrap-result") else value
-            return ToolResult(content=[TextContent(type="text", text=serialized)],
-                              structured_content=structured, is_error=True)
+            return ToolResult(content=[], structured_content=value, is_error=True)
         if name == "export_structural_report" and args.get("path"):
             Path(args["path"]).parent.mkdir(parents=True, exist_ok=True)
         if name == "execute_project_python":

@@ -35,10 +35,8 @@ def test_scene_and_holon_contract(tmp_path, route):
                 result = reply.structured_content
                 schema = tools[tool].output_schema
                 Draft202012Validator(schema).validate(result)
-                assert result["result"] == reply.content[0].text
-                payload = json.loads(result["result"])
-                Draft202012Validator(schema["properties"]["result"]["contentSchema"]).validate(payload)
-                return payload
+                assert reply.content == []
+                return result
 
             description = r"Z:\records\gallery"
             meaning = r"Z:\records\access"

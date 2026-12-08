@@ -25,7 +25,7 @@ async def _place(call, native_log):
     guide = details["next_step_guide"]
     assert all(value in guide for value in ('asset_02-place tool', 'space="ModelSpace"', 'space="PageSpace"', 'layout_id', 'MainViewport'))
     for name, guid_key, ok in (("asset_02-place", "rhino_guid", "executed"),
-                               ("diagram_03-place", "object_guid", "success")):
+                               ("diagram_03-place", "object_guid", "executed")):
         selection = {"asset_id": details["asset"]["asset_id"]}
         for wrong in ({}, {"space": "PageSpace"}, {"space": "ModelSpace", "layout_id": LAYOUT["id"]},
                       {"space": "ModelSpace", "layout_id": None}):
@@ -155,10 +155,8 @@ def test_evolving_contract_roundtrip(tmp_path, route, bound_stdio):
                 schema = tools[name].output_schema
                 assert schema is not None
                 Draft202012Validator(schema).validate(wire)
-                content = response.content[0]
-                assert content.type == "text"
-                body = json.loads(content.text)
-                assert wire == body or json.loads(wire["result"]) == body
+                assert response.content == []
+                body = wire
                 if body.get("status") != "error":
                     assert not response.is_error, body
                 return body
@@ -167,11 +165,22 @@ def test_evolving_contract_roundtrip(tmp_path, route, bound_stdio):
             await _plan(call)
             material = tools["model_01-assign_material"].input_schema
             assert "생략 시 기존 값을 유지하고 없는 키는 만들지 않음" in json.dumps(material, ensure_ascii=False)
-            rejected = await call("model_01-assign_material", material_id="wood-oak", guids=[ASSET_INSTANCE],
-                                  floor="L1", structural_role="", construction_reference="legacy")
-            assert rejected["error_code"] == "invalid_arguments"
+            rejected = await client.call_tool("model_01-assign_material", {
+                **connection, "material_id": "wood-oak", "guids": [ASSET_INSTANCE],
+                "floor": "L1", "structural_role": "", "construction_reference": "legacy",
+            })
+            assert rejected.is_error and rejected.content == []
+            error = rejected.structured_content
+            assert error is not None
+            assert error["status"] == "error" and error["error_code"] == "invalid_arguments"
+            applied = await call("model_01-assign_material", material_id="wood-oak", guids=[ASSET_INSTANCE],
+                                 floor="L1", structural_role="column")
+            assert applied["status"] == "executed" and applied["rhino_material_name"] == "Oak"
+            assert applied["applied_guids"] == [ASSET_INSTANCE]
+            assert applied["material_metadata_attached"] is True and "result" not in applied
             for query, expected in [("wood-oak", ["wood-oak"]), ("not-in-fixture", [])]:
                 result = await call("model_04-list_materials", query=query)
+                assert "status" not in result
                 assert [row["material_id"] for row in result["materials"]] == expected
                 guide = result["next_step_guide"]
                 assert str(manifest) in guide and "materials[]" in guide and "UTF-8" not in guide
@@ -212,9 +221,8 @@ def test_first_material_guide(tmp_path, route, manifest_state, bound_stdio):
                 **connection, "query": material["material_id"], "field_groups": ["paths"],
             })
             assert not response.is_error, response.content
-            body = json.loads(response.content[0].text)
-            wire = response.structured_content
-            assert wire == body or json.loads(wire["result"]) == body
+            assert response.content == []
+            body = response.structured_content
             assert body["library_dir"] == directory.name, body
             guide = body["next_step_guide"]
             assert str(manifest) in guide and "materials[]" in guide

@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
-import json
 import hashlib
 import os
 from pathlib import Path
@@ -59,24 +58,14 @@ ASSET_PUBLICATIONS = {"asset_03-refresh", "asset_04-register"}
 ASSET_TOOLS = {"asset_00-search_list", "asset_01-get", ASSET_PLACE, *ASSET_PUBLICATIONS}
 
 
-def _worker_evidence(receipt, name):
-    fields = receipt.structured_content or {}
-    if name == DIAGRAM_PLACE:
-        try:
-            fields = json.loads(fields.get("result", ""))
-        except (TypeError, ValueError):
-            return {}
-    return fields if isinstance(fields, dict) else {}
-
-
 def asset_error(name, message, *, code, invocation=None):
     fields = {}
     diagram = name == DIAGRAM_PLACE
     if invocation is not None and invocation.worker_dispatched:
         receipt = invocation.worker_result
-        evidence = _worker_evidence(receipt, name) if receipt is not None else {}
+        evidence = (receipt.structured_content or {}) if receipt is not None else {}
         if receipt is not None:
-            executed = not receipt.is_error and evidence.get("status") == ("success" if diagram else "executed")
+            executed = not receipt.is_error and evidence.get("status") == "executed"
             invalid_arguments = receipt.is_error and evidence.get("error_code") == "invalid_arguments"
             if executed or invalid_arguments:
                 # Connection cleanup can fail after the tool result is already known.
@@ -109,26 +98,18 @@ def asset_error(name, message, *, code, invocation=None):
         fields = {"mutation_applied": False, "mutation_state": "not_started"}
     elif name in ASSET_PUBLICATIONS:
         fields = {"registration_applied": False}
-    response = json_result({"status": "error", "error_code": code, "message": message, **fields}, name, wrapped=diagram)
+    response = json_result({"status": "error", "error_code": code, "message": message, **fields}, name)
     response.is_error = True
     return response
 
 
 def _membership_guide_connection(result: types.CallToolResult, connection_id: str) -> types.CallToolResult:
-    serialized = (result.structured_content or {}).get("result")
-    if not isinstance(serialized, str):
-        return result
-    body = json.loads(serialized)
+    body = result.structured_content or {}
     guide = body.get("next_step_guide")
     if guide is None:
         return result
-    guide["arguments"]["connection_id"] = connection_id
-    updated = json.dumps(body, ensure_ascii=False)
-    return result.model_copy(update={
-        "structured_content": {"result": updated},
-        "content": [block.model_copy(update={"text": updated})
-                    if block.type == "text" and block.text == serialized else block for block in result.content],
-    })
+    guide = {**guide, "arguments": {**guide["arguments"], "connection_id": connection_id}}
+    return result.model_copy(update={"structured_content": {**body, "next_step_guide": guide}})
 
 
 def exposed_tools(catalog: dict, *, mode_ids=()) -> list[types.Tool]:
@@ -347,9 +328,7 @@ class Broker:
         self.invocations = ExecutionInvocations(
             call_timeout=call_timeout, queue_timeout=queue_timeout,
             reject_pending_close=self.session_closer.reject_pending, check_binding=self._binding_status,
-            read_execution=read_execution,
-            wrapped_tools=[tool.name for tool in self.tools
-                           if (tool.output_schema or {}).get("x-fastmcp-wrap-result")])
+            read_execution=read_execution)
 
     def binding_changed(self, connection_id: str, error: str | None):
         conn = self.connections.get(connection_id)
@@ -718,12 +697,11 @@ class Broker:
             if name == DIAGRAM_PLACE and invocation is not None and invocation.worker_dispatched:
                 return asset_error(name, str(exc), code="asset_placement_unconfirmed", invocation=invocation)
             if name == "model_03-edit_planar_faces" and invocation is not None and invocation.worker_dispatched:
-                response = json_result(unconfirmed_face_edit(arguments.get("edits"), str(exc)), name, wrapped=True)
+                response = json_result(unconfirmed_face_edit(arguments.get("edits"), str(exc)), name)
                 response.is_error = True
                 return response
             if name == "drawing_06-generate_plan_section" and invocation is not None and invocation.worker_dispatched:
-                response = json_result(unconfirmed_plan_section(arguments.get("clipping_ids"), str(exc)), name,
-                                       wrapped=True)
+                response = json_result(unconfirmed_plan_section(arguments.get("clipping_ids"), str(exc)), name)
                 response.is_error = True
                 return response
             if name == CHANGE_HOLON_MEMBERSHIP and invocation is not None and invocation.worker_dispatched:
@@ -736,7 +714,7 @@ class Broker:
                         "arguments": {"holon_id": holon_id},
                         "reason": "대상 문서에 다시 연결한 뒤 새 connection_id를 넣어 Holon의 저장 상태를 확인하세요.",
                     })
-                response = json_result(value, name, wrapped=True)
+                response = json_result(value, name)
                 response.is_error = True
                 return response
             return error_result(str(exc))
@@ -792,30 +770,25 @@ class SessionAdapter:
         if name not in UNBOUND_TOOLS and not arguments.get("connection_id"):
             if name in ASSET_TOOLS:
                 return asset_error(name, MISSING_CONNECTION, code="invalid_arguments")
-            return error_result(MISSING_CONNECTION)
+            return error_result(MISSING_CONNECTION, code="invalid_arguments")
         validator = self.input_validators.get(name)
         if validator is not None:
             failure = next(validator.iter_errors(arguments), None)
             if failure is not None:
                 message = f"{failure.json_path}: {failure.message}"
-                if name == ASSIGN_MATERIAL:
-                    response = json_result({"status": "error", "error_code": "invalid_arguments", "message": message},
-                                           name, wrapped=True)
-                    response.is_error = True
-                    return response
-                return error_result(message)
+                return error_result(message, code="invalid_arguments")
         if name == POLICY_TOOL:
             try:
                 result = policy_result(**arguments)
                 return types.CallToolResult(content=result.content, structured_content=result.structured_content,
                                             is_error=result.is_error)
-            except (TypeError, ValueError, RuntimeError) as exc:
+            except (OSError, TypeError, ValueError, RuntimeError) as exc:
                 return error_result(str(exc))
         if self.broker is None:
             if name not in {"connect_01-list_up", "connect_02-session", "connect_03-start_session", "connect_05-close_session", "script_03-get_execution"}:
                 if name in ASSET_TOOLS:
                     return asset_error(name, UNKNOWN_CONNECTION, code="asset_connection_unavailable")
-                return error_result(UNKNOWN_CONNECTION)
+                return error_result(UNKNOWN_CONNECTION, code="connection_unavailable")
             self.broker = self.broker_factory(self.catalog, data=self.data)
         return await self.broker.call(name, arguments)
 

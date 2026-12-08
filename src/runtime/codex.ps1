@@ -170,6 +170,10 @@ try {
             # Select it explicitly rather than falling back from the shared daemon.
             # This changes runtime selection only, not approval/sandbox policy.
             $overrides = @('--no-daemon') + $overrides
+            if ($RhinoTerminal) {
+                # Keep panel scrollback reachable while Codex is open.
+                $overrides += '--no-alt-screen'
+            }
             if ($Resume) {
                 # Start directly in the saved thread, with no intermediate new MCP.
                 # An old conversation's cwd must not replace this Rhino binding.

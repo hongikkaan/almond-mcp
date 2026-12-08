@@ -1,6 +1,6 @@
 # 설계 조사
 
-[공개 선언](tool-declarations.md)은 구법, 유형 서사와 상세 출처 도구의 입출력을 정의한다. 세 도구는 단독 MCP에서도 라이브러리를 읽는다.
+[공개 선언](../../../TOOL-DECLARATIONS-CURRENT.md#research)은 구법, 유형 서사와 상세 출처 도구의 입출력을 정의한다. 세 도구는 단독 MCP에서도 라이브러리를 읽는다.
 
 ## The problem it solves
 

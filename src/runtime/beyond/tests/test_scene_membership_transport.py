@@ -1,6 +1,5 @@
 """Beyond returns callable Scene and Holon guides through its routed boundary."""
 import asyncio
-import json
 
 import pytest
 
@@ -35,16 +34,15 @@ def test_membership_guide_uses_only_a_ready_connection(tmp_path, monkeypatch, ou
                 attempts.append((name, arguments))
                 if outcome == "lost":
                     raise RuntimeError("Lost the worker reply.")
-                result = json_result({"status": "success" if outcome == "success" else "error",
-                                      "next_step_guide": guide}, wrapped=True)
+                result = json_result({"status": "executed" if outcome == "success" else "error",
+                                      "next_step_guide": guide})
                 result.is_error = outcome == "conflict"
                 return result
 
             monkeypatch.setattr(target.worker, "call", worker_call)
             result = await broker.call(TOOL, {**request, "connection_id": connection})
-            serialized = result.structured_content["result"]
-            assert serialized == result.content[0].text
-            body = json.loads(serialized)
+            assert result.content == []
+            body = result.structured_content
             assert result.is_error == (outcome != "success")
             assert body["next_step_guide"]["tool"] == guide["tool"]
             if outcome == "lost":
@@ -53,7 +51,7 @@ def test_membership_guide_uses_only_a_ready_connection(tmp_path, monkeypatch, ou
                 assert body["requires_reconnect"]
                 assert "Lost the worker reply." in body["message"]
                 blocked = await broker.call(guide["tool"], {**guide["arguments"], "connection_id": connection})
-                assert blocked.is_error and "Connection is unconfirmed" in blocked.content[0].text
+                assert blocked.is_error and "Connection is unconfirmed" in blocked.structured_content["message"]
             else:
                 assert body["next_step_guide"]["arguments"] == {**guide["arguments"], "connection_id": connection}
             assert attempts == [(TOOL, request)]

@@ -1,7 +1,6 @@
 """A lost worker acknowledgement keeps placement and publication outcomes unresolved."""
 
 import asyncio
-import json
 
 from jsonschema import Draft202012Validator
 import pytest
@@ -37,14 +36,12 @@ def test_worker_response_loss(tmp_path, monkeypatch, tool, code, applied, lose_w
             result = await broker.call(tool, {**args, "connection_id": connection["connection_id"]})
 
             assert result.is_error
-            payload = result.structured_content
-            Draft202012Validator(contract["output_schema"]).validate(payload)
-            body = json.loads(payload["result"]) if wrapped else payload
-            assert json.loads(result.content[0].text) == body
+            body = result.structured_content
+            Draft202012Validator(contract["output_schema"]).validate(body)
+            assert result.content == []
             assert body["error_code"] == code and body[applied] is None
             assert body["requires_reconciliation"]
-            if wrapped:
-                Draft202012Validator(contract["output_schema"]["properties"]["result"]["contentSchema"]).validate(body)
+            if tool == "diagram_03-place":
                 assert body["mutation_state"] == "unknown" and "Rhino" in body["message"]
             else:
                 assert body["next_step_guide"]
@@ -63,7 +60,7 @@ GUID = "01020304-0000-0000-0000-000000000001"
         "message": "Rhino inserted an object but did not complete placement.", "mutation_state": "partial",
         "mutation_applied": None, "requires_reconciliation": True, "next_step_guide": f"Inspect {GUID}.",
     }),
-    ("diagram_03-place", {"status": "success", "object_guid": GUID, "space": "PageSpace", "layout_id": GUID}),
+    ("diagram_03-place", {"status": "executed", "object_guid": GUID, "space": "PageSpace", "layout_id": GUID}),
     ("diagram_03-place", {
         "status": "error", "error_code": "asset_file_missing", "message": "Diagram asset file is missing for fixture.",
         "mutation_state": "not_started", "mutation_applied": False,
@@ -86,13 +83,12 @@ def test_write_receipt_is_preserved_when_connection_cleanup_is_unconfirmed(tmp_p
             connection = await value(broker, ATTACH, **target.attach_args)
             conn_id = connection["connection_id"]
             args = {"asset_id": "fixture"}
-            wrapped = tool == "diagram_03-place"
             if tool in {"asset_02-place", "diagram_03-place"}:
                 args.update(space="PageSpace", layout_id=GUID)
 
             async def acknowledge(name, arguments):
                 assert name == tool and arguments == args
-                result = json_result(body, tool, wrapped=wrapped)
+                result = json_result(body, tool)
                 result.is_error = body["status"] == "error"
                 return result
 
@@ -105,7 +101,7 @@ def test_write_receipt_is_preserved_when_connection_cleanup_is_unconfirmed(tmp_p
             assert result.is_error == (body["status"] == "error")
             payload = result.structured_content
             Draft202012Validator(contract["output_schema"]).validate(payload)
-            assert (json.loads(payload["result"]) if wrapped else payload) == body
+            assert payload == body and result.content == []
             assert broker.connections[conn_id].state == "unconfirmed"
 
     asyncio.run(scenario())

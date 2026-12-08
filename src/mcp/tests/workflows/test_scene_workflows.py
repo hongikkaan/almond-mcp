@@ -245,7 +245,7 @@ def test_sync_group_observation(tmp_path, monkeypatch, call_tool, second_view):
     register(server, SimpleNamespace(retrieval_store=store, _send_and_receive=send))
     _, result = call_tool(server, 'scene_11-sync_holon', scene_id=scene)
     if second_view == 'holon':
-        assert result['status'] == 'success', result
+        assert result['status'] == 'executed', result
         for target in (scene, other):
             detail = store.get_scene(target)
             assert detail['direct_group_ids'] == []
@@ -331,7 +331,7 @@ def test_sync_recovers_db_only_binding(tmp_path, monkeypatch, call_tool, result_
         assert result['status'] == 'error' and not writes, result
         assert {scene: store.get_scene(scene) for scene in (hall, entry)} == before
         return
-    assert result['status'] == 'success' and writes == ['promote_scene_group'], result
+    assert result['status'] == 'executed' and writes == ['promote_scene_group'], result
     assert store.get_scene(hall)['direct_group_ids'] == []
     for scene in (hall, entry):
         assert [item['holon_id'] for item in store.get_scene(scene)['direct_holons']] == ['canopy']

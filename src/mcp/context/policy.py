@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Literal
 from fastmcp.tools import ToolResult
-from mcp.types import BlobResourceContents, EmbeddedResource, ImageContent, TextContent
+from mcp.types import BlobResourceContents, EmbeddedResource, ImageContent
 
 from almond_mcp.tool_declarations import declaration_sources, inspect_declarations, public_tool
 from almond_mcp.tool_response import error_payload
@@ -35,7 +35,7 @@ GUIDES = {selector: {name: GUIDE_ROOT / selector / f"{name}.md" for name in name
           for selector, names in (("fundamental", FUNDAMENTALS), ("framework", FRAMEWORKS), ("workflow", WORKFLOWS))}
 GUIDE_ASSETS = {
     ("fundamental", "space-and-assembly"): ("resident-porch.png", "roof-drainage.png"),
-    ("workflow", "drawing"): ("layout-review.svg",),
+    ("workflow", "drawing"): ("layout-review.png",),
 }
 
 
@@ -167,8 +167,7 @@ def policy_result(policy=None, fundamental=None, framework=None, workflow=None) 
         value, attachments = _guide_result("workflow", workflow)
     else:
         value = read_policy(policy or "basic")
-    return ToolResult(content=[TextContent(type="text", text=json.dumps(value, ensure_ascii=False)), *attachments],
-                      structured_content=value, is_error=multiple)
+    return ToolResult(content=attachments, structured_content=value, is_error=multiple)
 
 
 def register(mcp, context):

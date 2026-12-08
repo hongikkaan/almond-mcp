@@ -149,7 +149,7 @@ class WorkerDouble:
             return json_result({
                 "completed": True, "status": "executed", "request_id": uuid4().hex,
                 "result": {"command_accepted": True, "last_command_result": 0},
-            }, wrapped=True)
+            })
         if name == RECOVER:
             from execution_recovery import read_bound_execution
 
@@ -256,4 +256,4 @@ async def value(broker, name, **arguments):
 async def rejected(broker, name, **arguments):
     result = await broker.call(name, arguments)
     assert result.is_error, result.structured_content
-    return result.content[0].text
+    return result.structured_content["message"]

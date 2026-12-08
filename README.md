@@ -24,4 +24,4 @@ Bridge·패널·RhinoTerminal은 하나의 RHP, AlmondRhino는 별도 RHP로 구
 
 ## 이전 협의와 검수 기록
 
-개편 전 티켓, 보류 판단, 실검수 결과와 당시 카탈로그 검사 스크립트는 [고정 Git 기록](https://github.com/hongikkaan/almond-mcp/tree/73f90523cbf76011e55ff6e4be5316e961ed4bc1/.scratch)에서 읽을 수 있습니다. 현행 카탈로그 검증은 [실제 stdio 계약 검사](tests/integration/test_stdio_contract.py)와 [공개 선언 생성 절차](tests/README.md#공개-선언-이관과-생성)를 따릅니다.
+개편 전 티켓, 보류 판단, 실검수 결과와 당시 카탈로그 검사 스크립트는 [고정 Git 기록](https://github.com/hongikkaan/almond-mcp/tree/73f90523cbf76011e55ff6e4be5316e961ed4bc1/.scratch)에서 읽을 수 있습니다. 현행 카탈로그 검증은 [실제 stdio 계약 검사](tests/integration/test_stdio_contract.py)와 [공개 선언 편집·생성 절차](tests/README.md#공개-선언-편집과-생성)를 따릅니다.

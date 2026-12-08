@@ -86,7 +86,7 @@ UserDictionary는 기존 SharedUserDictionary만 읽으며, 사전을 생성하�
 ## 중첩 블록 분석
 
 `inspect_01-analyze_nested_blocks tool(mode, options)`는 `outline`, `resolve-block` 두 모드만 제공한다.
-입력·옵션 의미는 `tools/list`의 해당 도구 설명 전문과 schema를 따른다. 설명 원본은 [inspect 도구 선언](tool-declarations.md)에 있다.
+입력·옵션 의미는 `tools/list`의 해당 도구 설명 전문과 schema를 따른다. 설명 원본은 [inspect 도구 선언](../../../TOOL-DECLARATIONS-CURRENT.md#inspect)에 있다.
 runtime은 연결된 문서의 expected_model_path를 공급한다.
 경로가 현재 문서와 다르면 계산 전에 거절한다.
 

@@ -62,7 +62,8 @@ Windows 패키지 앱의 AppData 가상화가 감지되면 `desktop_runtime.py`�
 
 전용 CLI가 이 실행에만 주입하는 MCP 서버 키는 `rhino_session`이며 일반 Codex의 전역 `rhino` 등록과 구분한다. 이전에 실행된 프로세스의 식별 호환성은 유지한다.
 RhinoTerminal은 `codex.ps1 -RhinoTerminal`로 시작하며 새 대화·resume·exec에 실행별 `features.apps=false`, `features.plugins=false`를 전달한다. `mcp list`에 나타나지 않고 실행 중 추가되는 Apps와 플러그인 MCP의 등록 경로를 끈다. 일반 개인 스킬은 유지되며 플러그인 소속 스킬은 제외된다. 이 옵션은 별도 창의 전용 시작기나 일반 Codex에는 적용하지 않고, 전역·프로젝트 설정과 인증 파일도 수정하지 않는다.
-[수동 CLI 검사](tests/test_terminal_launch.ps1)는 RhinoTerminal과 외부 실행기의 CheckOnly 설정을 설치된 Codex CLI로 검사한다. Rhino 관측에 대역을 사용하고 적용된 Apps·플러그인 설정과 MCP 서버 목록을 확인한다. 실제 MCP 연결과 도구 호출 검증은 [실제 Rhino 통합 검수](../../tests/README.md#실제-rhino-통합-검수)에서 수행한다.
+RhinoTerminal의 새 대화와 `almond resume`은 Codex를 인라인으로 열어 휠로 이전 터미널 출력을 읽을 수 있게 한다. 별도 창과 비대화형 `exec`의 화면 설정은 바꾸지 않는다.
+[수동 CLI 검사](tests/test_terminal_launch.ps1)는 Rhino 관측에 대역을 사용한다. 설치된 Codex CLI에서 CheckOnly의 Apps·플러그인 설정과 MCP 목록을 읽고, 새 대화·resume·exec에 전달할 인자는 세션을 열지 않고 검사한다. 실제 MCP 연결과 도구 호출 검증은 [실제 Rhino 통합 검수](../../tests/README.md#실제-rhino-통합-검수)에서 수행한다.
 
 ## 일상 환경과 업데이트
 

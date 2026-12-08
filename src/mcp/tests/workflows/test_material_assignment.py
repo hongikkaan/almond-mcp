@@ -58,7 +58,7 @@ def test_by_layer_with_optional_empty(call_tool, fields):
     reply, evidence = call_tool(server, "model_01-assign_material", guids=[GUID],
                                material_id="oak", floor="", structural_role="", **fields)
 
-    assert not reply.is_error and evidence["status"] == "success", evidence
+    assert not reply.is_error and evidence["status"] == "executed", evidence
     assert evidence["applied_guids"] == [GUID]
     assert evidence["material_metadata_attached"] is True
     assert evidence["layer_path"] == LAYER_PATH
@@ -91,7 +91,7 @@ def test_assignment_accepts_floor_array(call_tool, floor, native_floors):
     reply, evidence = call_tool(server, "model_01-assign_material", guids=[GUID],
                                material_id="oak", floor=floor, structural_role="column")
 
-    assert not reply.is_error and evidence["status"] == "success", evidence
+    assert not reply.is_error and evidence["status"] == "executed", evidence
     _, call = calls
     assert native_floors in call["script"]
 
@@ -116,7 +116,7 @@ def test_system_id_connects_research_and_assignment(call_tool):
     reply, evidence = call_tool(server, "model_01-assign_material", guids=[GUID], material_id="oak",
                                floor="2F", structural_role="beam", construction_detail=" ",
                                construction_system=original["system_id"])
-    assert not reply.is_error and evidence["status"] == "success", evidence
+    assert not reply.is_error and evidence["status"] == "executed", evidence
     assert evidence["construction_system"] == original["system_id"]
     assert any("not a typical finish" in warning for warning in evidence["warnings"])
     _, call = calls
@@ -144,7 +144,7 @@ def test_category_and_role_are_separate_assignments(call_tool, role):
     server, calls = assignment_server()
     reply, evidence = call_tool(server, "model_01-assign_material", guids=[GUID], material_id="oak",
                                 floor="2F", structural_role=role, category="floor", construction_system=SYSTEM_ID)
-    assert not reply.is_error and evidence["status"] == "success", evidence
+    assert not reply.is_error and evidence["status"] == "executed", evidence
     assert evidence["category"] == "floor"
     _, call = calls
     assert '{ "category", "floor" }' in call["script"]
