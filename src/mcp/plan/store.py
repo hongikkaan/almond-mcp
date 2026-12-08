@@ -407,8 +407,8 @@ class PlanningStore(LoopingStore):
                 ("develop_model_and_drawings", "execute", ["develop_options"]),
                 ("resolve_collisions", "resolve", ["develop_model_and_drawings"]),
                 ("check_tectonic_consistency", "resolve", ["resolve_collisions"]),
-                ("validate_relationships", "validate", ["check_tectonic_consistency"]),
-                ("cleanup_intermediate_artifacts", "validate", ["validate_relationships"]),
+                ("validate_spacial_relationships", "validate", ["check_tectonic_consistency"]),
+                ("cleanup_intermediate_artifacts", "validate", ["validate_spacial_relationships"]),
             ],
             "drawing_development": [
                 ("inspect_context", "reason", []),
@@ -642,6 +642,36 @@ class PlanningStore(LoopingStore):
                 plan["file_name"] = _decode(plan.pop("file_names_json"), [])
         return {"plans": plans, "total": total, "limit": limit, "truncated": total > len(plans)}
 
+    def approved_loop_output(self, plan_id, loop_no, revision, step_id, *, confirmation_revision):
+        """Validate local approval against the current, normally finished Loop."""
+        with self._connect() as db:
+            db.execute("BEGIN")
+            plan = self._read_generation_plan(db, plan_id)
+            if not plan or plan["loop_no"] != loop_no or plan["status"] != "completed":
+                return None
+            if plan["revision"] != confirmation_revision or confirmation_revision not in (revision, revision + 1):
+                return None
+            if not any(step["step_id"] == step_id for step in plan["steps"]):
+                return None
+            if any(step["status"] != "completed" for step in plan["steps"]):
+                return None
+            if confirmation_revision == revision:
+                return plan
+
+            # First approval may advance exactly one revision, changing only Plan status.
+            row = db.execute("""SELECT snapshot_json FROM generation_plan_revisions
+                WHERE plan_id=? AND loop_no=? AND revision=?""", (plan_id, loop_no, revision)).fetchone()
+            if row is None:
+                return None
+            finished = _decode(row[0], {})
+            if finished.get("status") == "completed":
+                return None
+            # A Phase rename updates its joined display name without revising the Plan.
+            if finished.get("phase") and plan["phase"]:
+                finished["phase"]["name"] = plan["phase"]["name"]
+            finished.update(status="completed", revision=confirmation_revision, updated_at=plan["updated_at"])
+            return plan if finished == plan else None
+
     def list_plan_revisions(self, plan_id: str, limit: int = 50,
                             loop_no: int | None = None, step_id: str = "") -> dict[str, Any]:
         limit = self._generation_limit(limit)
@@ -762,7 +792,8 @@ class PlanningStore(LoopingStore):
         """, (loop_no, plan_id, step_id)).fetchone()
         if previous is not None and previous["status"] != "completed":
             raise StepPrerequisiteError(f"Complete previous Step {previous['step_id']} in Plan {plan_id}, Loop {loop_no}, "
-                                        "with plan_12-update tool (target=step, status=completed), then retry.")
+                                        "with plan_11-next_step tool if it is active on this connection, or "
+                                        "plan_12-update tool (target=step, status=completed) otherwise.")
         return previous
 
     def read_step_completion(self, plan_id, step_id, expected_revision, loop_no, *, requested_status=None):

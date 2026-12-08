@@ -75,48 +75,50 @@ async def _plan(call):
     file_name = "disposable.3dm"
     await call("context_05-upsert_project_file", file_name=file_name)
     result = await call("plan_02-create", request={
-        "target": "plan", "title": "Entrance", "goal": goal, "file_name": [file_name],
+        "target": "plan", "title": "Entrance", "goal": goal, "file_name": [file_name], "scope": "spatial_development",
     })
     assert "plan" in result, result
     plan = {"plan_id": result["plan"]["plan_id"]}
     first_loop = await call("plan_03-execute_looping", **plan)
     current = {**plan, "loop_no": first_loop["loop_no"]}
     steps = [{**current, "step_id": item["step_id"]} for item in first_loop["steps"][:3]]
-    selected = await call("plan_10-set_working", **steps[0])
-    assert "previous_step" not in selected
-
-    blocked = await call("plan_10-set_working", **steps[1])
+    assert first_loop["current_step"]["step_id"] == steps[0]["step_id"]
+    blocked = await call("plan_12-update", request={"target": "step", **steps[1], "status": "running"})
     assert blocked["error_code"] == "step_predecessor_incomplete"
     observed = await call("context_04-get_project_info", option=["current_plan_loop_step"], include_ids=True)
     assert observed["current_plan_loop_step"]["step"]["id"] == steps[0]["step_id"]
     before = await call("plan_05-get", request={"target": "step", **steps[1]})
-    assert before["revision"] == selected["revision"] and before["status"] == "pending"
+    assert before["revision"] == first_loop["revision"] and before["status"] == "pending"
 
     notes = {"takeaways": "  볼트 M16\n ", "design_rationale": "Existing wall.\n\tKeep."}
-    completed = await call("plan_12-update", request={"target": "step", **steps[0], "status": "completed", **notes})
-    assert completed["status"] == "updated"
+    await call("plan_12-update", request={"target": "step", **steps[0], **notes})
+    advanced = await call("plan_11-next_step")
+    assert notes.items() <= advanced["completed_step"].items()
+    assert advanced["current_step"]["step_id"] == steps[1]["step_id"]
     stale = await call("plan_12-update", request={"target": "step", **steps[1], "status": "running",
                                                   "expected_revision": before["revision"]})
     assert stale["status"] == "error"
-    selected = await call("plan_10-set_working", **steps[1])
-    assert selected["previous_step"] == notes
-    running = await call("plan_12-update", request={"target": "step", **steps[1], "status": "running"})
-    assert running["status"] == "updated"
-    still_blocked = await call("plan_10-set_working", **steps[2])
+    still_blocked = await call("plan_12-update", request={"target": "step", **steps[2], "status": "running"})
     assert steps[1]["step_id"] in still_blocked["message"]
 
     feedback = "Correct the entrance labels"
+    for _ in first_loop["steps"][1:]:
+        advanced = await call("plan_11-next_step")
+    assert advanced["loop_finished"]
     next_loop = await call("plan_03-execute_looping", **plan, feedback=feedback)
     assert next_loop["goal"] == goal and next_loop["feedback"] == feedback
     old = await call("plan_05-get", request={"target": "step", **steps[0], "include_details": True})
     assert old["read_only"] and all(old["step"][key] == value for key, value in notes.items())
-    blocked = await call("plan_10-set_working", **{**steps[1], "loop_no": next_loop["loop_no"]})
+    blocked = await call("plan_12-update", request={"target": "step", **steps[1], "loop_no": next_loop["loop_no"],
+                                                   "status": "running"})
     assert blocked["error_code"] == "step_predecessor_incomplete"
 
     # The client records an agreed change before asking the server for another Loop.
     updated_goal = "Review accessible approaches to both entrances"
     changed = await call("plan_12-update", request={"target": "plan", **plan, "goal": updated_goal})
     assert changed["status"] == "updated"
+    for _ in next_loop["steps"]:
+        await call("plan_11-next_step")
     revised = await call("plan_03-execute_looping", **plan, feedback="Include the east entrance")
     assert revised["goal"] == updated_goal and revised["loop_no"] == next_loop["loop_no"] + 1
     assert revised["plan_artifact_dir"] == next_loop["plan_artifact_dir"]
@@ -142,10 +144,9 @@ def test_evolving_contract_roundtrip(tmp_path, route, bound_stdio):
     async def check():
         async with bound_stdio() as (client, connection):
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-            loop_guide = tools["plan_03-execute_looping"].description
-            step_guide = tools["plan_10-set_working"].description
-            assert "Plan Goal부터 갱신" in loop_guide and "Goal은 유지" in loop_guide
-            assert "기존 Plan Goal을 먼저 갱신" in step_guide and "단순 수정이면 유지" in step_guide
+            for name in ("plan_02-create", "plan_12-update"):
+                schema = json.dumps(tools[name].input_schema, ensure_ascii=False)
+                assert "이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지" in schema
 
             async def call(name, /, **args):
                 response = await client.call_tool(name, {**args, **connection})
@@ -164,6 +165,11 @@ def test_evolving_contract_roundtrip(tmp_path, route, bound_stdio):
 
             await _place(call, project / "fixture-diagram-calls.jsonl")
             await _plan(call)
+            material = tools["model_01-assign_material"].input_schema
+            assert "생략 시 기존 값을 유지하고 없는 키는 만들지 않음" in json.dumps(material, ensure_ascii=False)
+            rejected = await call("model_01-assign_material", material_id="wood-oak", guids=[ASSET_INSTANCE],
+                                  floor="L1", structural_role="", construction_reference="legacy")
+            assert rejected["error_code"] == "invalid_arguments"
             for query, expected in [("wood-oak", ["wood-oak"]), ("not-in-fixture", [])]:
                 result = await call("model_04-list_materials", query=query)
                 assert [row["material_id"] for row in result["materials"]] == expected

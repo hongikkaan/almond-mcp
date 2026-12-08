@@ -119,6 +119,7 @@ declare const tools: {
     request_id: string;
   }): Promise<CallToolResult<{
     // completed이면 저장, Rhino 종료, 연결 해제가 모두 끝났다.
+    // unconfirmed이면 먼저 같은 connection_id·request_id로 결과를 조회한다. 팝업이나 종료의 증거는 아니다. 시험 Worksession의 저장 팝업은 저장소 루트 tests/README.md#worksession-종료-확인 절차를 따른다.
     status: "completed" | "closing" | "rejected" | "save_failed" | "unconfirmed";
     reason?: string;
     // 저장 결과가 불확실할 때 script_03-get_execution tool에 전달할 request_id.
@@ -141,8 +142,13 @@ declare const tools: {
 
 Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 자료 목록, `metadata`는 메타데이터 키·저장 위치·값 형식, `rhino_scripting`은 스크립팅 문서, `rhinocode`는 실행 지침이다.
 
+새 세션에서 첫 설계 판단 전에 `fundamental`의 두 지침을 각각 조회한다. `framework`와 `workflow`는 작업에 맞게 조회한다. `policy`, `fundamental`, `framework`, `workflow` 중 한 항목만 지정한다. 원문과 출처·해시를 반환하며, 해당 그림은 같은 응답에 첨부한다.
+
 ```ts
 type PolicyName = "basic" | "metadata" | "rhino_scripting" | "rhinocode";
+type FundamentalName = "drawing-analysis" | "space-and-assembly";
+type FrameworkName = "defining-goal" | "about-rhino";
+type WorkflowName = "inspection" | "drawing" | "construction_detail" | "feedback_reporting";
 type SourceRef = { path: string; sha256: string };
 type PolicyContent =
   | { selected_policy: "basic"; available_policies: Record<PolicyName, string>; tools: string[] }
@@ -153,7 +159,12 @@ type PolicyContent =
 declare const tools: {
   mcp__rhino__context_01_get_policy(args: {
     policy?: PolicyName;
-  }): Promise<CallToolResult<{ guide_version: string } & PolicyContent>>;
+    fundamental?: FundamentalName;
+    framework?: FrameworkName;
+    workflow?: WorkflowName;
+  }): Promise<CallToolResult<({ guide_version: string } & PolicyContent) |
+    { guide_version: string; selected_guide: { fundamental: FundamentalName } | { framework: FrameworkName } | { workflow: WorkflowName }; text: string; source_refs: SourceRef[] } |
+    { status: "error"; error_code: "invalid_arguments"; message: string }>>;
 };
 ```
 
@@ -289,7 +300,7 @@ declare const tools: {
       status?: PlanningStatus;
     } | {
       target: "plan";
-      // 공백만 있는 목표는 거부.
+      // 이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 회차 질문은 별도로 둔다.
       goal: string;
       // 공백만 있는 제목은 거부.
       title: string;
@@ -328,11 +339,14 @@ declare const tools: {
 
 ### plan_03-execute_looping
 
-새 회차를 시작하거나 resume으로 최신 회차를 재개한다. 호출 전에 저장된 Plan Goal과 최신 사용자 피드백을 대조한다. 피드백이 목표·범위·확정안을 바꾸면 Plan Goal부터 갱신하고, 단순 수정 피드백이면 Goal은 유지한다. plan_10-set_working tool의 step_id에 next_step_id를 전달해 Step을 선택한다.
+새 회차의 첫 Step 또는 `resume=true`인 최신 회차의 첫 미완료 Step을 시작하고 산출물 경로를 반환한다. 연결에 활성 Plan이 있으면 해당 `plan_id`를 안내하고 변경하지 않는다. 직전 회차의 미완료 기록은 새 회차를 막지 않는다. 필요한 지침은 context_01-get_policy tool에서 고른다.
+
+저장된 시작 선택이 현재 회차·판본 또는 실행 Step과 맞지 않으면 `stale_loop`로 거절하며 선택을 쓰거나 새 회차를 시작하지 않는다. 이전 경로는 plan_05-get tool에 `loop_no`와 `include_details=true`를 지정해 조회한다. 최신 기록을 확인하고 Rhino 변경·Temp 정리의 미확정 상태를 해결한 뒤, 남은 작업이 있을 때만 새 연결에서 `resume=true`로 명시적으로 재개한다.
 
 ```ts
 type LoopStep = PlanningStep & {
   kind?: string;
+  loop_no?: Integer; position?: Integer;
   depends_on?: string[]; input_refs?: string[]; output_refs?: string[];
   design_rationale?: string; takeaways?: string;
 };
@@ -355,8 +369,11 @@ declare const tools: {
     goal?: string;
     loop_no?: Integer;
     message?: string;
-    // 다음 작업으로 선택할 첫 미완료 Step.
+    // 이미 선택·시작한 Step. 완료 회차를 재개하면 null.
     next_step_id?: string | null;
+    current_step?: LoopStep | null;
+    step_id?: string;
+    next_step_guide?: string;
     plan_artifact_dir?: string;
     plan_id?: string;
     // 회차를 시작해도 Plan 상태는 유지.
@@ -594,7 +611,7 @@ declare const tools: {
 
 ### plan_09-rename_artifact_folder
 
-첫 Loop를 시작하기 전에 현재 Plan의 산출물 폴더명을 바꾼다. 먼저 plan_10-set_working tool로 폴더를 만든다.
+첫 Loop 전에 이미 산출물 폴더를 소유한 Plan의 폴더명을 바꾼다. 새 Plan은 첫 plan_03-execute_looping tool에서 `artifact_name`으로 이름을 정한다.
 
 ```ts
 declare const tools: {
@@ -615,38 +632,35 @@ declare const tools: {
 };
 ```
 
-### plan_10-set_working
+### plan_11-next_step
 
-현재 연결의 산출물 작업 대상으로 Plan과 선택적인 Step 지정. 작업 실행과 Plan·Step 상태 변경은 별도.
+현재 Step을 완료하고 Temp 정리 확인 후 다음 Step을 시작한다. 앞에 미완료 Step이 있으면 변경 없이 거절하고, 모든 Step이 완료되어야 회차를 닫고 `artifact_dir`을 반환한다. 실제 결과를 한 번 보고하고 멈춘다. 도면이 있으면 반환 경로를 사용한다. Plan은 사용자 확인 후 plan_12-update tool로 별도 완료한다. 결과가 불명확하면 재호출하지 말고 context_04-get_project_info tool 및 plan_05-get tool로 확인한다.
 
-Step을 시작하기 전에 plan_03-execute_looping tool에서 반환한 Goal과 최신 피드백을 대조한다. 목표·범위·확정안이 달라졌으면 기존 Plan Goal을 먼저 갱신하고, 단순 수정이면 유지한다.
+같은 연결에서 이미 전환 중이면 겹친 호출은 `step_transition_in_progress`로 거절하며 아무것도 바꾸지 않는다. 첫 요청의 결과를 기다린다.
 
-첫 Step을 제외하면 같은 Plan·최신 Loop의 직전 Step이 완료되어야 선택할 수 있다. 직전 Step에 저장된 결론과 판단 이유는 `previous_step`으로 넘긴다.
+`step_temp_cleanup_failed`이면 Step 완료는 저장됐으나 Temp 정리가 확인되지 않아 전환을 멈춘 상태다. 요청을 반복하거나 바로 다른 연결로 넘어가지 않는다. 같은 연결에서 Rhino의 Temp와 Plan·Step을 확인하고 정리 문제를 해결한다. 남은 Step이 있을 때만 해결 후 새 연결에서 plan_03-execute_looping tool에 `resume=true`를 명시한다.
 
-최초 선택에서 산출물 경로를 정하면 리비전이 증가할 수 있음. 이후 같은 경로 재사용. `artifact_dir`은 Loop 시작 전 Plan 루트, 시작 후 현재 회차 폴더.
+`step_selection_unconfirmed`(`cleanup_state=confirmed`)이면 Step 완료와 Temp 정리는 확인됐으나 선택 전환은 확인되지 않았다. Temp 정리를 반복하지 않는다. 선택이 복구되지 않으면 모델과 Plan 기록을 확인한 뒤 해당 회차가 최신이고 미완료 Step이 남은 경우에만 새 연결에서 `resume=true`로 이어간다. 모두 완료됐다면 새 회차를 시작하지 말고 plan_05-get tool의 Plan 상세에 `loop_no`를 지정해 `plan.loop_artifact_dir`을 확인한다.
 
 ```ts
 declare const tools: {
-  mcp__rhino__plan_10_set_working(args: {
-    connection_id: string;
-    // plan_08-list tool의 request.target=plan 응답에 있는 plans[].plan_id 또는 plan_05-get tool의 plan_id
-    plan_id: string;
-    // 최초 폴더명. 생략하면 목표에서 정하고 `YYMMDD_` 접두사를 붙임. 기존 폴더와 다른 이름은 거부.
-    artifact_name?: string;
-    // 지정한 회차가 최신 회차인지 확인한다.
-    loop_no?: Integer | null;
-    // 생략하면 Plan만 선택.
-    step_id?: string;
-  }): Promise<CallToolResult<{
-    // script_01-run_project_python tool의 작업 디렉터리.
+  mcp__rhino__plan_11_next_step(args: { connection_id: string }): Promise<CallToolResult<{
     artifact_dir?: string | null;
+    cleanup_state?: string;
+    completed_step?: LoopStep;
+    current_step?: LoopStep | null;
     error_code?: string;
+    loop_finished?: boolean;
     loop_no?: Integer;
     message?: string;
+    next_step_guide?: string;
+    changed?: boolean;
+    issues?: unknown[];
+    plan?: Record<string, unknown>;
+    step?: Record<string, unknown>;
     plan_artifact_dir?: string;
     plan_id?: string;
-    // 같은 회차의 직전 Step에 값이 저장된 메모만 원문 그대로 반환.
-    previous_step?: { takeaways?: string; design_rationale?: string };
+    requires_reconciliation?: boolean;
     revision?: Integer;
     status?: string;
     step_id?: string;
@@ -658,13 +672,15 @@ declare const tools: {
 
 Phase·Plan 작업 정보 또는 Step 상태·입출력 참조·판단 기록 수정. Plan·Step은 현재 회차만 수정 가능.
 
+현재 연결의 활성 Plan·Loop·Step을 `completed`로 바꾸려 하면 `active_step_requires_next_step`으로 거절한다. 함께 보낸 필드와 Rhino Temp는 바꾸지 않는다. 활성 Step의 기록은 `status`를 빼고 수정하고, 완료·전환에는 plan_11-next_step tool을 쓴다.
+
 첫 Step을 제외하면 같은 Plan·최신 Loop의 직전 Step이 `completed`여야 이 Step을 `running` 또는 `completed`로 지정할 수 있다.
 
 `depends_on`, `input_refs`, `output_refs`는 `add`/`remove` 패치. 나머지 대상·산출물·상하위 관계 배열은 전체 교체. 생략·`null`은 기존 값 유지, 교체 배열의 `[]`는 전체 삭제.
 
 응답 `status`는 모두 반영해 값이 바뀌면 `updated`, 바뀐 값이 없으면 `no_change`, 변경과 건너뛴 항목이 함께 있으면 `partial_success`. 이미 추가된 값, 없어서 지울 수 없는 값, 중복·잘못된 값과 두 목록에 동시에 넣은 값은 issues에서 확인. Step을 `completed`로 지정하면 함께 전달한 필드와 한 번에 저장.
 
-Plan 완료는 사용자 확인 후 지정.
+Plan 완료는 사용자 확인 후 지정. 최종 관리 출력은 모든 Step을 완료하고 정상 종료한 최신 회차의 기존 폴더에, 같은 연결에서만 가능하다. 이미 완료된 Plan의 새 회차는 정상 종료한 같은 연결에서 `target="plan"`, `status="completed"`, 해당 `loop_no`를 지정해 다른 수정과 별도로 승인한다. 이 승인은 `no_change`를 유지하며 첫 유효 승인에만 출력 안내를 반환한다. 종료가 미확정이거나 연결이 바뀌면 plan_05-get tool로 기존 파일 위치만 확인한다.
 
 ```ts
 type StringListPatch = { add?: string[]; remove?: string[] };
@@ -698,7 +714,7 @@ declare const tools: {
       expected_revision?: Integer | null;
       // context_04-get_project_info tool의 `project.files`에 등록된 파일명 배열로 교체. 입력 순서를 유지. 생략·`null`은 유지, `[]`는 연결 해제.
       file_name?: string[] | null;
-      // 빈 목표는 거부.
+      // 이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 합의한 범위·완료 기준·고정 조건은 사용자 확인 후에만 변경한다.
       goal?: string | null;
       holon_ids?: string[] | null;
       // 현재 회차만 허용. 생략하면 현재 회차 적용.
@@ -779,7 +795,7 @@ declare const tools: {
 
 ### script_01-run_project_python
 
-선택한 Plan·Loop 폴더에서 Python을 실행한다. 상대 경로로 산출물을 쓰고 JSON 결과는 result에 할당한다.
+실행 중인 회차 폴더에서 Python을 실행한다. 같은 연결에서 최신 회차를 정상 종료하고 사용자 확인 후 Plan을 완료했다면 기존 회차 폴더를 최종 출력에 사용할 수 있다. 상대 경로로 산출물을 쓰고 JSON 결과는 result에 할당한다.
 
 ```ts
 type LogPage = { returned_bytes?: Integer; retained_bytes?: Integer; next_offset?: Integer | null };
@@ -818,7 +834,7 @@ declare const tools: {
 
 ### script_02-run_rhino
 
-RhinoCode에서 스크립트나 명령을 실행한다. 완료가 불확실하면 request_id로 실행 기록과 모델 상태를 확인한다.
+RhinoCode에서 스크립트나 명령을 실행한다. 관리 출력은 실행 중인 회차 또는 같은 연결에서 정상 종료하고 Plan 완료까지 확인한 최신 회차에 한한다. 실행 완료가 불확실하면 request_id로 실행 기록과 모델 상태를 확인한다.
 
 ```ts
 declare const tools: {
@@ -1285,7 +1301,7 @@ declare const tools: {
     material_id: string;
     // 객체 속성 User Text의 부재 역할. 구법 분류와 column, beam, frame, support 중 선택. ""는 기존 값을 보존하고 키가 없으면 빈값을 기록.
     structural_role: StructuralRole | "";
-    // research_01-get_construction_guidance tool에 field_groups: ["rules"]를 요청하고 선택한 구법 행의 systems[].construction_detail(라이브러리 등록명)을 그대로 전달. 생략 시 기존 값 유지, 키가 없으면 빈값 생성. ""는 기존 상세 설명을 비움.
+    // research_01-get_construction_guidance tool에 field_groups: ["rules"]를 요청하고 선택한 구법 행의 systems[].construction_detail(라이브러리 등록명)을 그대로 전달. 생략 시 기존 값을 유지하고 없는 키는 만들지 않음. ""는 빈값을 기록.
     construction_detail?: string;
     // research_01-get_construction_guidance tool에서 선택한 같은 행의 systems[].system_id(라이브러리 ID)를 전달. 기록된 ID로 같은 도구에서 역조회. 생략 또는 ""는 기존 상태 보존.
     construction_system?: string;
@@ -2155,11 +2171,11 @@ Holon 등록과 Scene 연결은 별개다. Scene 연결이 0개여도 Holon 등�
 
 ### scene_01-add_objects
 
-Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구성원을 복원
-응답의 인덱스는 object_ids에서 0부터 센다.
+Rhino 객체 또는 일반 그룹을 Scene에 추가한다. Holon과 그 내부 중첩 그룹은 일반 그룹으로 등록하지 않는다. 인덱스는 각 배열에서 0부터 센다.
 
 ```ts
 type SceneFieldGroup = "scope" | "state" | "geometry" | "audit" | "all";
+type SceneDisplaySync = { status: "confirmed" | "not_connected" | "not_applied" | "unconfirmed"; changed_groups?: Integer; changed_objects?: Integer; message?: string };
 type HolonFieldGroup = "references" | "geometry" | "scope" | "audit" | "all";
 type ScenePageInput = { limit?: Integer; offset?: Integer };
 type ScenePage = { total?: Integer; truncated?: boolean };
@@ -2184,8 +2200,10 @@ type HolonDetails = {
 declare const tools: {
   mcp__rhino__scene_01_add_objects(args: {
     connection_id: string;
-    // 일반 형상·클리핑 평면의 Rhino 객체 GUID, 최대 4096개.
-    object_ids: string[];
+    // 최대 4096개. object_ids 또는 group_ids가 필요하다.
+    object_ids?: string[];
+    // 현재 문서의 일반 Rhino 그룹 GUID, 최대 64개.
+    group_ids?: string[];
     // scene_07-list tool에서 조회한 Scene ID
     scene_id: string;
     // 생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.
@@ -2193,6 +2211,9 @@ declare const tools: {
   }): Promise<JsonResult<{
     // Holon을 통해 이미 포함된 객체도 해당
     already_present_indices?: Integer[];
+    already_present_group_indices?: Integer[];
+    failed_group_indices?: Integer[];
+    display_sync?: SceneDisplaySync;
     error_code?: string;
     failed_indices?: Integer[];
     message?: string;
@@ -2300,6 +2321,7 @@ declare const tools: {
     message?: string;
     scene?: Omit<SceneRecord, "scene_id" | "created_at"> & {
       direct_holons?: SceneHolonSummary[];
+      direct_group_ids?: string[];
       direct_objects?: Integer;
       // 조회에 사용하는 Holon 루트 수. 직접 연결 목록과 개수가 다를 수 있다.
       holons?: Integer;
@@ -2444,21 +2466,25 @@ declare const tools: {
 
 ### scene_10-remove_objects
 
-객체를 Scene에서 제외. Rhino 형상과 Holon 그룹은 보존.
-응답의 인덱스는 object_ids에서 0부터 센다.
+객체를 Scene에서 제외하거나 일반 그룹의 직접 등록을 해제한다. Rhino 형상과 그룹, 다른 Scene 관계는 보존한다. 인덱스는 각 배열에서 0부터 센다.
 
 ```ts
 declare const tools: {
   mcp__rhino__scene_10_remove_objects(args: {
     connection_id: string;
-    // 일반 형상·클리핑 평면의 Rhino 객체 GUID, 최대 4096개.
-    object_ids: string[];
+    // 최대 4096개. object_ids 또는 group_ids가 필요하다.
+    object_ids?: string[];
+    // 직접 등록한 일반 Rhino 그룹 GUID, 최대 64개.
+    group_ids?: string[];
     // scene_07-list tool에서 조회한 Scene ID
     scene_id: string;
     // 생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.
     expected_model_path?: string;
   }): Promise<JsonResult<{
     already_absent_indices?: Integer[];
+    already_absent_group_indices?: Integer[];
+    failed_group_indices?: Integer[];
+    display_sync?: SceneDisplaySync;
     error_code?: string;
     failed_indices?: Integer[];
     message?: string;
@@ -2469,7 +2495,7 @@ declare const tools: {
 
 ### scene_11-sync_holon
 
-현재 Rhino 구성원으로 Holon 등록 정보를 갱신한다. holon_ids 또는 scene_id로 대상을 선택한다. 둘 다 생략하면 연결 모델 전체를 확인한다. holon_ids는 서로 다른 ID 1~64개다. 한 Holon의 그룹 일치를 확인하려면 holon_id와 rhino_group_id를 함께 보낸다. Scene 범위에 부모 Holon이 빠져 있으면 응답의 next_action을 따른다.
+현재 Rhino 구성원으로 Holon 등록 정보를 갱신한다. holon_ids 또는 scene_id로 대상을 선택한다. 둘 다 생략하면 연결 모델 전체를 확인한다. holon_ids는 서로 다른 ID 1~64개다. 한 Holon의 그룹 일치를 확인하려면 holon_id와 rhino_group_id를 함께 보낸다. Scene 범위에 부모 Holon이 빠져 있거나 Undo 복원이 해당 문서의 일반 그룹 상한을 넘기면 쓰지 않고 거절한다. 응답의 next_action을 확인한다.
 
 ```ts
 declare const tools: {
@@ -2485,6 +2511,7 @@ declare const tools: {
     // 등록 내용이 바뀐 항목만 계산하며 변경이 없으면 리비전 유지
     changed?: Integer;
     checked?: Integer;
+    display_sync?: SceneDisplaySync;
     error_code?: string;
     // 모든 대상의 현재 Rhino 상태를 문제 없이 확인한 경우 true
     live_verified?: boolean;
@@ -2505,7 +2532,7 @@ declare const tools: {
 
 ### scene_12-update
 
-Scene의 이름, 설명, 프로젝트 파일 연결 수정. 생략하거나 null인 항목은 기존 값을 유지한다.
+Scene의 이름, 설명, 프로젝트 파일 연결 수정. 생략하거나 null인 항목은 기존 값을 유지한다. DB 이름 저장과 Rhino 표시 반영은 별도 결과다. Undo/Redo 보존을 위해 현재 Rhino 표시를 쓰지 않으며 타 문서도 열지 않는다.
 
 ```ts
 declare const tools: {
@@ -2520,6 +2547,7 @@ declare const tools: {
     // 빈 문자열은 파일 연결 해제.
     file_name?: string | null;
   }): Promise<JsonResult<{
+    display_sync?: SceneDisplaySync;
     error_code?: string;
     message?: string;
     scene?: { scene_id?: string; revision: Integer };  // 저장된 값이 바뀌면 증가
@@ -2530,7 +2558,7 @@ declare const tools: {
 
 ### scene_13-upsert_holon
 
-건축 요소의 묶음을 Holon으로 등록하거나 갱신한다. 기존 Rhino 그룹의 이름은 Rhino에서 읽는다. 새 Holon은 Scene 연결 없이 등록하며, 기존 Holon을 갱신해도 Scene 연결은 유지된다. Scene 연결은 scene_14-change_holon_membership tool에서 변경한다. 등록 변경 여부가 불확실하면 scene_11-sync_holon tool로 확인한다.
+건축 요소의 묶음을 Holon으로 등록하거나 갱신한다. 기존 그룹 이름은 Rhino에서 읽는다. 같은 그룹의 일반 Scene 소속은 Holon 연결로 이전한다. 일반 소속이 없는 새 Holon은 Scene 연결 없이 등록한다. 등록 변경 여부가 불확실하면 scene_11-sync_holon tool로 확인한다.
 
 ```ts
 declare const tools: {
@@ -2551,6 +2579,7 @@ declare const tools: {
     // 기존 Rhino 그룹을 새 Holon으로 등록하면서 이름을 생략할 때 이 GUID가 필요하다.
     rhino_group_id?: string;
   }): Promise<JsonResult<{
+    display_sync?: SceneDisplaySync;
     error_code?: string;
     expected_model_path?: string;
     holon?: Pick<HolonRecord, "holon_id" | "rhino_group_id" | "availability" | "object_count"> & { live_verified?: boolean };
@@ -2582,6 +2611,7 @@ declare const tools: {
     expected_model_path?: string;
   }): Promise<JsonResult<{
     changed?: boolean;
+    display_sync?: SceneDisplaySync;
     error_code?: string;
     expected_model_path?: string;
     holon_id?: string;
@@ -3110,7 +3140,7 @@ declare const tools: {
 
 ### drawing_06-generate_plan_section
 
-클리핑 평면에서 도면을 생성·갱신·이동한다. Update는 기존 위치와 저장된 첨부 형상 설정을 사용한다. Create의 기본 범위는 활성 모델이다. include_attachments로 범위를 바꿀 수 있다. Move는 원점만 바꾼다. points는 클리핑 GUID별 문서 단위 절대 좌표다. 일부 클리핑만 끝날 수 있으므로 cuts와 unconfirmed_clipping_ids를 확인한다. Move에서는 모든 클리핑의 새 원점을 지정한다.
+클리핑 평면에서 도면을 생성·갱신·이동한다. 단면 계산에 첨부 참조 파일의 모델 형상을 포함하거나 제외할 수 있다. Update는 기존 위치를 유지하고 Move는 원점만 바꾼다. points는 클리핑 GUID별 문서 단위 절대 좌표다. 일부 클리핑만 끝날 수 있으므로 cuts와 unconfirmed_clipping_ids를 확인한다. Move에서는 모든 클리핑의 새 원점을 지정한다.
 
 ```ts
 type DrawingRecovery = {
@@ -3129,14 +3159,19 @@ type PlanSectionStyle = {
   section_width_source?: "source" | "output_layer";  // 기본 source, 원본 또는 D::PlanSection::Section 선폭
 };
 
+type PlanSectionSources = {
+  // true: 첨부 참조 형상 포함. false: 제외. 생략하면 Create는 제외, Update는 기존 설정 유지.
+  include_attachments?: boolean;
+};
+
 declare const tools: {
   mcp__rhino__drawing_06_generate_plan_section(args: {
     connection_id: string;
-    // 활성 모델 또는 Worksession 첨부 파일의 클리핑 평면 GUID. 최소 1개, 중복은 한 번만 처리.
+    // 절단 위치를 지정하는 클리핑 평면 GUID. 최소 1개, 중복은 한 번만 처리.
     clipping_ids: string[];
   } & (
-    | { operation: "Create"; points?: Record<string, DrawingPoint>; include_attachments?: boolean } & PlanSectionStyle
-    | { operation: "Update"; points?: never; include_attachments?: boolean } & PlanSectionStyle
+    | { operation: "Create"; points?: Record<string, DrawingPoint> } & PlanSectionStyle & PlanSectionSources
+    | { operation: "Update"; points?: never } & PlanSectionStyle & PlanSectionSources
     | { operation: "Move"; points: Record<string, DrawingPoint>; include_attachments?: never }
   )): Promise<JsonResult<{
     error_code?: string;

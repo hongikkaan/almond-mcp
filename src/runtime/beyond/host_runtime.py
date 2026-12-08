@@ -80,6 +80,8 @@ def source_paths(engine: Path) -> dict[str, Path]:
     for path in guide_files():
         if path.is_relative_to(package):
             paths["package/" + path.relative_to(package).as_posix()] = path
+        elif path.is_relative_to(CHECKOUT / ".agents/skills/rhinobeyond"):
+            paths["checkout/" + path.relative_to(CHECKOUT).as_posix()] = path
         else:
             paths["engine/" + path.relative_to(DOCUMENT_RUNTIME).as_posix()] = path
     for path in sorted((package / "profiles").rglob("*.json")):

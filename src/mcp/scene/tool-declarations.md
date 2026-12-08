@@ -4,11 +4,11 @@ Holon 등록과 Scene 연결은 별개다. Scene 연결이 0개여도 Holon 등�
 
 ### scene_01-add_objects
 
-Rhino 객체를 Scene에 추가하거나 해당 Scene에서 제외한 Holon 구성원을 복원
-응답의 인덱스는 object_ids에서 0부터 센다.
+Rhino 객체 또는 일반 그룹을 Scene에 추가한다. Holon과 그 내부 중첩 그룹은 일반 그룹으로 등록하지 않는다. 인덱스는 각 배열에서 0부터 센다.
 
 ```ts
 type SceneFieldGroup = "scope" | "state" | "geometry" | "audit" | "all";
+type SceneDisplaySync = { status: "confirmed" | "not_connected" | "not_applied" | "unconfirmed"; changed_groups?: Integer; changed_objects?: Integer; message?: string };
 type HolonFieldGroup = "references" | "geometry" | "scope" | "audit" | "all";
 type ScenePageInput = { limit?: Integer; offset?: Integer };
 type ScenePage = { total?: Integer; truncated?: boolean };
@@ -33,8 +33,10 @@ type HolonDetails = {
 declare const tools: {
   mcp__rhino__scene_01_add_objects(args: {
     connection_id: string;
-    // 일반 형상·클리핑 평면의 Rhino 객체 GUID, 최대 4096개.
-    object_ids: string[];
+    // 최대 4096개. object_ids 또는 group_ids가 필요하다.
+    object_ids?: string[];
+    // 현재 문서의 일반 Rhino 그룹 GUID, 최대 64개.
+    group_ids?: string[];
     // scene_07-list tool에서 조회한 Scene ID
     scene_id: string;
     // 생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.
@@ -42,6 +44,9 @@ declare const tools: {
   }): Promise<JsonResult<{
     // Holon을 통해 이미 포함된 객체도 해당
     already_present_indices?: Integer[];
+    already_present_group_indices?: Integer[];
+    failed_group_indices?: Integer[];
+    display_sync?: SceneDisplaySync;
     error_code?: string;
     failed_indices?: Integer[];
     message?: string;
@@ -149,6 +154,7 @@ declare const tools: {
     message?: string;
     scene?: Omit<SceneRecord, "scene_id" | "created_at"> & {
       direct_holons?: SceneHolonSummary[];
+      direct_group_ids?: string[];
       direct_objects?: Integer;
       // 조회에 사용하는 Holon 루트 수. 직접 연결 목록과 개수가 다를 수 있다.
       holons?: Integer;
@@ -293,21 +299,25 @@ declare const tools: {
 
 ### scene_10-remove_objects
 
-객체를 Scene에서 제외. Rhino 형상과 Holon 그룹은 보존.
-응답의 인덱스는 object_ids에서 0부터 센다.
+객체를 Scene에서 제외하거나 일반 그룹의 직접 등록을 해제한다. Rhino 형상과 그룹, 다른 Scene 관계는 보존한다. 인덱스는 각 배열에서 0부터 센다.
 
 ```ts
 declare const tools: {
   mcp__rhino__scene_10_remove_objects(args: {
     connection_id: string;
-    // 일반 형상·클리핑 평면의 Rhino 객체 GUID, 최대 4096개.
-    object_ids: string[];
+    // 최대 4096개. object_ids 또는 group_ids가 필요하다.
+    object_ids?: string[];
+    // 직접 등록한 일반 Rhino 그룹 GUID, 최대 64개.
+    group_ids?: string[];
     // scene_07-list tool에서 조회한 Scene ID
     scene_id: string;
     // 생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.
     expected_model_path?: string;
   }): Promise<JsonResult<{
     already_absent_indices?: Integer[];
+    already_absent_group_indices?: Integer[];
+    failed_group_indices?: Integer[];
+    display_sync?: SceneDisplaySync;
     error_code?: string;
     failed_indices?: Integer[];
     message?: string;
@@ -318,7 +328,7 @@ declare const tools: {
 
 ### scene_11-sync_holon
 
-현재 Rhino 구성원으로 Holon 등록 정보를 갱신한다. holon_ids 또는 scene_id로 대상을 선택한다. 둘 다 생략하면 연결 모델 전체를 확인한다. holon_ids는 서로 다른 ID 1~64개다. 한 Holon의 그룹 일치를 확인하려면 holon_id와 rhino_group_id를 함께 보낸다. Scene 범위에 부모 Holon이 빠져 있으면 응답의 next_action을 따른다.
+현재 Rhino 구성원으로 Holon 등록 정보를 갱신한다. holon_ids 또는 scene_id로 대상을 선택한다. 둘 다 생략하면 연결 모델 전체를 확인한다. holon_ids는 서로 다른 ID 1~64개다. 한 Holon의 그룹 일치를 확인하려면 holon_id와 rhino_group_id를 함께 보낸다. Scene 범위에 부모 Holon이 빠져 있거나 Undo 복원이 해당 문서의 일반 그룹 상한을 넘기면 쓰지 않고 거절한다. 응답의 next_action을 확인한다.
 
 ```ts
 declare const tools: {
@@ -334,6 +344,7 @@ declare const tools: {
     // 등록 내용이 바뀐 항목만 계산하며 변경이 없으면 리비전 유지
     changed?: Integer;
     checked?: Integer;
+    display_sync?: SceneDisplaySync;
     error_code?: string;
     // 모든 대상의 현재 Rhino 상태를 문제 없이 확인한 경우 true
     live_verified?: boolean;
@@ -354,7 +365,7 @@ declare const tools: {
 
 ### scene_12-update
 
-Scene의 이름, 설명, 프로젝트 파일 연결 수정. 생략하거나 null인 항목은 기존 값을 유지한다.
+Scene의 이름, 설명, 프로젝트 파일 연결 수정. 생략하거나 null인 항목은 기존 값을 유지한다. DB 이름 저장과 Rhino 표시 반영은 별도 결과다. Undo/Redo 보존을 위해 현재 Rhino 표시를 쓰지 않으며 타 문서도 열지 않는다.
 
 ```ts
 declare const tools: {
@@ -369,6 +380,7 @@ declare const tools: {
     // 빈 문자열은 파일 연결 해제.
     file_name?: string | null;
   }): Promise<JsonResult<{
+    display_sync?: SceneDisplaySync;
     error_code?: string;
     message?: string;
     scene?: { scene_id?: string; revision: Integer };  // 저장된 값이 바뀌면 증가
@@ -379,7 +391,7 @@ declare const tools: {
 
 ### scene_13-upsert_holon
 
-건축 요소의 묶음을 Holon으로 등록하거나 갱신한다. 기존 Rhino 그룹의 이름은 Rhino에서 읽는다. 새 Holon은 Scene 연결 없이 등록하며, 기존 Holon을 갱신해도 Scene 연결은 유지된다. Scene 연결은 scene_14-change_holon_membership tool에서 변경한다. 등록 변경 여부가 불확실하면 scene_11-sync_holon tool로 확인한다.
+건축 요소의 묶음을 Holon으로 등록하거나 갱신한다. 기존 그룹 이름은 Rhino에서 읽는다. 같은 그룹의 일반 Scene 소속은 Holon 연결로 이전한다. 일반 소속이 없는 새 Holon은 Scene 연결 없이 등록한다. 등록 변경 여부가 불확실하면 scene_11-sync_holon tool로 확인한다.
 
 ```ts
 declare const tools: {
@@ -400,6 +412,7 @@ declare const tools: {
     // 기존 Rhino 그룹을 새 Holon으로 등록하면서 이름을 생략할 때 이 GUID가 필요하다.
     rhino_group_id?: string;
   }): Promise<JsonResult<{
+    display_sync?: SceneDisplaySync;
     error_code?: string;
     expected_model_path?: string;
     holon?: Pick<HolonRecord, "holon_id" | "rhino_group_id" | "availability" | "object_count"> & { live_verified?: boolean };
@@ -431,6 +444,7 @@ declare const tools: {
     expected_model_path?: string;
   }): Promise<JsonResult<{
     changed?: boolean;
+    display_sync?: SceneDisplaySync;
     error_code?: string;
     expected_model_path?: string;
     holon_id?: string;

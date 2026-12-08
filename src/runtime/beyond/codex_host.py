@@ -19,7 +19,8 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.server.lowlevel.server import Server
 from mcp.server.stdio import stdio_server
-from almond_mcp.modeling_guidance import read_policy, startup_instructions
+from almond_mcp.context.policy import policy_result
+from almond_mcp.modeling_guidance import startup_instructions
 from almond_mcp.output_contracts import public_tool_contract
 from almond_mcp.asset.category_menu import TOOLS as CATEGORY_TOOLS, category_examples, category_input_schema
 from almond_mcp.model.face_edit import unconfirmed as unconfirmed_face_edit
@@ -805,7 +806,9 @@ class SessionAdapter:
                 return error_result(message)
         if name == POLICY_TOOL:
             try:
-                return json_result(read_policy(**arguments), name)
+                result = policy_result(**arguments)
+                return types.CallToolResult(content=result.content, structured_content=result.structured_content,
+                                            is_error=result.is_error)
             except (TypeError, ValueError, RuntimeError) as exc:
                 return error_result(str(exc))
         if self.broker is None:

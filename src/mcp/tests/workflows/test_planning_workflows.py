@@ -293,7 +293,7 @@ def test_completion_guide_requires_a_plan_status_transition(tmp_path, call_tool)
 
     _, done = call_tool(server, UPDATE, request={**plan, "status": "completed"})
     assert done["plan"]["status"] == "completed"
-    assert "Named View" in done["next_step_guide"] and "PDF" in done["next_step_guide"]
+    assert "Named View" in done["next_step_guide"] and "PDF" not in done["next_step_guide"]
 
     for changes in ({"status": "completed"}, {"title": "Already complete"}, {"status": "running"}):
         _, result = call_tool(server, UPDATE, request={**plan, **changes})

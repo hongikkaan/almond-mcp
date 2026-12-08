@@ -1,5 +1,6 @@
 """Check the catalogs and startup guide a remote client actually receives."""
 import asyncio
+from base64 import b64decode
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -82,10 +83,38 @@ async def inspect_route(route, directory):
         policy = guide.structured_content
         Draft202012Validator(tools[POLICY_TOOL]["outputSchema"]).validate(policy)
         assert policy["selected_policy"] == "basic"
+        assert initialized.instructions
         assert POLICY_TOOL in initialized.instructions and "tools/list" in initialized.instructions
         assert f"guide_version={policy['guide_version']}" in initialized.instructions
+        assert "before the first design decision" in initialized.instructions
+        for key, attachments in (("drawing-analysis", ()),
+                                 ("space-and-assembly", ("resident-porch.png", "roof-drainage.png"))):
+            assert f'fundamental="{key}"' in initialized.instructions
+            reply = await client.call_tool(POLICY_TOOL, {"fundamental": key})
+            assert not reply.is_error, reply.content
+            value = reply.structured_content
+            Draft202012Validator(tools[POLICY_TOOL]["outputSchema"]).validate(value)
+            assert value["selected_guide"] == {"fundamental": key}
+            assert value["guide_version"] == policy["guide_version"]
+
+            root = "src/mcp/context/guides/fundamental"
+            source = f"{root}/{key}.md"
+            text = (ROOT / source).read_text(encoding="utf-8-sig")
+            assert value["text"] == text
+            refs = [{"path": source, "sha256": sha256(text.encode("utf-8")).hexdigest()}]
+            images = []
+            for filename in attachments:
+                path = f"{root}/assets/{filename}"
+                data = (ROOT / path).read_bytes()
+                refs.append({"path": path, "sha256": sha256(data).hexdigest()})
+                images.append(data)
+            assert value["source_refs"] == refs
+            assert [b64decode(item.data) for item in reply.content if item.type == "image"] == images
         assert set(policy["available_policies"]) == {"basic", "metadata", "rhino_scripting", "rhinocode"}
         assert set(policy["tools"]) == set(tools) - CONNECT_TOOLS
+        drawing = tools["drawing_06-generate_plan_section"]
+        assert "첨부 참조 파일의 모델 형상을 포함하거나 제외" in drawing["description"]
+        assert "생략하면 Create는 제외, Update는 기존 설정 유지" in json.dumps(drawing["inputSchema"], ensure_ascii=False)
         check_inspect_and_view_inputs(tools, route)
         if route == "beyond":
             assert initialized.server_info.name == "beyond"

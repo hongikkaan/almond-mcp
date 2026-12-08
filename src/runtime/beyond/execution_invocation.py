@@ -13,11 +13,14 @@ import json
 from uuid import uuid4
 
 import mcp_types as types
+from almond_mcp.plan.completion import CLEANUP_UNKNOWN, TEMP_CLEANUP_FAILED
+from almond_mcp.plan.workspace import overlapping_step_error
 from almond_mcp.tool_declarations import public_result
 
 
 SCRIPT_TOOLS = frozenset({"script_01-run_project_python", "script_02-run_rhino"})
 GET_EXECUTION = "script_03-get_execution"
+NEXT_STEP = "plan_11-next_step"
 RECOVERY_TIMEOUT = 10.0
 
 
@@ -64,6 +67,7 @@ class ExecutionInvocations:
         self.reject_pending_close, self.check_binding = reject_pending_close, check_binding
         self.read_execution = read_execution
         self.wrapped_tools = frozenset(wrapped_tools)
+        self._step_admissions: set[str] = set()
 
     async def _fail(self, conn, reason):
         if not conn.closing:
@@ -80,6 +84,19 @@ class ExecutionInvocations:
     def _current(state, caller_request_id):
         return (state.get("caller_request_id") == caller_request_id
                 and _identity(state.get("operation_id")))
+
+    def _temp_receipt(self, result, state, reservation_id):
+        if (state.get("native_uncertain") is not True or state.get("operation_active") is not False
+                or not self._current(state, reservation_id)):
+            return False
+        body = result.structured_content
+        if not isinstance(body, dict):
+            return False
+        step = body.get("step")
+        return (body.get("status") == "error" and body.get("error_code") == TEMP_CLEANUP_FAILED
+                and body.get("cleanup_state") == CLEANUP_UNKNOWN and body.get("changed") is True
+                and body.get("requires_reconciliation") is True
+                and isinstance(step, dict) and step.get("status") == "completed")
 
     @staticmethod
     def _retain_cli(conn, reservation_id):
@@ -186,6 +203,22 @@ class ExecutionInvocations:
         return json_result(value, GET_EXECUTION)
 
     async def invoke(self, conn, name, arguments, invocation):
+        if name != NEXT_STEP:
+            return await self._invoke_queued(conn, name, arguments, invocation)
+
+        # Claim before the host queue; the document worker cannot see calls held here.
+        key = conn.connection_id
+        if key in self._step_admissions:
+            result = json_result(overlapping_step_error(), name)
+            result.is_error = True
+            return result
+        self._step_admissions.add(key)
+        try:
+            return await self._invoke_queued(conn, name, arguments, invocation)
+        finally:
+            self._step_admissions.remove(key)
+
+    async def _invoke_queued(self, conn, name, arguments, invocation):
         from project import serial_gate
         # The outer first-response budget includes admission/control time for
         # scripts. The separate bounded evidence reads have ample margin to600.
@@ -257,7 +290,8 @@ class ExecutionInvocations:
                                 await self._fail(conn, reason)
                                 return error_result(reason)
             else:
-                result = await asyncio.wait_for(conn.worker.call(name, arguments), self.call_timeout)
+                identity = {"caller_request_id": reservation_id} if name == NEXT_STEP else {}
+                result = await asyncio.wait_for(conn.worker.call(name, arguments, **identity), self.call_timeout)
             invocation.worker_result = result
             state = await conn.worker.state()
             if state.get("pending") or state.get("uncertain"):
@@ -265,7 +299,12 @@ class ExecutionInvocations:
                         and (not scripted or self._current(state, reservation_id))):
                     self._retain_cli(conn, reservation_id)
                     return result
-                raise RuntimeError("Rhino execution outcome is unconfirmed. Do not repeat the operation automatically.")
+                reason = "Rhino execution outcome is unconfirmed. Do not repeat the operation automatically."
+                # Fence Rhino even when this call's worker reply proves the Step save.
+                if name == NEXT_STEP and self._temp_receipt(result, state, reservation_id):
+                    await self._fail(conn, reason)
+                    return result
+                raise RuntimeError(reason)
             if invocation.abandoned and self._cli_only(state) and not conn.closing:
                 self._retain_cli(conn, reservation_id)
                 return result

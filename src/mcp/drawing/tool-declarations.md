@@ -104,7 +104,7 @@ declare const tools: {
 
 ### drawing_06-generate_plan_section
 
-클리핑 평면에서 도면을 생성·갱신·이동한다. Update는 기존 위치와 저장된 첨부 형상 설정을 사용한다. Create의 기본 범위는 활성 모델이다. include_attachments로 범위를 바꿀 수 있다. Move는 원점만 바꾼다. points는 클리핑 GUID별 문서 단위 절대 좌표다. 일부 클리핑만 끝날 수 있으므로 cuts와 unconfirmed_clipping_ids를 확인한다. Move에서는 모든 클리핑의 새 원점을 지정한다.
+클리핑 평면에서 도면을 생성·갱신·이동한다. 단면 계산에 첨부 참조 파일의 모델 형상을 포함하거나 제외할 수 있다. Update는 기존 위치를 유지하고 Move는 원점만 바꾼다. points는 클리핑 GUID별 문서 단위 절대 좌표다. 일부 클리핑만 끝날 수 있으므로 cuts와 unconfirmed_clipping_ids를 확인한다. Move에서는 모든 클리핑의 새 원점을 지정한다.
 
 ```ts
 type DrawingRecovery = {
@@ -123,14 +123,19 @@ type PlanSectionStyle = {
   section_width_source?: "source" | "output_layer";  // 기본 source, 원본 또는 D::PlanSection::Section 선폭
 };
 
+type PlanSectionSources = {
+  // true: 첨부 참조 형상 포함. false: 제외. 생략하면 Create는 제외, Update는 기존 설정 유지.
+  include_attachments?: boolean;
+};
+
 declare const tools: {
   mcp__rhino__drawing_06_generate_plan_section(args: {
     connection_id: string;
-    // 활성 모델 또는 Worksession 첨부 파일의 클리핑 평면 GUID. 최소 1개, 중복은 한 번만 처리.
+    // 절단 위치를 지정하는 클리핑 평면 GUID. 최소 1개, 중복은 한 번만 처리.
     clipping_ids: string[];
   } & (
-    | { operation: "Create"; points?: Record<string, DrawingPoint>; include_attachments?: boolean } & PlanSectionStyle
-    | { operation: "Update"; points?: never; include_attachments?: boolean } & PlanSectionStyle
+    | { operation: "Create"; points?: Record<string, DrawingPoint> } & PlanSectionStyle & PlanSectionSources
+    | { operation: "Update"; points?: never } & PlanSectionStyle & PlanSectionSources
     | { operation: "Move"; points: Record<string, DrawingPoint>; include_attachments?: never }
   )): Promise<JsonResult<{
     error_code?: string;

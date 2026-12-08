@@ -21,7 +21,7 @@
 - **03-a · 검수 범위가 섞인다 — `validate_relationships`를 공간 관계 검수 Step으로 바꾼다.** 구조 모델 검수와 텍토닉 교정을 이 Step의 필수 후속으로 붙이지 않는다. [논의][thread]
 - **04 · Step에서 필요한 지침을 찾기 어렵다 — 템플릿이 지침을 안내하고 `context_01-get_policy`에서 읽는다.** `framework`는 `defining-goal`, `space-and-assembly`, `drawing-analysis`, `about-rhino`; `workflow`는 `inspection`, `drawing`, `construction_detail`, `feedback_reporting`. 한 호출에 한 항목만 조회한다. [논의][thread]
 - **05 · Step을 매번 수동으로 지정한다 — `execute_looping`과 `next_step`으로 진행한다.** 시작 호출에서 첫 Step을 열고 산출물 경로를 준비한다. `next_step`은 현재 Step을 완료하고 다음 Step을 시작한다. 별도 `set_working` 호출은 없앤다. `work.json`에 `plan_id`가 있으면 새 호출은 기존 ID를 안내하고 시작하지 않는다. 마지막 Step 완료 때 `plan_id`만 지우고 산출물 경로를 돌려준다. 도면을 한 번 보고한 뒤 멈춘다. 직전 회차의 미완료 Step은 새 회차를 막지 않으며, Plan 완료는 익환 확인 뒤 별도로 한다. [논의][thread]
-- **06 · 9번 · 일반 그룹을 Scene 단위로 관리할 수 없다 — 그룹을 추가·해제하고 Rhino에는 Scene 이름을 표시한다.** 소속의 기준은 프로젝트 DB다. Holon과 내부 중첩 그룹은 일반 등록 대상에서 제외한다. 일반 그룹이 Holon이 되면 같은 Scene 연결을 확인하거나 먼저 옮긴 뒤 일반 등록을 제거한다. [논의][thread]
+- **06 · 9번 · 일반 그룹을 Scene 단위로 관리할 수 없다 — 그룹을 추가·해제한다.** 소속의 기준은 프로젝트 DB다. Holon과 내부 중첩 그룹은 일반 등록 대상에서 제외한다. 일반 그룹이 Holon이 되면 같은 Scene 연결을 확인하거나 먼저 옮긴 뒤 일반 등록을 제거한다. Rhino 그룹 속성에 Scene 이름을 덧붙이는 일은 [인박스](inbox.md)로 옮겼다. [논의][thread]
 - **09 · 재질만 배정해도 빈 구법 키가 생긴다 — `construction_detail`을 생략하면 새 키를 만들지 않는다.** 기존 값은 바꾸지 않는다. `construction_reference`는 `model_01-assign_material` 입력·기록에 넣지 않는다. [논의][thread]
 - **마무리 · 구형 `floor`는 별도 작업으로 정리한다.** 현행 `Floor` 조회에 구형 키를 자동으로 섞지 않는다.
 

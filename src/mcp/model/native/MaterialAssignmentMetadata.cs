@@ -73,9 +73,9 @@ namespace RhinoAlmondBridge
             {
                 writes.Add(RoleKey, _role);
             }
-            if (_detail != null || !expected.ContainsKey(DetailKey))
+            if (_detail != null)
             {
-                writes.Add(DetailKey, _detail ?? "");
+                writes.Add(DetailKey, _detail);
             }
             if (!String.IsNullOrEmpty(_system))
             {

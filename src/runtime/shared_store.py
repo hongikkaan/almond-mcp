@@ -16,6 +16,7 @@ import time
 import uuid
 from types import MappingProxyType
 from almond_mcp.plan.output import STEP_HANDOFF_FIELDS
+from almond_mcp.plan.workspace import overlapping_step_error
 from almond_mcp.managed_paths import ASSET_LIBRARY_PATHS, VERBATIM_FIELDS, project_path, relative_output
 from almond_mcp.tool_response import error_payload, transform_response, wrapped_json_error
 from almond_mcp.public_names import internal_tool_name
@@ -205,7 +206,7 @@ def public_result(result, name):
         return result
 
     verbatim = VERBATIM_FIELDS.get(name, ())
-    if name in {"get_planning", "execute_looping", "set_working_plan"}:
+    if name in {"get_planning", "execute_looping", "next_step"}:
         verbatim = STEP_HANDOFF_FIELDS
     asset_paths = ASSET_LIBRARY_PATHS if name in {
         "search_drawing_assets", "register_drawing_asset", "refresh_asset"
@@ -231,6 +232,7 @@ class ProjectRuntime(Middleware):
         self.scope = ContextVar("almond_operation_" + args.token, default=None)
         self.work_scope = ContextVar("almond_workspace_" + args.token, default=None)
         self.serial = asyncio.Lock()
+        self._step_admission = asyncio.Lock()
         self.worker = read_json(Path(locations["session_dir"]) / "worker.json")
         self.last = {"pending": False, "uncertain": False, "operation_id": None}
         self.unconfirmed = False
@@ -505,6 +507,12 @@ class ProjectRuntime(Middleware):
         if name in BINDING_TOOLS:
             return await call_next(context)
         async with AsyncExitStack() as admission:
+            if name == "next_step":
+                # Reject overlap before waiting can retarget the call to the next Step.
+                if self._step_admission.locked():
+                    body = overlapping_step_error()
+                    return ToolResult(content=json.dumps(body), structured_content=body, is_error=True)
+                await admission.enter_async_context(self._step_admission)
             try:
                 await admission.enter_async_context(serial_gate(self.serial, self.queue_timeout))
                 self.validate()
@@ -554,6 +562,13 @@ class ProjectRuntime(Middleware):
 
     def _prepare_arguments(self, name, args, operation_dir, capture_save_error, work):
         """Validate paths before an operation, file creation or native dispatch."""
+        if self.workspace is not None and name in {"execute_project_python", "execute_rhino_script"}:
+            work = self.workspace.script_output(work)
+            if not work["artifact_dir"] and name == "execute_project_python":
+                raise ValueError("No managed script output on this connection. Final output requires successful "
+                                 "Loop completion here and separate Plan approval. For an existing Loop, check "
+                                 "plan.loop_artifact_dir in plan_05-get tool (include_details=true, loop_no). "
+                                 "Do not start a new Loop for final output.")
         is_capture_file_write = capture_file_write(name, args)
         if work["artifact_dir"] and (name == "execute_rhino_script" or is_capture_file_write):
             try:
@@ -589,9 +604,9 @@ class ProjectRuntime(Middleware):
                     or any(char not in "0123456789abcdef" for char in caller_request_id)):
                 raise ValueError("Invalid internal caller request identity; no operation was started.")
         try:
-            # These tools use explicit Plan/Step IDs. Do not recover selection before their guards.
+            # Plan mutations own their selection recovery and must run their guards first.
             selection = (self.workspace.current() if self.workspace is not None and
-                         name not in {"set_working_plan", "update_planning"} and
+                         name not in {"execute_looping", "next_step", "update_planning"} and
                          (name not in NATIVE_ONLY_TOOLS or name in WORKSPACE_NATIVE_TOOLS)
                          else {"artifact_dir": ""})
             args, work, capture_save_error = self._prepare_arguments(name, args, operation_dir, capture_save_error, selection)
@@ -642,7 +657,7 @@ class ProjectRuntime(Middleware):
         batch = RequestBatch(self.args.token, operation_id)
         self.batch = batch
         scope_token = self.scope.set(batch)
-        work_token = self.work_scope.set(MappingProxyType(dict(selection)))
+        work_token = self.work_scope.set(MappingProxyType(dict(work)))
         # A cancelled caller must not release SQLite/TEMP ownership while
         # an offloaded original function is still running.
         with anyio.CancelScope(shield=True):
