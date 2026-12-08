@@ -14,7 +14,7 @@ description: RhinoBeyond MCP로 Rhino의 건축 설계 목표를 정하거나 �
 
 ### 세션 시작 시 기본 지침
 
-[공간과 구축을 읽는 설계 판단](../../../src/mcp/context/guides/fundamental/space-and-assembly.md)과 [도면 분석](../../../src/mcp/context/guides/fundamental/drawing-analysis.md)은 기본 지침이다. 새 세션에서 `context_01-get_policy` tool을 `fundamental="space-and-assembly"`, `fundamental="drawing-analysis"`로 각각 호출해 첫 설계 판단 전에 본문을 읽는다. 회차나 Step마다 반복하지 않는다. 해당 옵션이 없는 버전에서는 링크로 본문을 읽는다.
+공간과 구축을 읽는 설계 판단과 도면 분석은 기본 지침이다. 새 세션에서 `context_01-get_policy` tool을 `fundamental="space-and-assembly"`, `fundamental="drawing-analysis"`로 각각 호출해 첫 설계 판단 전에 본문을 읽는다. 회차나 Step마다 반복하지 않는다.
 
 ### 라이노 문서와 연결
 
@@ -23,13 +23,13 @@ description: RhinoBeyond MCP로 Rhino의 건축 설계 목표를 정하거나 �
 ### Loop 시작 전
 
 - **기존 Plan을 이어갈 때:** `plan_08-list`와 `plan_05-get`의 `include_details=true`로 작업할 Plan을 확인한다. 상·하위 관계에서 작업 범위를, `previous_id`에서 앞선 작업 순서를, `depends_on`에서 필요한 결정과 산출물을 확인한다. 제목이나 템플릿 이름으로 추측하지 말고 실제 기록을 읽는다.
-- **새 Plan을 만들거나 합의한 Goal을 바꿀 때:** `framework="defining-goal"`([Defining Goal](../../../src/mcp/context/guides/framework/defining-goal.md))을 먼저 읽고 무엇이 어디까지 성립해야 끝낼 수 있는지 사용자와 합의한다. 새 Plan은 작업 목적에 맞는 템플릿을 골라 만든다. 기존 Goal 안에서 다룰 회차 피드백은 Plan Goal에 넣지 않는다.
+- **새 Plan을 만들거나 합의한 Goal을 바꿀 때:** `framework="defining-goal"`(Defining Goal)을 먼저 읽고 무엇이 어디까지 성립해야 끝낼 수 있는지 사용자와 합의한다. 새 Plan은 작업 목적에 맞는 템플릿을 골라 만든다. 기존 Goal 안에서 다룰 회차 피드백은 Plan Goal에 넣지 않는다.
 
 ### Loop 진행과 종료
 
 현재 작업에 필요한 지침은 아래 목록에서 고른다. 현재 Step의 결과를 확인한 뒤 `plan_11-next_step`으로 넘긴다. 응답에 다음 `current_step`이 있으면 이어서 작업하고, `loop_finished=true`이면 회차 결과를 보고한다. 전환이 실패하거나 불명확하면 반복 호출하지 말고 도구 안내에 따라 현재 상태를 확인한다. Step 전환 도구가 관리하는 Temp만 정리 대상으로 본다.
 
-회차 종료를 확인하면 `workflow="feedback_reporting"`([피드백·보고](../../../src/mcp/context/guides/workflow/feedback_reporting.md))를 읽고 사용자가 도면으로 안의 차이와 결정 사항을 판단할 수 있게 제출한다. Slack 보고는 `slack-report` 스킬로 제출하고 `slack-reply`로 답을 기다린다. 대기 도구를 쓸 수 없으면 같은 보고에서 그 사실을 알리고, 답을 확인하기 전에는 새 회차를 시작하지 않는다. 같은 Goal 안에서 추가 발전을 요청받으면 같은 Plan의 다음 회차를 시작한다. 합의한 완료 결과·범위·고정 조건의 변경은 사용자 확인 후에만 반영한다. Plan은 사용자가 완료를 승인한 뒤에만 완료 처리한다.
+회차 종료를 확인하면 `workflow="feedback_reporting"`(피드백·보고)를 읽고 사용자가 도면으로 안의 차이와 결정 사항을 판단할 수 있게 제출한다. Slack 보고는 `slack-report` 스킬로 제출하고 `slack-reply`로 답을 기다린다. 대기 도구를 쓸 수 없으면 같은 보고에서 그 사실을 알리고, 답을 확인하기 전에는 새 회차를 시작하지 않는다. 같은 Goal 안에서 추가 발전을 요청받으면 같은 Plan의 다음 회차를 시작한다. 합의한 완료 결과·범위·고정 조건의 변경은 사용자 확인 후에만 반영한다. Plan은 사용자가 완료를 승인한 뒤에만 완료 처리한다.
 
 ## 설계를 판단할 때
 
@@ -45,15 +45,15 @@ description: RhinoBeyond MCP로 Rhino의 건축 설계 목표를 정하거나 �
 
 ### policy조회
 
-현재 작업 지침에 적힌 항목을 `context_01-get_policy`로 조회한다. 호출당 `fundamental`, `framework`, `workflow`, `policy` 중 하나에 항목 하나만 전달한다. 해당 조회 옵션이 없는 버전에서는 연결된 문서를 읽는다.
+현재 작업 지침에 적힌 항목을 `context_01-get_policy` tool로 조회한다. 호출당 `fundamental`, `framework`, `workflow`, `policy` 중 하나에 항목 하나만 전달한다.
 
 ### 모델·도면 실무
 
 - **재질 적용:** 객체의 공간적 쓰임과 접합에 맞는 재질을 `model_04-list_materials`에서 찾아 `model_01-assign_material`로 적용한다. 재질과 3D 레이어는 1:1로 대응하고 재질을 바꾸면 레이어도 바뀐다.
-- **묶음·공유 정의 편집:** Group의 개별 객체를 다루거나 Block 정의·중첩 객체를 바꿀 때 `framework="about-rhino"`([Rhino Group·Block](../../../src/mcp/context/guides/framework/about-rhino.md))를 읽어 변경이 전파되는 범위와 객체 ID를 확인한다.
-- **모델 검수:** 여러 객체를 일괄 수정하기 전후나 형상·접합의 성립 여부를 확인할 때 `workflow="inspection"`([모델 검수](../../../src/mcp/context/guides/workflow/inspection.md))을 따른다.
-- **구축 상세:** 재료·부재·접합을 상세화할 때 `workflow="construction_detail"`([구축 상세](../../../src/mcp/context/guides/workflow/construction_detail.md))을 따른다. 라이브러리 상세는 `research_01-get_construction_guidance`에서 확인하고, 없으면 `research_03-search_details`로 선례를 찾는다. 기존 합의에 상세 모델링이 포함되지 않았다면 사용자와 범위를 정한 뒤 시작한다.
-- **도면 제작·재출력:** 새 Layout을 만들거나 기존 시트를 검토·재출력할 때 `workflow="drawing"`([도면 제작·검토](../../../src/mcp/context/guides/workflow/drawing.md))을 따른다.
+- **묶음·공유 정의 편집:** Group의 개별 객체를 다루거나 Block 정의·중첩 객체를 바꿀 때 `framework="about-rhino"`(Rhino Group·Block)를 읽어 변경이 전파되는 범위와 객체 ID를 확인한다.
+- **모델 검수:** 여러 객체를 일괄 수정하기 전후나 형상·접합의 성립 여부를 확인할 때 `workflow="inspection"`(모델 검수)을 따른다.
+- **구축 상세:** 재료·부재·접합을 상세화할 때 `workflow="construction_detail"`(구축 상세)을 따른다. 라이브러리 상세는 `research_01-get_construction_guidance`에서 확인하고, 없으면 `research_03-search_details`로 선례를 찾는다. 기존 합의에 상세 모델링이 포함되지 않았다면 사용자와 범위를 정한 뒤 시작한다.
+- **도면 제작·재출력:** 새 Layout을 만들거나 기존 시트를 검토·재출력할 때 `workflow="drawing"`(도면 제작·검토)을 따른다.
 - **기술 참조:** 공개 도구 목록은 `policy="basic"`, Rhino 스크립트 작성·API는 `policy="rhino_scripting"`, RhinoCode나 Rhino 명령의 실행·결과 확인은 `policy="rhinocode"`를 조회한다.
 
 사용자가 요청하지 않은 모델·도면·파일의 백업 사본을 작업이나 회차마다 따로 만들지 않는다.
