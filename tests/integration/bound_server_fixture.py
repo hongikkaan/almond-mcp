@@ -447,6 +447,8 @@ def main(model_name):
     ProjectRuntime._require_rhinocode_fence = lambda _runtime: None
     RhinocodeExecution.execute = simulated_script
     args = ["--port", str(port), "--token", token, "--session", locations["ready_path"]]
+    if response_mode := os.environ.get("ALMOND_TEST_RESPONSE_MODE"):
+        args.extend(["--response-mode", response_mode])
     if attached and os.environ.get(LOST_REPLY):
         return run_worker(args, configure=expose_completion)
     return run_worker(args)

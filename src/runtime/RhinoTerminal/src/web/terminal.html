@@ -29,12 +29,13 @@ footer{padding:4px 8px;color:#acb4be;border-top:1px solid #33373c;font-size:11px
 <span id="rhino-pid" title="이 패널이 열린 Rhino의 프로세스 ID">Rhino PID —</span>
 <span id="almond-actions">
 <button id="almond" disabled title="PowerShell에서 almond 입력 후 Enter">almond</button>
+<button id="agy" disabled title="PowerShell에서 almond agy 입력 후 Enter">agy</button>
 <button id="resume" disabled title="PowerShell에서 almond resume 입력 후 Enter">resume</button>
 </span>
 </header>
 <div id="meta"><span id="status">화면 준비 중</span><span id="cwd"></span></div>
 <div id="terminal"></div>
-<footer>Almond 연결: almond · 연결 종료: Codex에서 /exit · 패널 숨김: 유지 · Rhino 종료: 함께 종료</footer>
+<footer>Almond 연결: almond / almond agy · 연결 종료: /exit · 패널 숨김: 유지 · Rhino 종료: 함께 종료</footer>
 <script>/* XTERM_JS */</script>
 <script>/* FIT_JS */</script>
 <script>
@@ -83,6 +84,7 @@ footer{padding:4px 8px;color:#acb4be;border-top:1px solid #33373c;font-size:11px
   document.getElementById('paste').onclick=paste;
   const command = text => { send({type:'input',text:text+'\r'}); term.focus(); };
   document.getElementById('almond').onclick=()=>command('almond');
+  document.getElementById('agy').onclick=()=>command('almond agy');
   document.getElementById('resume').onclick=()=>command('almond resume');
   window.RhinoTerminal={
     write:text=>term.write(text),
@@ -95,6 +97,7 @@ footer{padding:4px 8px;color:#acb4be;border-top:1px solid #33373c;font-size:11px
       const cwd=document.getElementById('cwd');cwd.textContent=value.cwd;cwd.title=value.cwd;
       document.getElementById('stop').disabled=!value.running;
       document.getElementById('almond').disabled=!value.running || !value.ready;
+      document.getElementById('agy').disabled=!value.running || !value.ready;
       document.getElementById('resume').disabled=!value.running || !value.ready;
     }
   };

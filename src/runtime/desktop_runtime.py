@@ -104,7 +104,7 @@ def _validate_args(args):
     command = list(args)
     while command and command[0].startswith("-") and command[0] != "-m":
         flag = command.pop(0)
-        if flag in ("-B", "-u", "-Xutf8"):
+        if flag in ("-B", "-E", "-u", "-Xutf8"):
             continue
         if flag == "-X" and command and command.pop(0) == "utf8":
             continue
@@ -119,6 +119,7 @@ def _validate_args(args):
         runtime / "beyond/codex_host.py",
         runtime / "beyond/dot_host.py",
         runtime / "beyond/antigravity_host.py",
+        runtime / "beyond/tools/launch_integration_rhino.py",
         runtime / "mcp_server.py",
     }
     if command and not command[0].startswith("-") and Path(command[0]).resolve() in allowed:
@@ -196,7 +197,7 @@ def _launch_reader(port: int, token: str) -> int:
     PowerShell command. They travel only over the authenticated loopback stream.
     """
     command = subprocess.list2cmdline([
-        sys.executable, "-B", str(Path(__file__).resolve()), "--relay-child",
+        sys.executable, "-B", "-E", str(Path(__file__).resolve()), "--relay-child",
         str(port), token,
     ])
     encoded_command = base64.b64encode(command.encode("utf-8")).decode("ascii")

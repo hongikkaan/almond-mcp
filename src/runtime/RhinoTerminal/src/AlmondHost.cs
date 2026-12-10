@@ -152,7 +152,7 @@ internal sealed class AlmondHost : IDisposable
         if (pendingCleanup.Any(old => old.binding != null))
             throw new InvalidOperationException("이 Rhino의 이전 Almond 작업이 아직 종료 중입니다. 종료 확인 후 다시 연결하세요.");
         if (binding != null && binding["valid"] is false) Release();
-        if (binding != null) throw new InvalidOperationException("이 패널은 이미 Almond에 연결돼 있습니다. 기존 Codex에서 /exit 후 다시 실행하세요.");
+        if (binding != null) throw new InvalidOperationException("이 패널은 이미 Almond에 연결돼 있습니다. 기존 세션에서 /exit 후 다시 실행하세요.");
         if (!request.TryGetProperty("storage_protocol", out var protocol) ||
             !protocol.TryGetInt32(out var version) || version != StorageProtocol)
             throw new InvalidOperationException("이 패널에는 storage_protocol=2를 지원하는 Almond 실행기가 필요합니다.");
@@ -242,7 +242,7 @@ internal sealed class AlmondHost : IDisposable
         if (binding == null || binding["valid"] is not true) return;
         try { NativeBinding.Invalidate(binding, readyPath, reason, bridge); }
         catch (Exception ex) { RhinoApp.WriteLine("Almond 연결 무효화/중단 확인 필요: " + ex.Message); }
-        report(reason + " — Codex에서 /exit 후 almond를 다시 입력하세요.");
+        report(reason + " — /exit 후 almond(또는 almond agy)를 다시 입력하세요.");
     }
 
     public void CheckDocument()

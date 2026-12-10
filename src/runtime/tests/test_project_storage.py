@@ -607,3 +607,30 @@ def test_retiring_duplicate_marker(tmp_path, published):
             write_json(session / "native.json", native)
         assert cleanup_retired_sessions(storage) == [token]
         assert not session.exists()
+
+
+def test_retiring_session_preserves_unowned_antigravity_files(tmp_path):
+    token_retired, paths_retired = _connect(tmp_path, "Study.3dm", "A")
+    token_active, paths_active = _connect(tmp_path, "Study.3dm", "B")
+    storage = Path(paths_retired["storage"])
+    retired_ws = Path(paths_retired["temp"]) / "antigravity" / token_retired / ".agents"
+    active_ws = Path(paths_active["temp"]) / "antigravity" / token_active / ".agents"
+    retired_ws.mkdir(parents=True)
+    active_ws.mkdir(parents=True)
+    authored = {
+        retired_ws / "mcp_config.json": b'{"mcpServers":{}}',
+        retired_ws.parent / "cli_settings.json": b'{"altScreenMode":"always"}',
+        retired_ws.parent / "notes.3dm": b"authored fixture",
+    }
+    for path, content in authored.items():
+        path.write_bytes(content)
+    (active_ws / "mcp_config.json").write_text("{}", encoding="utf-8")
+
+    write_json(paths_retired["ready_path"], {"valid": False})
+    with StoreGate(storage):
+        assert cleanup_retired_sessions(storage) == [token_retired]
+
+    assert not Path(paths_retired["session_dir"]).exists()
+    assert Path(paths_active["session_dir"]).is_dir()
+    assert {path: path.read_bytes() for path in authored} == authored
+    assert (active_ws / "mcp_config.json").is_file()

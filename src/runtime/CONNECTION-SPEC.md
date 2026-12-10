@@ -4,7 +4,7 @@
 
 | 사용 경로 | MCP 서버 이름 | 시작·진입점 | Rhino 쪽 플러그인 | 연결 방식 |
 |---|---|---|---|---|
-| RhinoTerminal | `Almond` | `RhinoTerminal On` → `almond` → `terminal_almond.ps1` → `codex.ps1` → `mcp_server.py` | `RhinoAlmondBridge` | 시작할 때 문서·슬롯·token이 정해짐. 문서 전용 `rhino_session` MCP 사용 |
+| RhinoTerminal | `Almond` | `RhinoTerminal On` → `almond` / `almond agy` → `terminal_almond.ps1` → `codex.ps1` / `antigravity.ps1` → `mcp_server.py` | `RhinoAlmondBridge` | 시작할 때 문서·슬롯·token이 정해짐. 문서 전용 `rhino_session` MCP 사용 |
 | 외부 Codex 직접 연결 | `beyond` | 저장된 `rhino` 등록 또는 Codex CLI 실행별 설정 → `src/beyond/codex_host.py` | `AlmondRhino` | `connect_02-session` tool 또는 `connect_03-start_session` tool에서 받은 `connection_id`를 대화가 보관하고 문서 대상 호출마다 전달 |
 
 RhinoTerminal은 Codex `/exit`로 세션을 종료하고 `RhinoTerminal Off`로 터미널을 닫는다.
@@ -44,15 +44,15 @@ RhinoTerminal의 Bridge 전송과 생명주기는 그대로 둔다. 다른 연�
 Bridge는 시작할 때 이 경로를 캐시하므로 worker와 실제 캐시가 다르면 native 요청을 거부한다.
 기존 라이브러리를 옮기거나 캐시를 호출 중에 바꾸지 않고, 같은 설정으로 시작한 두 쪽을 비교한다.
 
-Windows 패키지 앱의 AppData 가상화가 감지되면 `desktop_runtime.py`가 허용된 Almond 진입점만 일반 Windows 프로세스에서 다시 시작한다. 외부 직접 연결은 `src/beyond/codex_host.py` 또는 `src/runtime/beyond/{codex_host,dot_host,antigravity_host}.py`를 사용한다. 문서 전용 MCP는 `src/runtime/mcp_server.py`를 사용한다. lease·DB·라이브러리 초기화 전에 전환하고 인증된 loopback 연결로 stdio·환경·종료 코드를 전달한다. 실제 worker의 PID와 기존 EOF 종료 절차를 유지하며, 제한된 토큰·AppContainer에서는 전환을 거부한다. stdin을 읽지 않는 라이브러리 HTTP 서버에는 중계 연결 종료를 별도 Windows 이벤트로 전달해 포트를 해제한다. 기존 AppData와 명시적 경로는 이동·병합하지 않고, 전환 실패를 빈 라이브러리로 처리하지 않는다.
+Windows 패키지 앱의 AppData 가상화가 감지되면 `desktop_runtime.py`가 허용된 Almond 진입점만 일반 Windows 프로세스에서 다시 시작한다. 외부 직접 연결은 `src/beyond/codex_host.py` 또는 `src/runtime/beyond/{codex_host,dot_host,antigravity_host}.py`를, 통합 검수용 Rhino 시작기는 `src/runtime/beyond/tools/launch_integration_rhino.py`를 사용한다. 문서 전용 MCP는 `src/runtime/mcp_server.py`를 사용한다. lease·DB·라이브러리 초기화 전에 전환하고 인증된 loopback 연결로 stdio·환경·종료 코드를 전달한다. 실제 worker의 PID와 기존 EOF 종료 절차를 유지하며, 제한된 토큰·AppContainer에서는 전환을 거부한다. stdin을 읽지 않는 라이브러리 HTTP 서버에는 중계 연결 종료를 별도 Windows 이벤트로 전달해 포트를 해제한다. 기존 AppData와 명시적 경로는 이동·병합하지 않고, 전환 실패를 빈 라이브러리로 처리하지 않는다.
 
 설계 용어는 `Ontological_Holon`이다. 공개 도구는 `scene_05-get_holon` tool 등과 `holon_id`·`holon_ids` 계열 키를 사용하며, DB 등록 테이블은 `ontological_holons`다. 기존 ID 값과 Rhino 내부 메타데이터 형식은 유지하고 공개 응답에서 키를 변환한다. 기존 클라이언트는 새 스키마로 다시 연결해야 한다.
 표현 변경을 데이터 이전이나 전체 도구 rename으로 취급하지 않는다.
 
 ## 문서 전용 Codex 실행
 
-- **RhinoTerminal**. 저장된 `.3dm`을 열고 Rhino 명령줄에서 `RhinoTerminal On`을 실행한다. 필요하면 `PanelToggle`로 패널을 연다. PowerShell에 `almond`를 입력하거나 패널의 almond 버튼을 누르면 현재 문서용 Codex가 시작된다. Rhino 시작과 패널 복원은 터미널 실행과 별개다. 패널을 숨겨도 프로세스와 최근 출력은 유지된다.
-- **이전 대화**. Codex가 열려 있다면 `/exit`로 PowerShell에 돌아온 뒤 `almond resume` 또는 패널의 resume 버튼을 쓴다. ID를 알면 `almond resume <대화 UUID>`로 직접 지정할 수 있다. 대화 목록은 Enter로 선택, Ctrl+C로 취소, Esc로 새 대화를 시작한다. 이 방법은 현재 문서의 연결·DB·작업 경로로 세션을 다시 만든다.
+- **RhinoTerminal**. 저장된 `.3dm`을 열고 Rhino 명령줄에서 `RhinoTerminal On`을 실행한다. 필요하면 `PanelToggle`로 패널을 연다. PowerShell에 `almond`(Codex) 또는 `almond agy`(Antigravity CLI)를 입력하거나 패널의 `almond`·`agy` 버튼을 누르면 현재 문서용 클라이언트가 시작된다. Rhino 시작과 패널 복원은 터미널 실행과 별개다. 패널을 숨겨도 프로세스와 최근 출력은 유지된다.
+- **이전 대화**. 클라이언트가 열려 있다면 `/exit`로 PowerShell에 돌아온 뒤 Codex는 `almond resume`(또는 패널의 `resume` 버튼), Antigravity CLI는 `almond agy resume`을 쓴다. ID를 알면 `almond resume <대화 UUID>` 또는 `almond agy resume <대화 UUID>`로 직접 지정할 수 있다. 이 방법은 현재 문서의 연결·DB·작업 경로로 세션을 다시 만든다.
 - **별도 창**. 저장된 `.3dm`을 `Almond 시작.cmd`에서 선택하거나 버튼 위에 끌어다 놓으면 해당 모델의 Rhino와 문서 전용 Codex가 열린다. Terminal·별도 창·beyond는 A–J 슬롯(5501–5510)을 공유한다. 기본 연결, 해제와 상태 확인은 [공통 연결 계약](#공통-구현과-유지하는-계약)을 따른다.
 - **종료와 전환**. `/exit`는 Terminal의 Codex 세션을 끝낸다. `RhinoTerminal Off`와 패널의 종료·새 터미널은 셸과 자식 작업에 영향을 준다. 작업을 마친 뒤 사용한다. 다른 Rhino 문서를 열거나 Save As를 하기 전에 연결을 해제한 뒤 새 문서에 연결한다.
 - **모델 이동**. 같은 폴더에서 모델 이름을 바꿔도 공유 `.almond` 위치는 같다. 폴더를 옮길 때는 공유 DB에 연결한 모든 세션을 정상 종료하고 모델과 공유 `.almond`를 함께 옮긴다. 여러 모델이 쓰는 DB는 프로젝트 단위로 관리한다. 과거 기록의 절대경로, 외부 참조, 공용 라이브러리와 Codex 대화는 이 이동으로 갱신되지 않는다.
@@ -63,7 +63,8 @@ Windows 패키지 앱의 AppData 가상화가 감지되면 `desktop_runtime.py`�
 전용 CLI가 이 실행에만 주입하는 MCP 서버 키는 `rhino_session`이며 일반 Codex의 전역 `rhino` 등록과 구분한다. 이전에 실행된 프로세스의 식별 호환성은 유지한다.
 RhinoTerminal은 `codex.ps1 -RhinoTerminal`로 시작하며 새 대화·resume·exec에 실행별 `features.apps=false`, `features.plugins=false`를 전달한다. `mcp list`에 나타나지 않고 실행 중 추가되는 Apps와 플러그인 MCP의 등록 경로를 끈다. 일반 개인 스킬은 유지되며 플러그인 소속 스킬은 제외된다. 이 옵션은 별도 창의 전용 시작기나 일반 Codex에는 적용하지 않고, 전역·프로젝트 설정과 인증 파일도 수정하지 않는다.
 RhinoTerminal의 새 대화와 `almond resume`은 Codex를 인라인으로 열어 휠로 이전 터미널 출력을 읽을 수 있게 한다. 별도 창과 비대화형 `exec`의 화면 설정은 바꾸지 않는다.
-[수동 CLI 검사](tests/test_terminal_launch.ps1)는 Rhino 관측에 대역을 사용한다. 설치된 Codex CLI에서 CheckOnly의 Apps·플러그인 설정과 MCP 목록을 읽고, 새 대화·resume·exec에 전달할 인자는 세션을 열지 않고 검사한다. 실제 MCP 연결과 도구 호출 검증은 [실제 Rhino 통합 검수](../../tests/README.md#실제-rhino-통합-검수)에서 수행한다.
+Antigravity CLI(`almond agy` / `almond agy resume [UUID]` / `launch.ps1 -Client agy`)는 `antigravity.ps1`로 시작한다. 전역 `~/.gemini/config/mcp_config.json`이나 `~/.gemini/antigravity-cli/settings.json`, 프로젝트 `.agents` 폴더를 수정하지 않고 `.almond/tmp/antigravity/<token>/.agents/mcp_config.json`을 생성해 `--add-dir`로 전달한다. 해당 서버는 `mcp_server.py --response-mode include_text`와 `timeoutSeconds=600`을 사용하며, 전역 설정에 같은 이름 `rhino_session`이 이미 있으면 충돌을 막기 위해 시작하지 않는다. `-RhinoTerminal` 실행에서는 세션 전용 `cli_settings.json`(`altScreenMode: "never"`)을 `--settings`로 전달해 인라인 출력을 유지한다. 종료 시 실행 잠금만 해제한다. CLI에 노출된 설정을 삭제할 때 동일 객체임을 보장할 수 없으므로 임시 파일과 폴더는 보존한다. 새 실행은 새 연결 세대를 사용한다.
+[수동 Codex CLI 검사](tests/test_terminal_launch.ps1)와 [수동 Antigravity CLI 검사](tests/test_antigravity_launch.ps1)는 Rhino 관측에 대역을 사용한다. CheckOnly는 설정 파일을 생성하지 않고 제안된 설정을 표시한다. CheckOnly와 시작 인자 검사는 실제 CLI 세션의 MCP 구성을 증명하지 않는다. Antigravity의 `mcp list`는 전역 등록을 조회하므로 현재/추가 작업공간·플러그인을 합친 결과를 대신하지 못한다. 실제 MCP 연결과 도구 호출 검증은 [실제 Rhino 통합 검수](../../tests/README.md#실제-rhino-통합-검수)에서 수행한다. 정상 종료를 놓친 Antigravity 임시 폴더는 은퇴 세션 정리에서 삭제하지 않는다. 추가 작업공간에 남은 파일의 소유를 확인할 수 없기 때문이다.
 
 ## 일상 환경과 업데이트
 

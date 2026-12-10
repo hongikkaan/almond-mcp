@@ -1,5 +1,5 @@
 {
-  "source_sha256": "e6ba12754fe5e487afca2fc916f1bca0113fd3d7aeea811af69eb87834d8e472",
+  "source_sha256": "7bd68e858f8d397b0a4cf025da50982e239f43ae5f860bb98b9103d4eda1249f",
   "operations": {
     "search_drawing_assets": "asset_00-search_list",
     "get_drawing_asset": "asset_01-get",

@@ -6,6 +6,14 @@ import json
 
 
 _EXECUTED = "executed"
+RESPONSE_STRUCTURED_ONLY = "structured_only"
+RESPONSE_INCLUDE_TEXT = "include_text"
+
+
+def validate_response_mode(response_mode: str) -> str:
+    if response_mode not in (RESPONSE_STRUCTURED_ONLY, RESPONSE_INCLUDE_TEXT):
+        raise ValueError(f"Unsupported response_mode: {response_mode!r}")
+    return response_mode
 
 
 def _json_fields(pairs):
@@ -46,6 +54,22 @@ def without_duplicate_text(result):
                 continue
         content.append(block)
     return result.model_copy(update={"content": content})
+
+
+def format_tool_result(result, *, response_mode: str = RESPONSE_STRUCTURED_ONLY):
+    """Adapt MCP ToolResult/CallToolResult content blocks for the target client."""
+    validate_response_mode(response_mode)
+    if response_mode == RESPONSE_STRUCTURED_ONLY:
+        return without_duplicate_text(result)
+    structured = result.structured_content
+    if structured is None:
+        return result
+    from mcp.types import TextContent
+
+    deduped = without_duplicate_text(result)
+    serialized = json.dumps(structured, ensure_ascii=False)
+    content = [TextContent(type="text", text=serialized), *deduped.content]
+    return deduped.model_copy(update={"content": content})
 
 
 def transform_response(result, transform, *, text_transform=None, mark_errors=False):

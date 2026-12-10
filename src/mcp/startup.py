@@ -30,6 +30,7 @@ def create_server(
     exchange_reports: Callable[[], ExchangeReports] | None = None,
     step_selection: Callable[[], dict[str, object]] | None = None,
     confirm_loop_output: Callable[[PlanningUpdate], bool] | None = None,
+    response_mode: str = "structured_only",
 ) -> ServerApplication:
     from almond_mcp.asset.category_menu import AssetCategoryMenu
     from almond_mcp.asset.library_index import AssetLibraryIndexer
@@ -88,7 +89,7 @@ def create_server(
     _sync_capsule_library(features.retrieval_store, capsules)
 
     mcp = FastMCP("Almond")
-    boundary = PublicToolBoundary()
+    boundary = PublicToolBoundary(response_mode=response_mode)
     mcp.add_middleware(boundary)
     for module in FEATURE_MODULES:
         import_module(module).register(mcp, features)
