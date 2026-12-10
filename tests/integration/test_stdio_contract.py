@@ -418,3 +418,34 @@ def test_public_catalogs_and_guide(tmp_path):
     assert schema_baseline(terminal) == baseline
     published = CATALOG_SNAPSHOT.read_text(encoding="utf-8")
     assert published == render_catalogs(beyond, terminal)
+
+
+def test_terminal_include_text_response_mode_over_stdio(tmp_path):
+    params = stdio_parameters("terminal", tmp_path)
+    assert params.env is not None
+    params.env["ALMOND_TEST_RESPONSE_MODE"] = "include_text"
+
+    async def check():
+        async with open_stdio(params) as (client, _):
+            basic = await client.call_tool(POLICY_TOOL, {"policy": "basic"})
+            assert not basic.is_error, basic.content
+            assert basic.structured_content["selected_policy"] == "basic"
+            assert len(basic.content) == 1 and basic.content[0].type == "text"
+            assert json.loads(basic.content[0].text) == basic.structured_content
+
+            guide = await client.call_tool(POLICY_TOOL, {"fundamental": "space-and-assembly"})
+            assert not guide.is_error, guide.content
+            assert guide.structured_content["selected_guide"] == {"fundamental": "space-and-assembly"}
+            assert guide.content[0].type == "text"
+            assert json.loads(guide.content[0].text) == guide.structured_content
+            assert [item.type for item in guide.content[1:]] == ["image", "image"]
+
+            rejected = await client.call_tool("plan_02-create", {"request": {
+                "target": "plan", "title": "Review", "goal": "Review the entrance", "scene_id": "obsolete",
+            }})
+            assert rejected.is_error
+            assert len(rejected.content) == 1 and rejected.content[0].type == "text"
+            assert json.loads(rejected.content[0].text) == rejected.structured_content
+            assert rejected.structured_content["error_code"] == "invalid_arguments"
+
+    asyncio.run(check())

@@ -14,8 +14,9 @@ from fastmcp.tools import FunctionTool, ToolResult
 from jsonschema import Draft202012Validator
 
 from almond_mcp.output_contracts import public_output_schema, public_tool_contract
-from almond_mcp.tool_response import (adapt_tool_result, error_payload, script_result,
-                                      transform_response, without_duplicate_text)
+from almond_mcp.tool_response import (RESPONSE_STRUCTURED_ONLY, adapt_tool_result, error_payload,
+                                      format_tool_result, script_result, transform_response,
+                                      validate_response_mode, without_duplicate_text)
 
 
 PACKAGE = Path(__file__).resolve().parent
@@ -147,7 +148,8 @@ def _bound_input(contract):
 class PublicToolBoundary(Middleware):
     """Check wire arguments before the document runtime translates paths or creates files."""
 
-    def __init__(self):
+    def __init__(self, *, response_mode: str = RESPONSE_STRUCTURED_ONLY):
+        self.response_mode = validate_response_mode(response_mode)
         self.validators = {}
         self.standalone_rules = {}
 
@@ -161,19 +163,25 @@ class PublicToolBoundary(Middleware):
             body = error_payload(f"{failure.json_path}: {failure.message}", error_code="invalid_arguments")
             if name.startswith("asset_"):
                 body = public_result(name, body)
-            return ToolResult(content=[], structured_content=body, is_error=True)
+            return format_tool_result(
+                ToolResult(content=[], structured_content=body, is_error=True),
+                response_mode=self.response_mode,
+            )
         try:
             result = without_duplicate_text(await call_next(context))
         except (ToolError, ValidationError, OSError, RuntimeError, ExceptionGroup) as exc:
             # Admission/settlement failures were text-only tool errors. Keep their message and isError.
             code = "invalid_arguments" if isinstance(exc, ValidationError) else "tool_call_failed"
-            return ToolResult(content=[], structured_content=error_payload(str(exc), error_code=code), is_error=True)
+            return format_tool_result(
+                ToolResult(content=[], structured_content=error_payload(str(exc), error_code=code), is_error=True),
+                response_mode=self.response_mode,
+            )
         # Some compact contracts report a failure through message/error_code
         # and MCP isError. Classify the original body before removing status.
         result = transform_response(result, lambda payload: public_result(name, payload),
                                     mark_errors=(name.startswith("asset_") or
                                                  "status" not in _payload_schema(name).get("properties", {})))
-        return without_duplicate_text(result)
+        return format_tool_result(result, response_mode=self.response_mode)
 
 
 def _register(mcp, name, handler, annotations, *, executable, standalone=None):

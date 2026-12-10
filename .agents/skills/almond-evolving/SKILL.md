@@ -1,6 +1,6 @@
 ---
 name: almond-evolving
-description: Use when reviewing and improving Almond MCP/RhinoBeyond.
+description: 익환이 사용지시했을 때'만' 사용할 것. It's a Skill for improving Almond MCP/RhinoBeyond.
 version: 1.0.0
 metadata:
   hermes:

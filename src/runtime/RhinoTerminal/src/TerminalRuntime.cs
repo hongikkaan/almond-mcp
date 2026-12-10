@@ -64,8 +64,8 @@ internal sealed class TerminalRuntime
             "Write-Host 'Rhino Terminal | PowerShell'; " +
             "function global:almond { & " + ShellLiteral(Path.Combine(ownAlmond.Engine, "terminal_almond.ps1")) +
             " -PipeName " + ShellLiteral(ownAlmond.PipeName) + " -AccessToken " + ShellLiteral(ownAlmond.AccessToken) + " @args }; " +
-            "Write-Host '현재 Rhino 문서에 연결: almond (새 대화) / almond resume (이전 대화)'; " +
-            "Write-Host '그냥 codex를 실행하면 이 문서의 Almond 연결은 설정되지 않습니다.'";
+            "Write-Host '현재 Rhino 문서에 연결: almond (Codex) / almond agy (Antigravity) / resume (이전 대화)'; " +
+            "Write-Host '그냥 codex나 agy를 실행하면 이 문서의 Almond 연결은 설정되지 않습니다.'";
         next.Start(workingDirectory, script);
         _ = next.Completion!.ContinueWith(_ => EApplication.Instance?.AsyncInvoke(() => {
             if (ReferenceEquals(almond, ownAlmond)) ownAlmond.Release();

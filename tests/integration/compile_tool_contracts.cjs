@@ -427,6 +427,7 @@ function renderDocument(topics, types, registry, connectionSchema) {
     '`connection_id`는 `connect_02-session` 또는 `connect_03-start_session`에서 받는다. 이 인자를 받는 도구에는 다음 공통 입력 제약이 적용된다.',
     '```json\n' + JSON.stringify(connectionSchema) + '\n```',
     '\`Integer\`는 정수다. \`CallToolResult<T>\`는 \`structuredContent\`에 JSON 객체 \`T\`를 반환한다. 이미지나 파일 콘텐츠는 별도로 전달한다. \`ConditionalInput<T>\`는 검증 분기를 유지하면서 전체 인자를 최상위에 표시한다.',
+    'Antigravity 응답 모드는 beyond와 문서 전용 연결 모두에서 같은 JSON 객체를 text 콘텐츠에도 한 번 제공한다. 다른 클라이언트의 구조화 응답 모드는 이 중복 text를 제공하지 않는다. 첨부 콘텐츠와 실패의 \`isError\` 표시는 두 모드에서 유지한다.',
     '## 공통 타입', '```ts\n' + types + '\n```',
   ];
   for (const [name, group] of topics) {

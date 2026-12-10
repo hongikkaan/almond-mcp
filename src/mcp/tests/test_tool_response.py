@@ -2,10 +2,11 @@
 import json
 
 from fastmcp.tools import ToolResult
-from mcp.types import Annotations, CallToolResult, TextContent
+from mcp.types import Annotations, CallToolResult, ImageContent, TextContent
 import pytest
 
-from almond_mcp.tool_response import adapt_tool_result, transform_response, without_duplicate_text
+from almond_mcp.tool_response import (RESPONSE_INCLUDE_TEXT, RESPONSE_STRUCTURED_ONLY, adapt_tool_result,
+                                      format_tool_result, transform_response, without_duplicate_text)
 
 
 @pytest.mark.parametrize("result_type", (ToolResult, CallToolResult))
@@ -48,3 +49,33 @@ def test_bad_handler_result_is_structured_error(raw):
     assert result.structured_content["error_code"] == "invalid_tool_result"
     if raw == "Unreadable reply":
         assert result.structured_content["message"] == raw
+
+
+@pytest.mark.parametrize("result_type", (ToolResult, CallToolResult))
+def test_format_tool_result_supports_structured_only_and_include_text(result_type):
+    payload = {"targets": [], "note": "한글"}
+    encoded = json.dumps(payload, ensure_ascii=False)
+    image = ImageContent(type="image", data="AA==", mimeType="image/png")
+    duplicate = TextContent(type="text", text=encoded)
+    plain = TextContent(type="text", text="plain note")
+    structured_only_result = result_type(content=[image], structured_content=payload)
+    duplicated_result = result_type(content=[duplicate, image], structured_content=payload)
+    plain_only_result = result_type(content=[plain])
+
+    codex_view = format_tool_result(duplicated_result, response_mode=RESPONSE_STRUCTURED_ONLY)
+    assert codex_view.content == [image]
+    assert codex_view.structured_content == payload
+
+    for sample in (structured_only_result, duplicated_result):
+        ag_view = format_tool_result(sample, response_mode=RESPONSE_INCLUDE_TEXT)
+        assert ag_view.structured_content == payload
+        assert len(ag_view.content) == 2
+        assert ag_view.content[0].type == "text"
+        assert json.loads(ag_view.content[0].text) == payload
+        assert ag_view.content[1] == image
+
+    unstructured = format_tool_result(plain_only_result, response_mode=RESPONSE_INCLUDE_TEXT)
+    assert unstructured == plain_only_result
+
+    with pytest.raises(ValueError, match="Unsupported response_mode"):
+        format_tool_result(structured_only_result, response_mode="invalid")
