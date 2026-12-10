@@ -462,7 +462,7 @@ async def beyond_main(root):
     """Run the real Beyond stdio server over the disposable Terminal worker."""
     from functools import partial
 
-    import codex_host
+    import beyond_host
     import offline_rhino
     from render_tool_declarations import open_stdio, stdio_parameters
 
@@ -474,7 +474,7 @@ async def beyond_main(root):
     if fault:
         parameters.env[LOST_REPLY] = fault
 
-    catalog = await asyncio.to_thread(codex_host.load_catalog)
+    catalog = await asyncio.to_thread(beyond_host.load_catalog)
     offline_rhino.CATALOG = catalog
     async with offline_rhino.broker_for(root / "host", [target]) as broker:
         make_worker = broker.worker_factory
@@ -510,14 +510,14 @@ async def beyond_main(root):
 
             worker.start = start
             worker.close = close
-            worker.call = partial(codex_host.Worker.call, worker)
+            worker.call = partial(beyond_host.Worker.call, worker)
             if fault:
-                attach_faults(worker, target.model.parent, fault, codex_host.Worker)
+                attach_faults(worker, target.model.parent, fault, beyond_host.Worker)
             return worker
 
         broker.worker_factory = worker_for
-        codex_host.SessionAdapter = partial(codex_host.SessionAdapter, broker_factory=lambda *_args, **_kwargs: broker)
-        await codex_host.serve(catalog, data=root / "host")
+        beyond_host.SessionAdapter = partial(beyond_host.SessionAdapter, broker_factory=lambda *_args, **_kwargs: broker)
+        await beyond_host.serve(catalog, data=root / "host")
 
 
 def attach_faults(worker, root, fault, worker_class):

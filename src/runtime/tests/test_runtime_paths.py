@@ -41,6 +41,8 @@ def test_separate_window_loads_shipped_engine(monkeypatch):
 @pytest.mark.parametrize("entry", [
     SRC / "beyond" / "codex_host.py",
     RUNTIME / "beyond" / "codex_host.py",
+    RUNTIME / "beyond" / "dot_host.py",
+    RUNTIME / "beyond" / "antigravity_host.py",
     RUNTIME / "mcp_server.py",
     "almond_mcp.asset.asset_repository",
     "almond_mcp.features.assets.asset_repository",

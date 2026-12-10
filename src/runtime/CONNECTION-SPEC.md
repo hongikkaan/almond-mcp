@@ -25,7 +25,7 @@ beyond에서 Rhino까지 종료할 때는 연결을 유지한 채 `connect_05-cl
 
 ## 공통 구현과 유지하는 계약
 
-`codex_host.py`는 클라이언트별 지연 시작과 연결별 worker 생명주기를 조정한다.
+`beyond_host.py`는 클라이언트별 지연 시작과 연결별 worker 생명주기를 조정하며, `codex_host.py`·`dot_host.py`·`antigravity_host.py`가 클라이언트별 응답 형식 wrapper를 제공한다.
 `mcp_server.py`는 CLI 진입점과 문서 전용 도구를 등록하며 Plan의 문서 전용 도구는 `../mcp/plan/workspace.py`에서 등록한다. `document_session.py`는 binding 재확인, 세션 lease, `worker.json` 기록과 MCP 실행·종료를 맡는다. 공유 DB gate 아래에서 이전 DB와 종료된 세션을 정리하고 `startup.create_server`를 호출한다. gate를 해제한 뒤 같은 저장소로 `Workspace`를 구성하고 문서 도구와 외부 구성 훅을 순서대로 적용한다. worker는 종료를 기록한 뒤 lease를 반납한다.
 외부 연결의 인자와 작업 수명은 [beyond 연결 계약](beyond/SPEC.md#의존연결-계약)을 따른다.
 
@@ -44,7 +44,7 @@ RhinoTerminal의 Bridge 전송과 생명주기는 그대로 둔다. 다른 연�
 Bridge는 시작할 때 이 경로를 캐시하므로 worker와 실제 캐시가 다르면 native 요청을 거부한다.
 기존 라이브러리를 옮기거나 캐시를 호출 중에 바꾸지 않고, 같은 설정으로 시작한 두 쪽을 비교한다.
 
-Windows 패키지 앱의 AppData 가상화가 감지되면 `desktop_runtime.py`가 허용된 Almond 진입점만 일반 Windows 프로세스에서 다시 시작한다. 외부 직접 연결은 기존 `src/beyond/codex_host.py` 또는 `src/runtime/beyond/codex_host.py`를 사용한다. 문서 전용 MCP는 `src/runtime/mcp_server.py`를 사용한다. lease·DB·라이브러리 초기화 전에 전환하고 인증된 loopback 연결로 stdio·환경·종료 코드를 전달한다. 실제 worker의 PID와 기존 EOF 종료 절차를 유지하며, 제한된 토큰·AppContainer에서는 전환을 거부한다. stdin을 읽지 않는 라이브러리 HTTP 서버에는 중계 연결 종료를 별도 Windows 이벤트로 전달해 포트를 해제한다. 기존 AppData와 명시적 경로는 이동·병합하지 않고, 전환 실패를 빈 라이브러리로 처리하지 않는다.
+Windows 패키지 앱의 AppData 가상화가 감지되면 `desktop_runtime.py`가 허용된 Almond 진입점만 일반 Windows 프로세스에서 다시 시작한다. 외부 직접 연결은 `src/beyond/codex_host.py` 또는 `src/runtime/beyond/{codex_host,dot_host,antigravity_host}.py`를 사용한다. 문서 전용 MCP는 `src/runtime/mcp_server.py`를 사용한다. lease·DB·라이브러리 초기화 전에 전환하고 인증된 loopback 연결로 stdio·환경·종료 코드를 전달한다. 실제 worker의 PID와 기존 EOF 종료 절차를 유지하며, 제한된 토큰·AppContainer에서는 전환을 거부한다. stdin을 읽지 않는 라이브러리 HTTP 서버에는 중계 연결 종료를 별도 Windows 이벤트로 전달해 포트를 해제한다. 기존 AppData와 명시적 경로는 이동·병합하지 않고, 전환 실패를 빈 라이브러리로 처리하지 않는다.
 
 설계 용어는 `Ontological_Holon`이다. 공개 도구는 `scene_05-get_holon` tool 등과 `holon_id`·`holon_ids` 계열 키를 사용하며, DB 등록 테이블은 `ontological_holons`다. 기존 ID 값과 Rhino 내부 메타데이터 형식은 유지하고 공개 응답에서 키를 변환한다. 기존 클라이언트는 새 스키마로 다시 연결해야 한다.
 표현 변경을 데이터 이전이나 전체 도구 rename으로 취급하지 않는다.

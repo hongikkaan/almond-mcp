@@ -114,8 +114,13 @@ def _validate_args(args):
             "almond_mcp.features.assets.asset_repository"):
         return
     runtime = Path(__file__).resolve().parent
-    allowed = {runtime.parent / "beyond/codex_host.py",
-               runtime / "beyond/codex_host.py", runtime / "mcp_server.py"}
+    allowed = {
+        runtime.parent / "beyond/codex_host.py",
+        runtime / "beyond/codex_host.py",
+        runtime / "beyond/dot_host.py",
+        runtime / "beyond/antigravity_host.py",
+        runtime / "mcp_server.py",
+    }
     if command and not command[0].startswith("-") and Path(command[0]).resolve() in allowed:
         return
     raise ValueError("Only Almond runtime entry points can use the desktop bootstrap.")

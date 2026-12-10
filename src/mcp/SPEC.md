@@ -67,7 +67,7 @@ runtime 메타데이터 도구는 `context_04-get_project_info` tool, beyond 내
 
 ### 공개 도구 위치
 
-공개 호출명은 `<category>_<NN>-<name>`이다. 기능의 `@public_tool(mcp, 공개명, standalone=…)`에 실행 이름과 단독 정책을 둔다. 문서 전용 등록은 `../runtime/mcp_server.py`와 해당 기능이, 외부 연결 관리 이름은 `../runtime/beyond/codex_host.py`의 `MANAGEMENT_TOOLS`가 소유한다. `public_names.py`는 생성 패키지의 실행 이름 대응표를 읽는다.
+공개 호출명은 `<category>_<NN>-<name>`이다. 기능의 `@public_tool(mcp, 공개명, standalone=…)`에 실행 이름과 단독 정책을 둔다. 문서 전용 등록은 `../runtime/mcp_server.py`와 해당 기능이, 외부 연결 관리 이름은 `../runtime/beyond/beyond_host.py`의 `MANAGEMENT_TOOLS`가 소유한다. `public_names.py`는 생성 패키지의 실행 이름 대응표를 읽는다.
 
 공개 설명·스키마는 루트 [현행 툴 선언](../../TOOL-DECLARATIONS-CURRENT.md) 한 파일에서 편집하고 [편집·생성 절차](../../tests/README.md#공개-선언-편집과-생성)에 따라 컴파일과 실제 stdio에서 대조한다.
 
