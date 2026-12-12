@@ -439,7 +439,8 @@ class OutputCommit(unittest.TestCase):
                     source_names = set()
                     for identity in output["object_ids"]:
                         attrs = doc.Objects.FindId(identity).Attributes
-                        source_names.update(json.loads(attrs.GetUserString("ps:sources")))
+                        self.assertIsNone(attrs.GetUserString("ps:sources"))
+                        source_names.update(attrs.UserDictionary["ps:sources"])
                     self.assertEqual(source_names, {"local", "attached"} if expected else {"local"})
 
     def test_elevation_color_at_bake(self):
@@ -508,7 +509,8 @@ class OutputCommit(unittest.TestCase):
         baked = {}
         for identity in result["results"][0]["object_ids"]:
             attrs = doc.Objects.FindId(identity).Attributes
-            name, = json.loads(attrs.GetUserString("ps:sources"))
+            self.assertIsNone(attrs.GetUserString("ps:sources"))
+            name, = list(attrs.UserDictionary["ps:sources"])
             baked[name] = attrs
         self.assertEqual(set(baked), {row[0] for row in samples})
         elevation = doc.Layers.FindByFullPath("D::PlanSection::Elevation", -1)
@@ -676,7 +678,7 @@ class OutputCommit(unittest.TestCase):
             obj.Geometry = MoveGeometry(Point(7, 2, 3))
             obj.Attributes.Name = "Hand-edited"
             obj.Attributes.PlotWeight = .36
-            obj.Attributes.SetUserString("ps:sources", '["block/wall"]')
+            obj.Attributes.UserDictionary["ps:sources"] = ["block/wall"]
             obj.Attributes.SetUserString("Floor", "manual-floor")
             obj.Attributes.UserDictionary["manual-typed"] = 77
 
@@ -692,7 +694,8 @@ class OutputCommit(unittest.TestCase):
             attrs = obj.Attributes
             self.assertEqual(attrs.Name, "Hand-edited")
             self.assertEqual(attrs.PlotWeight, .36)
-            self.assertEqual(attrs.GetUserString("ps:sources"), '["block/wall"]')
+            self.assertIsNone(attrs.GetUserString("ps:sources"))
+            self.assertEqual(list(attrs.UserDictionary["ps:sources"]), ["block/wall"])
             self.assertEqual(attrs.GetUserString("Floor"), "manual-floor")
             self.assertEqual(attrs.UserDictionary["manual-typed"], 77)
             self.assertEqual((obj.Geometry.origin.X, obj.Geometry.origin.Y, obj.Geometry.origin.Z), (17, 22, 33))
@@ -713,7 +716,8 @@ class OutputCommit(unittest.TestCase):
         self.assertEqual(result["status"], "completed", result)
         generated, = result["results"][0]["object_ids"]
         attrs = doc.Objects.FindId(generated).Attributes
-        self.assertEqual(json.loads(attrs.GetUserString("ps:sources")),
+        self.assertIsNone(attrs.GetUserString("ps:sources"))
+        self.assertEqual(list(attrs.UserDictionary["ps:sources"]),
                          ["block/left-wall", "right-wall"])
 
     def test_trimmed_fragments_are_released_on_success_and_failure(self):
@@ -775,7 +779,7 @@ class OutputCommit(unittest.TestCase):
 
         self.assertEqual(result["status"], "completed", result)
         generated = [doc.Objects.FindId(identity) for identity in result["results"][0]["object_ids"]]
-        self.assertEqual({obj.Geometry.Domain.T0: json.loads(obj.Attributes.GetUserString("ps:sources"))
+        self.assertEqual({obj.Geometry.Domain.T0: list(obj.Attributes.UserDictionary["ps:sources"])
                           for obj in generated}, {0: ["block/wall"], 100: ["slab"]})
 
     def test_create_persists_final_source_paths_without_inheriting_general_metadata(self):
@@ -800,7 +804,8 @@ class OutputCommit(unittest.TestCase):
                           for identity in result["results"][0]["object_ids"])
         for item in (section, hatch):
             baked = item.Attributes
-            self.assertEqual(json.loads(baked.GetUserString("ps:sources")), ["block/wall", "other-wall"])
+            self.assertIsNone(baked.GetUserString("ps:sources"))
+            self.assertEqual(list(baked.UserDictionary["ps:sources"]), ["block/wall", "other-wall"])
             self.assertEqual(baked.GetUserString("ps:source_layer"), "Model::Walls")
             self.assertEqual(baked.GetUserString("ps:include_attachments"), "false")
             self.assertIsNone(baked.GetUserString("Classification"))
@@ -813,6 +818,15 @@ class OutputCommit(unittest.TestCase):
         self.assertEqual(section.Attributes.PlotWeightSource, "object")
         self.assertEqual(hatch.Attributes.PlotWeightSource, "layer")
         self.assertEqual(hatch.Geometry.PatternIndex, 2)
+
+    def test_output_attributes_preserves_user_dictionary_sources_and_drops_user_string(self):
+        ps = load_plan_section()
+        attrs = Attributes({"ps:sources": '["stale/json"]', "ps:source_layer": "Model::Walls"})
+        ps.write_source_paths(attrs, {"b-wall", "a-wall"})
+        preserved = ps.output_attributes(attrs, "section", "source")
+        self.assertIsNone(preserved.GetUserString("ps:sources"))
+        self.assertEqual(preserved.GetUserString("ps:source_layer"), "Model::Walls")
+        self.assertEqual(list(preserved.UserDictionary["ps:sources"]), ["a-wall", "b-wall"])
 
 
 if __name__ == "__main__":

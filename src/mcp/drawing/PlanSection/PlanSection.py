@@ -1184,9 +1184,7 @@ def generate(doc, cp, hatch=True, elevation=True, target=None,
             move_drawing(dict(objects=items), clip['plane'], clip['target'])
         for item in items:
             # Write provenance after the joins, splits and overlap cleanup have finished.
-            sources = json.dumps(sorted(item['contributors']))
-            if item['attributes'].SetUserString(SOURCE_PATHS_KEY, sources) is False:
-                raise ValueError('Cannot record drawing source paths')
+            write_source_paths(item['attributes'], item['contributors'])
             if item['attributes'].SetUserString(ATTACHMENT_SCOPE_KEY, scope_marker) is False:
                 raise ValueError('Cannot record drawing attachment scope')
         report = dict(sources=len(records), skipped=issues, cleanup=cleanup,
@@ -1244,9 +1242,20 @@ def saved_include_attachments(existing):
     return 'true' in scopes
 
 
+def write_source_paths(attributes, paths):
+    ordered = sorted(paths)
+    array_ctor = getattr(System, 'Array', None)
+    string_type = getattr(System, 'String', str)
+    typed = array_ctor[string_type](ordered) if array_ctor is not None else list(ordered)
+    if attributes.UserDictionary.Set(SOURCE_PATHS_KEY, typed) is False:
+        raise ValueError('Cannot record drawing source paths')
+    if attributes.GetUserString(SOURCE_PATHS_KEY) is not None and hasattr(attributes, 'DeleteUserString'):
+        attributes.DeleteUserString(SOURCE_PATHS_KEY)
+
+
 def output_attributes(original, role=None, section_width_source='source'):
     attrs = original.Duplicate()
-    selected = (SOURCE_PATHS_KEY, 'ps:source_layer', 'ps:placement', ATTACHMENT_SCOPE_KEY)
+    selected = ('ps:source_layer', 'ps:placement', ATTACHMENT_SCOPE_KEY)
     values = [(key, attrs.GetUserString(key)) for key in selected]
     attrs.DeleteAllUserStrings()
     # Only cut geometry takes layer colors; elevation keeps its resolved display and print styles.

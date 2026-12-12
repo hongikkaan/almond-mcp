@@ -92,7 +92,7 @@ def test_installed_wheel_policy(tmp_path, wheel_install):
         async with open_stdio(params) as (client, initialized):
             assert initialized.instructions is None
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-            assert len(tools) == 60
+            assert len(tools) == 66
             assert len((await client.list_resources()).resources) == 1
             assert len((await client.list_resource_templates()).resource_templates) == 6
             catalogue = await client.read_resource("almond://assets/catalogue")

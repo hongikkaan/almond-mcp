@@ -2,20 +2,20 @@
 
 ## 구축 모델링
 
-- **전용 도구 우선**: 전용 도구가 다루지 않는 작업이나 관찰만 `policy="rhinocode"`를 읽고 `script_02-run_rhino` tool을 쓴다. 스크립트 API 참조는 `policy="rhino_scripting"`을 읽는다. 파일 산출물은 사용자가 지정했거나 프로젝트에서 확인한 허용 경로에만 작성한다. 기존 회차가 관리하는 출력이면 그 회차의 허용 경로를 지킨다. 설계 작업을 위해 새 회차를 시작하거나 기존 회차를 완료하지 않는다.
+- **전용 도구 우선**: Layout·Detail 생성/수정/삭제는 `drawing_09-manage_layout` tool·`drawing_10-manage_detail` tool을, 메타데이터 부분 수정·오염 키 제거는 `model_02-update_metadata` tool을 사용한다. 전용 도구가 다루지 않는 작업이나 관찰만 `policy="rhinocode"`를 읽고 `script_02-run_rhino` tool(긴 코드는 `script_path`와 `compact_output=true` 권장)을 쓴다. 스크립트 API 참조는 `policy="rhino_scripting"`을 읽는다. 파일 산출물은 사용자가 지정했거나 `plan_03-set_working` tool이 연결한 활성 Plan 버전(`vNN`)의 허용 경로에만 작성한다. 설계 작업을 위해 임의로 새 버전을 만들거나 기존 Plan을 완료하지 않는다.
 - **모집단과 전파 범위 확인**: 부재를 이동·교체·삭제하기 전에 대상 층·구간 전체 후보와 실제 위치·소속, 접하는 부재, 변경이 전파되는 범위를 확인한다. 사용자가 선택한 그룹을 편집할 때 멤버를 누락하지 않는다. Group 멤버나 Block 정의·중첩 객체 편집 전에는 `framework="about-rhino"`를 읽는다. 슬래브·벽 교체 시 기존 겹침 레이어를 남기지 않는다.
-- **재료·구법·메타데이터**: 재료·부재·접합 결정 시 `workflow="construction_detail"`을 읽는다. 재질은 화면 표시색만 바꾸지 말고 `model_04-list_materials` tool에서 실제 `material_id`를 확인해 `model_01-assign_material` tool로 지정한다. `construction_detail`에는 `research_01-get_construction_guidance` tool의 라이브러리 등록명만 기록하고 임의 문자열을 쓰지 않는다. 재질·레이어·분류 메타데이터는 각각 검수한다.
+- **재료·구법·메타데이터**: 재료·부재·접합 결정 시 `workflow="construction_detail"`을 읽는다. 재질은 화면 표시색만 바꾸지 말고 `model_04-list_materials` tool에서 실제 `material_id`를 확인해 `model_01-assign_material` tool로 지정한다. 마감재는 콘크리트 슬래브 등의 상면(face)을 복사해 `ExtrudeSrf`·`OffsetSrf`(또는 RhinoCommon)로 두께를 만든 뒤 바로 `model_01-assign_material` tool로 재질을 부여하면 일관되게 구축할 수 있다. `construction_detail`에는 `research_01-get_construction_guidance` tool의 라이브러리 등록명만 기록하고 임의 문자열을 쓰지 않는다. 뷰포트·형상과 대조해 비-상세 모델링에 구법·상세 메타데이터가 잘못 남아 있으면 `model_02-update_metadata` tool(`clear_keys` 등)로 재질·레이어 변경 없이 제거·정정하고, 재질·레이어·분류 메타데이터를 각각 검수한다.
 - **간섭 조사와 해결**: 간섭 해결 시 맞닿음·겹침·틈 중 의도한 접합을 가르고, 변경할 부재와 보존할 관계를 확인한다. `intersect_01-find` tool·`intersect_02-resolve` tool에서 `intersections=0`이어도 `unassessed_pairs > 0`, `assessment="incomplete"`, 또는 `intersection_recheck_failed`가 있으면 통과로 판정하지 않는다. 실제 형상과 단면에서 직접 확인한다.
 - **실행 미확정 복구**: 일부 적용·시간 초과·차단 시 [실행 결과가 불명확하거나 막힐 때](connection.md#실행-결과가-불명확하거나-막힐-때)를 따른다.
-- **Named View 수시 검토**: 구현 중 중요한 변경이 들어갈 때마다 Scene의 기존 Named View를 관련 도면과 함께 되열어 구상이 성립하는지 평가한다. 구도를 조정하면 새 뷰를 난립시키지 말고 기존 Named View 이름으로 갱신한다.
+- **Named View 수시 검토**: 구현 중 중요한 변경이 들어갈 때마다 Scene의 기존 Named View를 관련 도면과 함께 되열어 구상이 성립하는지 평가한다. `view_01-manipulate` tool로 구도를 조정하면 새 뷰를 난립시키지 말고 `view_02-save_named_view` tool로 기존 Named View 이름으로 갱신한다.
 
 ## 도면 작도
 
 2D 원본·시트 배치·주석·Detail View를 다루거나 재출력할 때 `workflow="drawing"`을 읽는다.
 
-- **ModelSpace vs PageSpace 경계**: 2D 도면 본체, 단면 절단선, 문 여닫이 궤적, 공용 그리드는 ModelSpace 원본(또는 PlanSection 원본)에 두고 Layout의 Detail로 보여준다. PageSpace에 모델 형상이나 단면선을 직접 그리지 않는다.
-- **PlanSection 갱신**: 새 단면은 판단에 필요한 관계를 통과하도록 절단 위치와 원본 부재를 고른다. 원본, 파생 도면의 배치, 갱신할 파생 객체를 구분한다. `drawing_06-generate_plan_section` tool로 `Update`할 때는 `section_width_source`(`source` vs `output_layer`)를 확인해 단면 선폭이 지나치게 가늘어지지 않게 한다. 참조 파일(`Clipping_Sections.3dm` 등)의 그리드·기준선이 있으면 임의로 숨기지 않고 활용한다.
-- **시트 구성과 정리**: 한 Layout에는 한 도면을 둔다. 절개 원근이 판단 근거이면 관련 Named View를 Detail에 적용하고 절단·표시 모드·구도를 확인한다. 더 이상 쓰지 않아 대체된 outdated Layout은 정리하되, 판단 근거가 된 기존 맥락 시트와 승인 완료된 유효 시트는 임의로 삭제하지 않는다.
+- **도면 3층 경계 (공용 원본 vs 분석 오버레이 vs PageSpace)**: 여러 시트·도면에 공통 적용되는 2D 도면 본체, 전체 단면 절단선, 문 여닫이 궤적, 공용 그리드는 ModelSpace 원본(또는 PlanSection 원본)에 두고 Layout의 Detail로 보여준다. 고찰·제안·검토를 위한 색 채움·영역 강조·비교 그래픽은 원본 모델 형상을 변형하지 않는 전용 레이어나 시트 오버레이로 적극 표현한다. PageSpace에는 해당 시트 전용 제목·치수·요약 콜아웃·주석을 둔다.
+- **PlanSection 갱신과 소스 역추적**: 새 단면은 판단에 필요한 관계를 통과하도록 절단 위치와 원본 부재를 고른다. 원본, 파생 도면의 배치, 갱신할 파생 객체를 구분한다. `drawing_06-generate_plan_section` tool로 `Update`할 때는 `section_width_source`(`source` vs `output_layer`)를 확인해 단면 선폭이 지나치게 가늘어지지 않게 한다. 추출된 2D 선·해치의 원래 3D 부재를 찾을 때는 `drawing_08-resolve_plan_section_sources` tool(또는 Rhino `PlanSectionSelectSources` 명령)로 `ps:sources`를 역추적한다. 참조 파일(`Clipping_Sections.3dm` 등)의 그리드·기준선이 있으면 임의로 숨기지 않고 활용한다.
+- **시트 구성과 정리**: 한 Layout에는 한 도면을 둔다. Layout 생성·이름 변경·용지 방향 전환·삭제는 `drawing_09-manage_layout` tool을, Detail 축척·경계·Named View·표시 모드·클리핑 평면·잠금은 `drawing_10-manage_detail` tool을 사용한다. 절개 원근이 판단 근거이면 관련 Named View를 Detail에 적용하고 절단·표시 모드·구도를 확인한다. 더 이상 쓰지 않아 대체된 outdated Layout은 정리하되, 판단 근거가 된 기존 맥락 시트와 승인 완료된 유효 시트는 임의로 삭제하지 않는다.
 
 ## 설계 비평과 재검수
 
@@ -27,6 +27,6 @@ Scene의 안을 구현했으면 현행 도면과 관련 Named View를 먼저 직
 
 1. 모델과 Layout의 정합성을 확인하고, 더 이상 쓰지 않아 대체된 outdated Layout은 정리한다. 판단 근거가 된 기존 맥락 시트(평면·단면·상부도 등)와 승인 완료된 유효 시트는 임의로 삭제하지 않는다.
 2. `script_04-save_document` tool로 문서를 저장한다.
-3. **현재 문서의 Layout 전체**를 Rhino 기본 인쇄로 PDF 한 개에 묶어 출력하고 파일명에 제출 회차를 붙인다.
+3. **현재 문서의 Layout 전체**를 `drawing_07-export_layouts_pdf` tool로 PDF 한 개에 묶어 출력하고 파일명에 제출 회차를 붙인다.
 4. 출력 PDF를 직접 열어 모든 대상 시트가 빠짐없이 들어 있는지, 한 Layout = 한 도면 원칙과 축척·절단·선폭·치수·잘림·변경부가 읽히는지 확인한다. 주석만 보이고 Detail 내용이 비었거나 가독성이 떨어지면 ModelSpace 원본·Detail 설정·표시 모드를 바로잡고 저장 후 다시 출력한다.
 5. 바뀐 공간 관계와 결정이 남은 한계를 해당 시트에 연결해 전달한다. 기존 산출물과 무관한 사용자 파일은 건드리지 않으며, 요청된 경우에만 백업 사본을 만든다.

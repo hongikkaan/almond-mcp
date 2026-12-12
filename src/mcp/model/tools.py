@@ -71,7 +71,7 @@ def register(mcp, context):
         floor: str | list[str],
         structural_role: str,
         construction_detail: str | None = None,
-        construction_system: str = "",
+        construction_system: str | None = None,
         category: str | None = None,
     ) -> str:
         """Apply a material and pass the validated role to Rhino, including a blank role."""
@@ -107,7 +107,7 @@ def register(mcp, context):
         # Omit missing details; an explicit empty string clears the value.
         if construction_detail is not None:
             extra_strings["construction_detail"] = construction_detail
-        if construction_system:
+        if construction_system is not None:
             extra_strings["construction_system"] = construction_system
         if category is not None:
             extra_strings["category"] = category
@@ -176,10 +176,167 @@ def register(mcp, context):
             result.update(floor=floor, structural_role=structural_role)
             if "construction_detail" in extra_strings:
                 result["construction_detail"] = construction_detail
-            if construction_system:
+            if "construction_system" in extra_strings:
                 result["construction_system"] = construction_system
             if category is not None:
                 result["category"] = category
         if warnings:
             result["warnings"] = warnings
         return json.dumps(result)
+
+    @public_tool(mcp, "model_02-update_metadata", standalone=needs_document, errors=True)
+    def update_metadata(
+        guids: list[str],
+        name: str | None = None,
+        floor: str | list[str] | None = None,
+        structural_role: str | None = None,
+        category: str | None = None,
+        construction_system: str | None = None,
+        construction_detail: str | None = None,
+        clear_keys: list[str] | None = None,
+        expected_model_path: str = "",
+    ) -> str:
+        """Update or strip object metadata without modifying render material or layer."""
+        try:
+            model_path = bound_model_path(expected_model_path)
+        except ValueError as exc:
+            return json.dumps({**error_payload(str(exc), error_code="invalid_arguments"),
+                               "mutation_state": "not_started"})
+
+        if not isinstance(guids, list) or not 1 <= len(guids) <= 4096:
+            return json.dumps({**error_payload("guids must contain 1..4096 Rhino object GUIDs.",
+                                               error_code="invalid_arguments"), "mutation_state": "not_started"})
+        guid_list = []
+        for value in guids:
+            try:
+                identity = uuid.UUID(str(value))
+                if not identity.int:
+                    raise ValueError("empty GUID")
+                guid = str(identity)
+                if guid not in guid_list:
+                    guid_list.append(guid)
+            except (ValueError, TypeError, AttributeError):
+                return json.dumps({**error_payload(f"Invalid Rhino object GUID: {value}",
+                                                   error_code="invalid_arguments"), "mutation_state": "not_started"})
+
+        for field_name, field_value in (
+            ("name", name),
+            ("structural_role", structural_role),
+            ("category", category),
+            ("construction_system", construction_system),
+            ("construction_detail", construction_detail),
+        ):
+            if field_value is not None and not isinstance(field_value, str):
+                return json.dumps({**error_payload(f"{field_name} must be a string.",
+                                                   error_code="invalid_arguments"), "mutation_state": "not_started"})
+
+        if floor is not None:
+            if not isinstance(floor, str) and (
+                not isinstance(floor, list) or any(not isinstance(item, str) for item in floor)
+            ):
+                return json.dumps({**error_payload("floor must be a string or an array of strings.",
+                                                   error_code="invalid_arguments"), "mutation_state": "not_started"})
+
+        normalized_clear: list[str] = []
+        if clear_keys is not None:
+            if not isinstance(clear_keys, list) or any(not isinstance(k, str) or not k.strip() for k in clear_keys):
+                return json.dumps({**error_payload("clear_keys must be an array of nonempty strings.",
+                                                   error_code="invalid_arguments"), "mutation_state": "not_started"})
+            for key in clear_keys:
+                if key not in normalized_clear:
+                    normalized_clear.append(key)
+
+        has_updates = any(v is not None for v in (
+            name, floor, structural_role, category, construction_system, construction_detail
+        ))
+        if not has_updates and not normalized_clear:
+            return json.dumps({**error_payload("Provide at least one metadata field to update or clear_keys.",
+                                               error_code="invalid_arguments"), "mutation_state": "not_started"})
+
+        if floor is not None and "Floor" in normalized_clear:
+            return json.dumps({**error_payload("Cannot both set floor and include Floor in clear_keys.",
+                                               error_code="invalid_arguments"), "mutation_state": "not_started"})
+        lowered_clear = {key.lower() for key in normalized_clear}
+        for key, value in (
+            ("structural_role", structural_role),
+            ("category", category),
+            ("construction_system", construction_system),
+            ("construction_detail", construction_detail),
+        ):
+            if value is not None and key in lowered_clear:
+                return json.dumps({**error_payload(f"Cannot both set {key} and include it in clear_keys.",
+                                                   error_code="invalid_arguments"), "mutation_state": "not_started"})
+
+        if construction_system:
+            system = context.construction_library.get(construction_system)
+            if system is None:
+                known = ", ".join(sorted(context.construction_library.systems)) or "none loaded"
+                return json.dumps({**error_payload(f"Unknown construction_system: {construction_system}. Known: {known}",
+                                                   error_code="invalid_arguments"), "mutation_state": "not_started"})
+
+        request_payload: dict[str, object] = {
+            "type": "update_object_metadata",
+            "expected_model_path": model_path,
+            "guids": guid_list,
+        }
+        if name is not None:
+            request_payload["name"] = name
+        if floor is not None:
+            request_payload["floor"] = floor
+        if structural_role is not None:
+            request_payload["structural_role"] = structural_role
+        if category is not None:
+            request_payload["category"] = category
+        if construction_system is not None:
+            request_payload["construction_system"] = construction_system
+        if construction_detail is not None:
+            request_payload["construction_detail"] = construction_detail
+        if normalized_clear:
+            request_payload["clear_keys"] = normalized_clear
+
+        dispatched = False
+        try:
+            snapshot = json.loads(context._send_and_receive(b'{"type":"get_rhino_context","selection_limit":0}'))
+            if not isinstance(snapshot, dict) or snapshot.get("status") not in ("success", "error"):
+                raise ValueError("Bridge returned an invalid context response.")
+            if snapshot["status"] == "error":
+                return json.dumps(snapshot)
+            if snapshot.get("capabilities", {}).get("object_metadata_edit") != 1:
+                return json.dumps({**error_payload(
+                    "Load a Bridge with object_metadata_edit=1 before updating object metadata.",
+                    error_code="unsupported_object_metadata_edit"), "mutation_state": "not_started"})
+            dispatched = True
+            response = json.loads(context._send_and_receive(json.dumps(request_payload).encode("utf-8")))
+            if not isinstance(response, dict):
+                raise ValueError("Bridge returned an invalid metadata update response.")
+        except Exception as exc:
+            return json.dumps({**error_payload(
+                f"Could not confirm metadata update: {exc}. Inspect Rhino before retrying.",
+                error_code="object_metadata_edit_unconfirmed" if dispatched else "object_metadata_edit_not_started"),
+                "mutation_state": "unknown" if dispatched else "not_started"})
+
+        if response.get("status") != "success":
+            return json.dumps(response, ensure_ascii=False)
+        if response.get("result_error"):
+            return json.dumps({**script_result(response),
+                               "message": "Metadata update ran but its result could not be returned. Inspect Rhino before retrying."},
+                              ensure_ascii=False)
+        native = response.get("result")
+        applied = native.get("applied_guids") if isinstance(native, dict) else None
+        changed = native.get("changed_guids") if isinstance(native, dict) else None
+        cleared = native.get("cleared_keys") if isinstance(native, dict) else None
+        missing = native.get("missing_guids") if isinstance(native, dict) else None
+        if (not isinstance(applied, list) or not isinstance(changed, list)
+                or not isinstance(cleared, list) or not isinstance(missing, list)):
+            return json.dumps({**error_payload(
+                "Metadata update returned an incomplete result. Inspect Rhino before retrying.",
+                error_code="object_metadata_edit_result_unavailable"), "mutation_state": "unknown"})
+
+        status = "partial" if (applied and missing) else "executed"
+        return json.dumps({
+            "status": status,
+            "applied_guids": applied,
+            "changed_guids": changed,
+            "cleared_keys": cleared,
+            "missing_guids": missing,
+        }, ensure_ascii=False)

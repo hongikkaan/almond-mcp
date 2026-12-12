@@ -68,7 +68,11 @@ def test_by_layer_with_optional_empty(call_tool, fields):
     assert observation["type"] == "get_rhino_context" and call["type"] == "execute"
     assert '{ "structural_role", "" }' in call["script"]
     assert ('{ "construction_detail", "" }' in call["script"]) == ("construction_detail" in fields)
-    assert '"construction_system"' not in call["script"]
+    assert ('{ "construction_system", "" }' in call["script"]) == ("construction_system" in fields)
+    if "construction_system" in fields:
+        assert evidence["construction_system"] == ""
+    else:
+        assert "construction_system" not in evidence
 
 
 @pytest.mark.parametrize("missing", ["floor", "structural_role"])

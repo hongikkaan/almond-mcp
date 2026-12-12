@@ -3,9 +3,9 @@
 ## 관찰할 대상과 뷰
 
 - **도면**: `inspect_03-get_document_context` tool로 대상 Layout과 `display_modes`를 찾아 `capture_04-defined_view` tool로 직접 본다. 대상 요소가 ModelSpace 원본·파생 단면에 있는지, Detail의 시야·절단·표현에 있는지, PageSpace 주석에 있는지 구분한다. 도면에서 드러난 설계 문제는 실제 모델 부재까지 역추적한다. 도면 표현·출력 검수는 `workflow="drawing"` 기준을 참고한다.
-- **시점**: 같은 자리에서 비교할 때는 기존 Named View를 되열어 쓴다. `capture_05-manipulate_view` tool로 목표 중심 관계는 `orbit`, 서거나 앉은 시야는 카메라 위치를 유지하며 `look`한다. 접합이 작으면 확대해 다시 캡처한다. 현재 뷰 조작이 Layout이나 평행 투영에서 막히면 대상과 투영을 확인한 뒤 원근 모델 뷰를 사용한다. 저장된 뷰의 출력과 작업 뷰에 복원해 탐색하는 일을 구분한다. 단면 선이 겹쳐 부재를 특정하기 어려우면 해당 Detail을 활성화해 선택하거나 모델 객체를 직접 조회한다.
-- **캡처 가독성 검증**: 도구가 `status="executed"`를 반환해도 이미지가 읽힌다는 뜻은 아니다. 실제 픽셀에서 대상이 가려지지 않았는지, 과도하게 축소되지 않았는지, 빈 Detail이 아닌지 확인한다. 작업 중인 시점은 `capture_03-current_view` tool로 다시 보고, 다방향 비교는 `capture_02-inspection` tool의 범위를 대상 객체로 좁힌다. 필요하면 시점을 옮겨 격리한 뷰와 주변 맥락을 포함한 뷰를 함께 본다. 표시 모드는 `inspect_03-get_document_context` tool의 `display_modes[].description`을 확인해 프로젝트 입체·절단 모드(예: 입체용·절단용 전용 모드)를 고른다.
-- **객체와 모집단**: 대상 문서와 공간 범위를 먼저 확정하고 조회한다. 예시 좌표(특정 Z 높이 등)나 단일 메타데이터 필터만 보고 전수 확인을 끝내지 않는다. Scene 결과가 비면 Scene의 문서와 실제 부재 문서를 대조한다. 메타데이터 필터 결과가 0건이면 "부재 없음"으로 단정하지 말고 `policy="metadata"`에서 키·저장 위치를 확인한 뒤 조건을 나눠 대조하거나 `scope="document"`·공간 범위·이름·형상으로 후보를 좁힌다.
+- **시점**: 같은 자리에서 비교할 때는 기존 Named View를 되열어 쓴다. `view_01-manipulate` tool로 목표 중심 관계는 `orbit`, 서거나 앉은 시야는 카메라 위치를 유지하며 `look`하고, 저장 구도를 조정했으면 `view_02-save_named_view` tool로 갱신한다. 접합이 작으면 확대해 다시 캡처한다. 현재 뷰 조작이 Layout이나 평행 투영에서 막히면 대상과 투영을 확인한 뒤 원근 모델 뷰를 사용한다. 저장된 뷰의 출력과 작업 뷰에 복원해 탐색하는 일을 구분한다. 단면 선이 겹쳐 부재를 특정하기 어려우면 해당 Detail을 활성화해 선택하거나 `drawing_08-resolve_plan_section_sources` tool로 3D 원본 객체를 직접 조회한다.
+- **캡처 가독성 검증**: 도구가 `status="executed"`를 반환해도 이미지가 읽힌다는 뜻은 아니다. 실제 픽셀에서 대상이 가려지지 않았는지, 과도하게 축소되지 않았는지, 빈 Detail이 아닌지 확인한다. 작업 중인 시점은 `capture_03-current_view` tool(`target_kind="scene"` 포함)로 다시 보고, Scene·Holon 다방향 비교는 `capture_02-inspection` tool(`scene_id`/`holon_ids`, `preset="iso_4"`)로 범위를 좁혀 본다. 필요하면 시점을 옮겨 격리한 뷰와 주변 맥락을 포함한 뷰를 함께 본다. 표시 모드는 `inspect_03-get_document_context` tool의 `display_modes[].description`을 확인해 프로젝트 입체·절단 모드(예: 입체용·절단용 전용 모드)를 고른다.
+- **객체와 모집단**: 대상 문서와 공간 범위를 먼저 확정하고 조회한다. 예시 좌표(특정 Z 높이 등)나 단일 메타데이터 필터만 보고 전수 확인을 끝내지 않는다. Scene 결과가 비면 Scene의 문서와 실제 부재 문서를 대조한다. 메타데이터 필터 결과가 0건이면 "부재 없음"으로 단정하지 말고 `policy="metadata"`에서 키·저장 위치·필터 레시피를 확인한 뒤 조건을 나눠 대조하거나 `scope="document"`·공간 범위·이름·형상으로 후보를 좁힌다. 뷰포트·형상 관찰과 대조해 상세 모델링이 아닌 객체에 구법·상세 메타데이터가 남아 있거나 누락된 경우 오류를 짚어 `model_02-update_metadata` tool로 정정하거나 보고한다.
 
 ## 검수
 
