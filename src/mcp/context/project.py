@@ -11,35 +11,44 @@ from almond_mcp.inspect.context_query import (
     observe,
     project_discovery_section,
 )
-from almond_mcp.plan.output import STEP_HANDOFF_FIELDS
+from almond_mcp.plan.output import PLAN_HANDOFF_FIELDS
 from almond_mcp.managed_paths import relative_path
 from almond_mcp.query_output import project_query
 from almond_mcp.tool_declarations import public_tool
 from almond_mcp.tool_response import error_payload
 
 
-CURRENT_WORK = "current_plan_loop_step"
+CURRENT_WORK = "current_working_plan"
 DEFAULT_OPTIONS = ("project", *DISCOVERY_SECTIONS, CURRENT_WORK)
 OPTIONS = (*DEFAULT_OPTIONS, "runtime")
 
 
 def _current_work(store, work, database, include_ids):
-    result = {"database": database, "plan": None, "step": None,
-              "produced_location": {key: work.get(key) or None for key in ("plan_artifact_dir", "artifact_dir")}}
+    result = {
+        "database": database,
+        "plan": None,
+        "produced_location": {key: work.get(key) or None for key in ("plan_artifact_dir", "artifact_dir")},
+    }
     if not work.get("plan_id"):
         return result
 
-    # Read the selected Loop once so the Plan and Step use the same snapshot.
-    plan = store.get_plan(work["plan_id"], loop_no=work["loop_no"])
+    plan = store.get_plan(work["plan_id"], version_no=work.get("version_no"))
     if plan is None:
-        raise ValueError("The selected Plan or Loop no longer exists; select current work again.")
-    step = next((item for item in plan["steps"] if item["step_id"] == work["step_id"]), None)
-    result.update(loop_no=plan["loop_no"], read_only=plan["read_only"],
-                  plan={"name": plan["title"], "id": plan["plan_id"], "goal": plan["goal"]})
-    if step is not None:
-        result["step"] = {"name": step["name"], "id": step["step_id"], "goal": step.get("goal") or "",
-                          **{key: step[key] for key in STEP_HANDOFF_FIELDS}}
-    return project_query(result, include_ids=include_ids)
+        raise ValueError("The selected Plan or version no longer exists; select current work again.")
+    result.update(
+        version_no=plan["version_no"],
+        read_only=plan["read_only"],
+        plan={
+            "name": plan["title"],
+            "id": plan["plan_id"],
+            "grounding": plan["grounding"],
+            "goal": plan["goal"],
+            "takeaways": plan["takeaways"],
+            "design_rationale": plan["design_rationale"],
+            "feedback": plan["feedback"],
+        },
+    )
+    return project_query(result, include_ids=include_ids, verbatim_fields=PLAN_HANDOFF_FIELDS)
 
 
 def _query_project_info(option, include_ids, files_limit, files_offset, *,

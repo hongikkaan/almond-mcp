@@ -10,7 +10,7 @@ from mcp.types import ImageContent, TextContent
 from PIL import Image as PillowImage
 from pydantic import StrictBool, StrictFloat, StrictInt
 
-from almond_mcp.capture import inspection_capture, manipulation, view_capture
+from almond_mcp.capture import inspection_capture, manipulation, named_view, view_capture
 from almond_mcp.capture.capture_artifacts import save_png
 from almond_mcp.managed_paths import bound_model_path
 from almond_mcp.standalone import needs_document
@@ -79,21 +79,47 @@ def _capture_result(response: dict, scale_percent: int, include_usage: bool,
 
 def register(mcp, context):
     @public_tool(mcp, "capture_02-inspection", standalone=needs_document, annotations={'readOnlyHint': False, 'destructiveHint': False})
-    def capture_rhino_inspection(views: list[dict], width: StrictInt = 640, height: StrictInt = 480,
-                                 columns: StrictInt | None = None, expected_model_path: str = "",
-                                 model_view_id: str = "", object_ids: list[str] | None = None) -> ToolResult:
+    def capture_rhino_inspection(
+        views: list[dict] | None = None,
+        width: StrictInt = 640,
+        height: StrictInt = 480,
+        columns: StrictInt | None = None,
+        expected_model_path: str = "",
+        model_view_id: str = "",
+        object_ids: list[str] | None = None,
+        scene_id: str = "",
+        holon_ids: list[str] | None = None,
+        group_ids: list[str] | None = None,
+        preset: Literal["iso_4"] | None = None,
+        display_mode: str = "",
+    ) -> ToolResult:
         try:
             path = bound_model_path(expected_model_path)
         except ValueError as exc:
             return _viewport_result(error_payload(str(exc), error_code="invalid_arguments"))
-        payload = {"views": views, "width": width, "height": height}
+        payload = {"width": width, "height": height}
+        if views is not None:
+            payload["views"] = views
         if columns is not None:
             payload["columns"] = columns
         if model_view_id != "":
             payload["model_view_id"] = model_view_id
         if object_ids is not None:
             payload["object_ids"] = object_ids
-        return inspection_capture.execute(context._send_and_receive, payload, path)
+        if scene_id != "":
+            payload["scene_id"] = scene_id
+        if holon_ids is not None:
+            payload["holon_ids"] = holon_ids
+        if group_ids is not None:
+            payload["group_ids"] = group_ids
+        if preset is not None:
+            payload["preset"] = preset
+        if display_mode != "":
+            payload["display_mode"] = display_mode
+        return inspection_capture.execute(
+            context._send_and_receive, payload, path,
+            retrieval_store=getattr(context, "retrieval_store", None),
+        )
 
     @public_tool(mcp, "capture_03-current_view", standalone=needs_document, annotations={'readOnlyHint': False, 'destructiveHint': False})
     def get_current_viewcapture(target_ids: list[str] | None = None, target_kind: str = "object",
@@ -102,9 +128,12 @@ def register(mcp, context):
                                 labels: StrictBool = False, depth: StrictInt = 1,
                                 width: StrictInt | None = None, height: StrictInt | None = None,
                                 expected_model_path: str = "") -> ToolResult:
-        result = view_capture.execute(context._send_and_receive, "get_current_viewcapture", target_kind=target_kind, target_ids=target_ids,
-                         isolate=isolate, scale_percent=scale_percent, include_usage=include_usage, display_mode=display_mode,
-                         labels=labels, depth=depth, width=width, height=height, expected_model_path=expected_model_path)
+        result = view_capture.execute(
+            context._send_and_receive, "get_current_viewcapture", target_kind=target_kind, target_ids=target_ids,
+            isolate=isolate, scale_percent=scale_percent, include_usage=include_usage, display_mode=display_mode,
+            labels=labels, depth=depth, width=width, height=height, expected_model_path=expected_model_path,
+            retrieval_store=getattr(context, "retrieval_store", None),
+        )
         return _capture_result(result, scale_percent, include_usage,
                                requested_size=(width, height) if width is not None and height is not None else None)
 
@@ -120,7 +149,7 @@ def register(mcp, context):
         return _capture_result(result, scale_percent, include_usage,
                                requested_size=(width, height) if width is not None and height is not None else None)
 
-    @public_tool(mcp, "capture_05-manipulate_view", standalone=needs_document, annotations={"readOnlyHint": False, "destructiveHint": False,
+    @public_tool(mcp, "view_01-manipulate", standalone=needs_document, annotations={"readOnlyHint": False, "destructiveHint": False,
                                                   "idempotentHint": False})
     def manipulate_view(
         operation: Literal["rotate", "zoom"],
@@ -134,5 +163,22 @@ def register(mcp, context):
         return manipulation.execute(
             context._send_and_receive, operation, mode=mode, yaw_deg=yaw_deg,
             pitch_deg=pitch_deg, factor=factor, expected_viewport_id=expected_viewport_id,
+            expected_model_path=expected_model_path,
+        )
+
+    @public_tool(mcp, "view_02-save_named_view", standalone=needs_document, annotations={"readOnlyHint": False, "destructiveHint": False})
+    def save_named_view(
+        name: str,
+        overwrite: StrictBool = True,
+        delete: StrictBool = False,
+        viewport_id: str = "",
+        expected_model_path: str = "",
+    ) -> ToolResult:
+        return named_view.execute(
+            context._send_and_receive,
+            name,
+            overwrite=overwrite,
+            delete=delete,
+            viewport_id=viewport_id,
             expected_model_path=expected_model_path,
         )

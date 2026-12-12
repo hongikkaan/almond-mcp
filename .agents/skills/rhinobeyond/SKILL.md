@@ -16,15 +16,20 @@ description: RhinoBeyond MCP로 대상 모델링 파일(.3dm)과 참조 자료�
 - **공간·구축과 Scene·Holon (`fundamental="space-and-assembly"` 필독)**: 공간을 이름·재료·거리로만 자르지 않고, 부재의 물질적 구성·접합(텍토닉)이 어떤 사용·행태를 성립시키는지 `space-and-assembly`와 함께 읽는다.
   - **Scene**: 설계를 발전(Develop)시키는 하나의 공간·프로그램·행태 단위다.
   - **Holon**(`ontological-holon`): 그 장면을 성립시키는 건축적 의미 단위다(`space-and-assembly`의 마루·계단참, 지붕·우수관처럼 실물 구성과 그것이 가능하게 하는 사용·역할의 묶음). 영속 Rhino Group GUID에 등록하며, 물리적으로 떨어져 있어도 같은 역할을 이루면 하나의 Holon으로 묶는다.
-  - **등록과 활용**: 하나의 Scene에는 **Holon**뿐 아니라 **일반 객체·일반 그룹**도 함께 등록할 수 있다. 특정 의미 단위에 집중할 때는 `scene_03-focus_holons` tool로 격리(isolate)·확대해 내부 구성을 살피고, 주변 맥락을 다시 열어 관계를 검토한다. 일반 Group·Holon·Scene 연결은 서로 별개의 등록이므로 각각 확인한다.
+  - **Scene과 Holon 위계**: `[Plan → Scene(설계 develop 단위·구현할 장면)] → [Holon(s) + objects(장면을 구성하는 의미·건축 요소)]`.
+  - **등록과 활용**: 하나의 Scene에는 **Holon**뿐 아니라 **일반 객체·일반 그룹**도 함께 등록할 수 있다. 특정 의미 단위에 집중할 때는 `scene_03-focus_holons` tool로 격리(isolate)·확대해 내부 구성을 살피고, `capture_02-inspection` tool(`scene_id`/`holon_ids`, `preset="iso_4"`)이나 `view_01-manipulate` tool로 시점을 돌려가며 주변 맥락과 관계를 검토한다. 일반 Group·Holon·Scene 연결은 서로 별개의 등록이므로 각각 확인한다.
 - **도면 읽기와 작도 (`fundamental="drawing-analysis"` 필독)**: 도면의 선과 기호는 단순 2D 그래픽이 아니라 공간의 연결·전이·빛·시선·행태와 사회적 맥락까지 담는 설계 언어다. 평·단·입면과 모델을 교차해 공간 관계를 읽고, 작도할 때도 그 공간 의도와 관계가 정확히 드러나게 표현한다. 실제 시트 구성·표현·재출력 절차는 `workflow="drawing"`을 따른다.
-- **메타데이터**: 레이어는 2D 작도 표현과 3D 재질 관리에만 쓰며 객체 분류에 쓰지 않는다. 객체 이름은 `Name`, 층·부재 분류·구법은 메타데이터(`policy="metadata"`에서 현재 키·저장 위치·값 형식 확인)로 기록·조회한다.
+- **중복은 역할로 판정**: 2D 도면과 3D 모델 모두 개별 요소와 집합이 하나의 의미·역할을 가지며, 중복은 형상·수치 일치가 아니라 같은 맥락에서의 역할 중복으로 판정한다.
+- **메타데이터**: 레이어는 2D 작도 표현과 3D 재질 관리에만 쓰며 객체 분류에 쓰지 않는다. 객체 이름은 `Name`, 층·부재 분류·구법은 메타데이터(`policy="metadata"`에서 현재 키·저장 위치·값 형식·필터 레시피 확인)로 기록·조회한다.
 
 ### Rhino 기본 구조
 
-- **ModelSpace vs PageSpace/Detail**: 3D 모델·2D 설계선·공용 그리드는 ModelSpace(또는 PlanSection 원본)에 두고, PageSpace(Layout)에는 제목·치수·주석·기호만 둔다. Detail은 Layout에서 ModelSpace를 비추는 창이다.
+- **도면 3층 경계 (ModelSpace vs 분석 오버레이 vs PageSpace)**:
+  - **공용 원본 (ModelSpace)**: 여러 시트·도면에 공통 적용되는 3D 모델, PlanSection 본체, 공용 그리드, 전체 적용 단면 위치선·문 여닫이 궤적.
+  - **고찰·분석 오버레이 (전용 레이어 또는 시트 전용)**: 공간 성격·영역 중첩·동선·비교 대안을 그래픽으로 드러내는 색 채움·파선·범례·강조 표시는 원본 모델 형상을 변형하지 않는 범위에서 적극 활용한다.
+  - **시트 전용 주석 (PageSpace)**: 해당 Layout에만 적용되는 제목·축척·핵심 요약 콜아웃·개별 치수·지시선. Detail은 Layout에서 ModelSpace를 비추는 창이다.
 - **Group vs Block**: Group은 함께 선택·편집하는 묶음, Block은 공유 정의(수정 시 모든 배치에 전파)다. 중첩 편집·변경 전파 범위·객체 ID 구분이 필요하면 `framework="about-rhino"`를 읽는다.
-- **Named View**: 같은 장면을 비교할 때는 기존 뷰를 되열고, 구도를 조정하면 중복 생성 대신 같은 이름으로 갱신한다. 다른 위치에서만 중요한 관계가 읽히면 새 뷰를 잡는다.
+- **Named View**: 같은 장면을 비교할 때는 기존 뷰를 되열고, `view_01-manipulate` tool로 구도를 조정한 뒤 중복 생성 대신 `view_02-save_named_view` tool로 같은 이름으로 갱신한다. 다른 위치에서만 중요한 관계가 읽히면 새 뷰를 잡는다.
 
 ### 도구 경계
 
@@ -32,21 +37,22 @@ description: RhinoBeyond MCP로 대상 모델링 파일(.3dm)과 참조 자료�
 | --- | --- |
 | Rhino 연결·문서 열기·닫기 | `connect_` |
 | 시트·Named View·표시 모드·객체·중첩 블록 조회 | `inspect_` |
-| 기존 시트·시점 캡처 및 뷰포트 조작 | `capture_` |
+| 기존 시트·시점·Scene/Holon 캡처 | `capture_` |
+| 카메라 회전·줌 조작 및 Named View 저장 | `view_` |
 | 프로젝트 정보·정책·가이드·장면·홀론 | `context_`, `scene_` |
 | 부재 형상·재질 변경 및 간섭 조사·해결 | `model_`, `intersect_` |
-| 평·단면 추출 및 작도 스타일·해치 | `drawing_` |
+| 평·단면 추출, Layout/Detail 관리, 소스 역추적, 작도 스타일·PDF 출력 | `drawing_` |
 | 구법·구조·피난·자산·다이어그램·GH | `research_`, `analysis_`, `asset_`, `diagram_`, `grasshopper_` |
 | 전용 도구 밖 Rhino 작업·문서 저장 | `script_` |
 | 과거 Plan·Goal 조회 또는 명시적 Plan 편집 전용 | `plan_` |
 
-위 표는 영역 구분만 담는다. 세부 도구명·파라미터·반환 형식은 추측하지 말고 현재 세션에 노출된 도구 설명·스키마를 확인해 호출한다.
+위 표는 영역 구분만 담는다. **전용 도구를 우선 사용하고, `policy="rhinocode"`/`"rhino_scripting"`은 전용 도구로 불가능함을 확인한 뒤 필요 시점에만 지연 로드한다.** 세부 도구명·파라미터·반환 형식은 추측하지 말고 현재 세션에 노출된 도구 설명·스키마를 확인해 호출한다.
 
 ## 반복 실패 방지 불변식
 
 - **모집단 먼저 확정**: 필터링·수정·전수 검수 전에 대상 층·구간·객체 전체를 먼저 잡는다. 예시 좌표·단일 메타데이터 필터의 0건 결과나 `intersect_`의 미판정 쌍(`unassessed_pairs`)을 "문제 없음·통과"로 판정하지 않는다.
 - **실제 픽셀과 모델로 검증**: `status="executed"`만으로 통과하지 않는다. 캡처와 출력 PDF를 직접 열어 가림·과도한 축소·빈 Detail을 확인한다. 단면 선이 겹치면 해당 Detail을 활성화하거나 모델 객체를 직접 선택·조회해 대상을 확정한다.
-- **주 에이전트 선판단**: 설계 해석과 제안은 주 에이전트가 먼저 세운다. 비평 서브에이전트에 초기 판단을 외주 주지 않는다.
+- **주 에이전트 선판단 및 지시 모순 점검**: 설계 해석과 제안은 주 에이전트가 먼저 세운다. 비평 서브에이전트에 초기 판단을 외주 주지 않는다. 사용자 지시가 현재 도면·모델 상태나 앞선 의도와 명백히 모순되면(예: 이미 세로인 시트에 세로 전환 지시, 명칭 일부 수정 지시를 전체 삭제로 대체) 바로 실행하지 말고 상태를 짚어 확인한다.
 - **저장과 실행 안전**: 보고·제출 전 `script_04-save_document` tool로 저장한다. 요청 없는 백업 사본을 만들지 않는다. Rhino 모달 대화상자나 명령 대기로 막히면 GUI/Computer Use로 우회하지 말고 원인을 보고하고 사용자 조치를 기다린다.
 
 ## 작업 흐름
@@ -54,7 +60,7 @@ description: RhinoBeyond MCP로 대상 모델링 파일(.3dm)과 참조 자료�
 ### 시작
 
 - 작업 문서와 참조 문서를 구분한다. beyond에서 작업 문서의 유효한 `connection_id`가 있으면 매 턴 그대로 재사용한다(`connect_01-list_up` tool 반복 호출 금지). 최초 연결·오류·문서 전환은 [문서 연결과 복구](references/connection.md)를 읽는다. RhinoTerminal에서는 현재 바인딩된 문서를 쓴다.
-- 설계 고찰·구축 모델링·도면 작도를 시작할 때 `inspect_03-get_document_context` tool로 `sections=["named_views","display_modes","layouts"]`를 조회해 기존 Named View, 관련 Layout, 적합한 Display Mode를 확인한다.
+- 설계 고찰·구축 모델링·도면 작도를 시작할 때 `inspect_03-get_document_context` tool로 `sections=["named_views","display_modes","layouts"]`를 조회해 기존 Named View, 관련 Layout·Detail(`details`·`page_annotation_counts`), 적합한 Display Mode를 확인한다.
 - 대상 `.3dm`의 현행 Layout·모델과 최신 피드백·참조 자료를 대조한다. 프로젝트 자료는 `context_04-get_project_info` tool에서 필요한 항목만 고른다. 지난 결정 경위가 필요하면 관련 세션이나 Plan 기록을 조회한다.
 
 ### 요청별 분기
@@ -67,12 +73,12 @@ description: RhinoBeyond MCP로 대상 모델링 파일(.3dm)과 참조 자료�
 
 Scene 설계는 **고찰 → 합의 → 구축 → 도면·Named View 검토 ↔ [설계 비평과 재검수](references/execution.md#설계-비평과-재검수) → PDF 제출** 흐름으로 현재 세션에서 이어간다. 비평이나 검수에서 방향·구축 문제가 드러나면 같은 루프에서 다시 고찰·수정·재검토한다.
 
-- `plan_03-execute_looping` tool과 Step 강제 절차는 설계 작업에 사용하지 않는다. `plan_` 도구는 과거 Goal·결정 조회나 사용자가 Plan 작성·수정을 명시 요청한 경우에만 쓴다(`framework="defining-goal"`). Plan 완료는 해당 Plan에 대한 익환의 완료 승인 뒤에만 처리한다.
+- Plan은 **Phase → Plan → Version (`v01`, `v02`, ...)** 2단 구조를 따른다(Step·Loop 절차 없음). 작업 중인 Plan의 산출물 폴더(`vNN`)를 연결하려면 `plan_03-set_working` tool을 사용하고, 현황(`grounding`)·설계 방향(`goal`)·인계(`takeaways`, `design_rationale`, `input_refs`, `output_refs`)는 `plan_12-update` tool로 Plan 버전에 직접 기록한다(`framework="defining-goal"`). Plan 완료는 해당 Plan에 대한 익환의 완료 승인 뒤에만 처리한다.
 - 한 항목이 사용자 확인을 기다리더라도 의존하지 않는 독립 작업은 멈추지 않고 이어간다. 세션이 이미 진전된 상태에서 오래된 Plan Goal로 되돌아가지 않는다.
 
 ### 결과 제출과 보고
 
-- **도면 제출**: 모델과 Layout을 맞춰 `script_04-save_document` tool로 저장한다. 불필요하거나 outdated 된 Layout을 정리한 뒤 **현재 문서의 Layout 전체**를 Rhino 기본 인쇄로 PDF 한 개에 묶어 제출한다(파일명에 제출 회차 표기). 출력 검증은 [도면 출력과 마무리](references/execution.md#도면-출력과-마무리)를 따른다.
+- **도면 제출**: 모델과 Layout을 맞춰 `script_04-save_document` tool로 저장한다. 불필요하거나 outdated 된 Layout을 정리한 뒤 **현재 문서의 Layout 전체**를 `drawing_07-export_layouts_pdf` tool로 PDF 한 개에 묶어 제출한다(파일명에 제출 회차 표기). 출력 검증은 [도면 출력과 마무리](references/execution.md#도면-출력과-마무리)를 따른다.
 - **보고 작성**: `workflow="feedback_reporting"`을 읽고, 대상 모델·시트명·변경 근거·미결 사항을 빠짐없이 적는다.
 - **채널 분기**: 사용자가 해당 보고에 지정한 Slack 채널·수신자 또는 기승인 스레드에만 `slack-report` 스킬로 보내고 같은 스레드의 답을 기다린다. 단순 스킬 로드는 발송 승인이 아니다. 대기 도구가 없으면 보고 시 알리고, Slack 지정이 없으면 현재 대화에 직접 보고한다.
 - **설계 완료**: 익환의 확인 뒤에 처리한다. 승인본의 형상·Scene·Named View·출력이 달라지는 정리는 먼저 확인받는다. 임시 객체·표시 상태를 정리하고 파일이 바뀌면 저장한다.

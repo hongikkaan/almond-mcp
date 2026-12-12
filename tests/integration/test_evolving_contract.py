@@ -71,59 +71,51 @@ async def _place(call, native_log):
 
 
 async def _plan(call):
+    grounding = "Entrance vestibule wall meets east corridor."
     goal = "Review the entrance"
     file_name = "disposable.3dm"
     await call("context_05-upsert_project_file", file_name=file_name)
     result = await call("plan_02-create", request={
-        "target": "plan", "title": "Entrance", "goal": goal, "file_name": [file_name], "scope": "spatial_development",
+        "target": "plan", "title": "Entrance", "grounding": grounding, "goal": goal, "file_name": [file_name],
     })
     assert "plan" in result, result
     plan = {"plan_id": result["plan"]["plan_id"]}
-    first_loop = await call("plan_03-execute_looping", **plan)
-    current = {**plan, "loop_no": first_loop["loop_no"]}
-    steps = [{**current, "step_id": item["step_id"]} for item in first_loop["steps"][:3]]
-    assert first_loop["current_step"]["step_id"] == steps[0]["step_id"]
-    blocked = await call("plan_12-update", request={"target": "step", **steps[1], "status": "running"})
-    assert blocked["error_code"] == "step_predecessor_incomplete"
-    observed = await call("context_04-get_project_info", option=["current_plan_loop_step"], include_ids=True)
-    assert observed["current_plan_loop_step"]["step"]["id"] == steps[0]["step_id"]
-    before = await call("plan_05-get", request={"target": "step", **steps[1]})
-    assert before["revision"] == first_loop["revision"] and before["status"] == "pending"
+    v1 = await call("plan_03-set_working", **plan)
+    assert v1["working"] is True and v1["version_no"] == 1
+    assert v1["artifact_dir"].endswith("/v01") or v1["artifact_dir"].endswith("\\v01")
+    observed = await call("context_04-get_project_info", option=["current_working_plan"], include_ids=True)
+    assert observed["current_working_plan"]["plan"]["id"] == plan["plan_id"]
+    assert observed["current_working_plan"]["version_no"] == 1
+    before = await call("plan_05-get", request={"target": "plan", **plan, "include_details": True})
+    assert before["revision"] == v1["revision"] and before["plan"]["grounding"] == grounding and before["plan"]["goal"] == goal
 
     notes = {"takeaways": "  볼트 M16\n ", "design_rationale": "Existing wall.\n\tKeep."}
-    await call("plan_12-update", request={"target": "step", **steps[0], **notes})
-    advanced = await call("plan_11-next_step")
-    assert notes.items() <= advanced["completed_step"].items()
-    assert advanced["current_step"]["step_id"] == steps[1]["step_id"]
-    stale = await call("plan_12-update", request={"target": "step", **steps[1], "status": "running",
+    updated = await call("plan_12-update", request={"target": "plan", **plan, **notes, "expected_revision": before["revision"]})
+    assert updated["status"] == "updated" and updated["plan"]["revision"] == before["revision"] + 1
+    stale = await call("plan_12-update", request={"target": "plan", **plan, "status": "completed",
                                                   "expected_revision": before["revision"]})
     assert stale["status"] == "error"
-    still_blocked = await call("plan_12-update", request={"target": "step", **steps[2], "status": "running"})
-    assert steps[1]["step_id"] in still_blocked["message"]
 
     feedback = "Correct the entrance labels"
-    for _ in first_loop["steps"][1:]:
-        advanced = await call("plan_11-next_step")
-    assert advanced["loop_finished"]
-    next_loop = await call("plan_03-execute_looping", **plan, feedback=feedback)
-    assert next_loop["goal"] == goal and next_loop["feedback"] == feedback
-    old = await call("plan_05-get", request={"target": "step", **steps[0], "include_details": True})
-    assert old["read_only"] and all(old["step"][key] == value for key, value in notes.items())
-    blocked = await call("plan_12-update", request={"target": "step", **steps[1], "loop_no": next_loop["loop_no"],
-                                                   "status": "running"})
-    assert blocked["error_code"] == "step_predecessor_incomplete"
+    v2 = await call("plan_03-set_working", **plan, mode="new_version", feedback=feedback)
+    assert v2["version_no"] == 2 and v2["goal"] == goal and v2["feedback"] == feedback
+    old = await call("plan_05-get", request={"target": "plan", **plan, "version_no": 1, "include_details": True})
+    assert old["read_only"] is True
+    assert all(old["plan"][key] == value for key, value in notes.items())
 
-    # The client records an agreed change before asking the server for another Loop.
+    # The client records an agreed change on the current version before opening v3.
     updated_goal = "Review accessible approaches to both entrances"
     changed = await call("plan_12-update", request={"target": "plan", **plan, "goal": updated_goal})
     assert changed["status"] == "updated"
-    for _ in next_loop["steps"]:
-        await call("plan_11-next_step")
-    revised = await call("plan_03-execute_looping", **plan, feedback="Include the east entrance")
-    assert revised["goal"] == updated_goal and revised["loop_no"] == next_loop["loop_no"] + 1
-    assert revised["plan_artifact_dir"] == next_loop["plan_artifact_dir"]
+    v3 = await call("plan_03-set_working", **plan, mode="new_version", feedback="Include the east entrance")
+    assert v3["goal"] == updated_goal and v3["version_no"] == 3
+    assert v3["plan_artifact_dir"] == v2["plan_artifact_dir"]
     saved = await call("plan_05-get", request={"target": "plan", **plan})
     assert saved["file_name"] == [file_name]
+    versions = await call("plan_08-list", request={"target": "version", **plan})
+    assert [item["version_no"] for item in versions["versions"]] == [1, 2, 3]
+    revisions = await call("plan_07-list_revisions", **plan)
+    assert len(revisions["revisions"]) >= 1
 
 
 @pytest.mark.parametrize("route", ["terminal", "beyond_asset_fixture"])

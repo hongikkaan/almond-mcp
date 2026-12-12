@@ -1,6 +1,6 @@
 # 현행 툴 선언
 
-이 문서는 공개 도구의 단일 원본이다. beyond는 도구 72개, RhinoTerminal은 연결 관리 도구 5개를 제외한 67개를 제공한다. RhinoTerminal은 현재 문서에 연결되어 있어 `connection_id`를 받지 않는다. 실제 두 경로의 스키마는 [런타임 선언 스냅샷](tests/integration/tool_catalogs.md)에서 확인한다. [원본 편집·생성 절차](tests/README.md#공개-선언-편집과-생성)를 따른다.
+이 문서는 공개 도구의 단일 원본이다. beyond는 도구 77개, RhinoTerminal은 연결 관리 도구 5개를 제외한 72개를 제공한다. RhinoTerminal은 현재 문서에 연결되어 있어 `connection_id`를 받지 않는다. 실제 두 경로의 스키마는 [런타임 선언 스냅샷](tests/integration/tool_catalogs.md)에서 확인한다. [원본 편집·생성 절차](tests/README.md#공개-선언-편집과-생성)를 따른다.
 
 `connection_id`는 `connect_02-session` 또는 `connect_03-start_session`에서 받는다. 이 인자를 받는 도구에는 다음 공통 입력 제약이 적용된다.
 
@@ -172,10 +172,10 @@ declare const tools: {
 
 ### context_04-get_project_info
 
-연결한 문서와 프로젝트를 조회한다. 조회 옵션(`option`)은 `project`, `document`, `layer_tree`, `named_views`, `layouts`, `current_plan_loop_step`, `runtime`까지 7개가 있다.
+연결한 문서와 프로젝트를 조회한다. 조회 옵션(`option`)은 `project`, `document`, `layer_tree`, `named_views`, `layouts`, `current_working_plan`, `runtime`까지 7개가 있다.
 
 ```ts
-type ProjectOption = "project" | "document" | "layer_tree" | "named_views" | "layouts" | "current_plan_loop_step" | "runtime";
+type ProjectOption = "project" | "document" | "layer_tree" | "named_views" | "layouts" | "current_working_plan" | "runtime";
 type ViewRef = { name: string; id?: string };
 
 declare const tools: {
@@ -183,7 +183,7 @@ declare const tools: {
     connection_id: string;
     // 세션 시작 시, `document`조회를 강력히 권한다.
     option?: ProjectOption[] | null;
-    // Plan·Step ID, 문서 실행 번호와 RhinoCode pipe ID도 조회한다.
+    // Plan ID, 문서 실행 번호와 RhinoCode pipe ID도 조회한다.
     include_ids?: boolean;
     // 등록 파일만 페이지로 읽는다. 기본 50개, 범위 1~500. offset에 읽은 개수를 더해 total까지 조회한다.
     files_limit?: Integer;
@@ -216,18 +216,24 @@ declare const tools: {
     named_views?: ViewRef[] | null;
     // Named View와 같은 ID 규칙을 적용한다.
     layouts?: ViewRef[] | null;
-    // 현재 선택된 Plan·Loop·Step과 산출물 저장 경로를 함께 반환한다. Plan·Step ID는 include_ids=true일 때 제공한다.
-    current_plan_loop_step?: {
+    // 현재 작업 중인 Plan·버전과 산출물 저장 경로를 함께 반환한다. Plan ID는 include_ids=true일 때 제공한다.
+    current_working_plan?: {
       database: string;
       // 선택된 Plan이 없으면 null이다.
-      plan: { name: string; id?: string; goal: string } | null;
-      // 선택된 Step이 없으면 null이다. 저장된 목표가 없으면 goal은 빈 문자열이다.
-      step: { name: string; id?: string; goal: string; takeaways: string; design_rationale: string } | null;
-      loop_no?: Integer;
+      plan: {
+        name: string;
+        id?: string;
+        grounding: string;
+        goal: string;
+        takeaways: string;
+        design_rationale: string;
+        feedback: string;
+      } | null;
+      version_no?: Integer;
       read_only?: boolean;
       produced_location: {
         plan_artifact_dir: string | null;  // Plan 전체 폴더
-        artifact_dir: string | null;       // 선택된 작업의 산출물 폴더
+        artifact_dir: string | null;       // 선택된 버전의 산출물 폴더
       };
     };
     runtime?: {
@@ -280,11 +286,10 @@ declare const tools: {
 
 ### plan_02-create
 
-Phase 또는 Plan을 만든다. Plan은 scope에 맞는 Step과 회차 0에서 시작한다.
+Phase 또는 Plan을 만든다. Plan은 버전 1(`version_no=1`, `revision=1`, `status="pending"`)에서 시작한다.
 
 ```ts
 type PlanningStatus = "pending" | "running" | "paused" | "completed" | "failed" | "blocked";
-type PlanningStep = { step_id: string; name: string; step_type: string; status: PlanningStatus };
 
 declare const tools: {
   mcp__rhino__plan_02_create(args: {
@@ -302,10 +307,12 @@ declare const tools: {
       status?: PlanningStatus;
     } | {
       target: "plan";
+      // 생략하면 goal 또는 grounding 첫 줄에서 생성. 공백만 있는 제목은 거부.
+      title?: string | null;
+      // 현재 대상 공간·장면·도면의 현황과 출발 기준 서술.
+      grounding?: string;
       // 이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 회차 질문은 별도로 둔다.
-      goal: string;
-      // 공백만 있는 제목은 거부.
-      title: string;
+      goal?: string;
       // 하위 Plan의 존재를 검사하거나 상대 Plan을 자동 수정하지 않음.
       child_plan?: string[] | null;
       // 결과나 결정에 의존하는 관련 Plan. 같은 종류의 ID 형식만 검사. 대상 존재·순환·작업 순서는 확인하거나 강제하지 않음.
@@ -319,8 +326,6 @@ declare const tools: {
       // 작업 순서상 직전 Plan. Plan ID 형식만 검사. 참조 대상의 존재는 확인하지 않음.
       previous_id?: string | null;
       scene_ids?: string[] | null;
-      // Step 템플릿. 기본 제공 키는 `spatial_development`, `drawing_development`, `semantic_exploration`, `plan_editing`, `model_revision`, `inspection`, `structure`, `construction_detail`, `drawing`, `component`, `house`, `interior`. 등록된 사용자 템플릿도 사용 가능. · 기본값 "house"
-      scope?: string;
     };
   }): Promise<CallToolResult<{
     error_code?: string;
@@ -329,75 +334,62 @@ declare const tools: {
       phase_id?: string;
     };
     plan?: {
-      loop_no?: Integer;
       plan_id?: string;
-      // 수정 시 `loop_no`와 함께 `expected_revision`으로 사용 가능.
+      // 수정 시 `expected_revision`으로 사용 가능.
       revision?: Integer;
+      version_no?: Integer;
     };
     status?: string;
   }>>;
 };
 ```
 
-### plan_03-execute_looping
+### plan_03-set_working
 
-새 회차의 첫 Step 또는 `resume=true`인 최신 회차의 첫 미완료 Step을 시작하고 산출물 경로를 반환한다. 연결에 활성 Plan이 있으면 해당 `plan_id`를 안내하고 변경하지 않는다. 직전 회차의 미완료 기록은 새 회차를 막지 않는다. 필요한 지침은 context_01-get_policy tool에서 고른다.
-
-저장된 시작 선택이 현재 회차·판본 또는 실행 Step과 맞지 않으면 `stale_loop`로 거절하며 선택을 쓰거나 새 회차를 시작하지 않는다. 이전 경로는 plan_05-get tool에 `loop_no`와 `include_details=true`를 지정해 조회한다. 최신 기록을 확인하고 Rhino 변경·Temp 정리의 미확정 상태를 해결한 뒤, 남은 작업이 있을 때만 새 연결에서 `resume=true`로 명시적으로 재개한다.
+현재 연결에서 작업할 Plan과 버전을 선택하고 `<plan_dir>/vNN` 산출물 폴더를 생성·바인딩한다. `mode="continue"`(기본값)는 현재 버전을 이어서 작업하며 `feedback`이 있으면 기록을 갱신한다. `mode="new_version"`은 다음 버전(`v02`, `v03`, ...)을 생성하고 `grounding`·`goal`을 이어받는다. `cleanup_temp=true`이면 선택 저장 후 Rhino의 `temp` 하위 레이어·객체를 정리한다.
 
 ```ts
-type LoopStep = PlanningStep & {
-  kind?: string;
-  loop_no?: Integer; position?: Integer;
-  depends_on?: string[]; input_refs?: string[]; output_refs?: string[];
-  design_rationale?: string; takeaways?: string;
-};
-
 declare const tools: {
-  mcp__rhino__plan_03_execute_looping(args: {
+  mcp__rhino__plan_03_set_working(args: {
     connection_id: string;
     // plan_02-create tool 또는 plan_08-list tool에서 얻은 ID.
     plan_id: string;
-    // 최초 산출물 폴더명. 생략하면 목표에서 정하고 `YYMMDD_` 접두사를 붙임. 기존 폴더는 재사용.
-    artifact_name?: string;
-    // 재개 시 생략하거나 비우면 이전 피드백 유지.
+    // `continue`는 현재 버전 유지, `new_version`은 새 버전 생성. · 기본값 "continue"
+    mode?: "continue" | "new_version";
+    // 현재 또는 새 버전에 기록할 피드백.
     feedback?: string;
-    // `true`면 최신 회차 재개, `false`면 새 회차 시작.
-    resume?: boolean;
+    // `true`면 Rhino 문서의 Temp 하위 레이어·객체를 함께 정리. · 기본값 false
+    cleanup_temp?: boolean;
+    // 최초 산출물 폴더명. 생략하면 제목·목표에서 정하고 `YYMMDD_` 접두사를 붙임. 기존 폴더는 재사용.
+    artifact_name?: string;
   }): Promise<CallToolResult<{
     artifact_dir?: string | null;
+    changed?: boolean;
+    cleanup_state?: "not_started" | "rolled_back" | "unknown";
     error_code?: string;
     feedback?: string;
     goal?: string;
-    loop_no?: Integer;
+    grounding?: string;
     message?: string;
-    // 이미 선택·시작한 Step. 완료 회차를 재개하면 null.
-    next_step_id?: string | null;
-    current_step?: LoopStep | null;
-    step_id?: string;
     next_step_guide?: string;
     plan_artifact_dir?: string;
     plan_id?: string;
-    // 회차를 시작해도 Plan 상태는 유지.
     plan_status?: PlanningStatus;
-    // 첫 회차에는 실행 전 0번 기록을 포함할 수 있음.
-    previous_loop?: {
-      loop_no?: Integer;
-      steps?: LoopStep[];
-    } | null;
+    requires_reconciliation?: boolean;
     revision?: Integer;
     status?: string;
-    steps?: LoopStep[];
     title?: string;
+    version_no?: Integer;
+    working?: boolean;
   }>>;
 };
 ```
 
 ### plan_05-get
 
-Phase·Plan·Step 작업 기록 조회. `include_details=true`로 상세를 포함. 다음 작업에 필요한 파일은 반환된 프로젝트 상대경로로 열어 확인.
+Phase 또는 Plan 작업 기록 조회. `include_details=true`로 상세를 포함. 다음 작업에 필요한 파일은 반환된 프로젝트 상대경로로 열어 확인.
 
-Plan·Step 조회에 `revision`을 지정하면 현재 번호여도 읽기 전용 스냅샷 반환.
+Plan 조회에 `revision`을 지정하면 현재 번호여도 읽기 전용 스냅샷 반환. 과거 `version_no`를 지정해도 `read_only=true`를 반환.
 
 ```ts
 declare const tools: {
@@ -411,29 +403,16 @@ declare const tools: {
       target: "plan";
       plan_id: string;
       include_details?: boolean;
-      // 0 이상. 생략·`null`은 최신 회차, 0은 실행 전 기록.
-      loop_no?: Integer | null;
-      // 생략·`null`은 선택한 회차의 최신 상태.
+      // 1 이상. 생략·`null`은 선택한 버전의 최신 상태.
       revision?: Integer | null;
-    } | {
-      target: "step";
-      plan_id: string;
-      // 같은 요청의 `plan_id`에 속한 Step만 조회 가능.
-      step_id: string;
-      include_details?: boolean;
-      // 0 이상. 생략·`null`은 최신 회차, 0은 실행 전 기록.
-      loop_no?: Integer | null;
-      // 생략·`null`은 선택한 회차의 최신 상태.
-      revision?: Integer | null;
+      // 1 이상. 생략·`null`은 최신 버전.
+      version_no?: Integer | null;
     };
   }): Promise<CallToolResult<{
     error_code?: string;
-    // Plan의 순서 있는 프로젝트 파일명. 기록에 없는 과거 리비전에서는 생략.
+    // Plan의 순서 있는 프로젝트 파일명.
     file_name?: string[];
     phase_id?: string;
-    step_id?: string;
-    // 0은 회차 시작 전 기록.
-    loop_no?: Integer;
     message?: string;
     name?: string;
     phase?: {
@@ -445,53 +424,49 @@ declare const tools: {
       previous_id?: string | null;
     };
     plan?: {
-      // 회차별 산출물 폴더를 담는 Plan 루트.
+      // 이 버전의 산출물 폴더(`<plan_dir>/vNN`). 선택 전이면 빈 문자열.
       artifact_dir?: string;
       artifact_refs?: string[];
       child_plan?: string[];
       // 한국 시간 `YYYY-MM-DD-HH:MM`.
       created_at?: string;
       depends_on?: string[];
+      design_rationale?: string;
       feedback?: string;
       goal?: string;
+      grounding?: string;
       holon_ids?: string[];
-      loop_artifact_dir?: string;
+      input_refs?: string[];
+      output_refs?: string[];
       parent_plan?: string[];
       phase?: {
         name?: string;
         phase_id?: string;
       } | null;
+      // 버전별 폴더를 담는 Plan 루트(`<plan_dir>`).
+      plan_artifact_dir?: string;
       previous_id?: string | null;
       scene_ids?: string[];
-      // Step 템플릿 키.
-      scope?: string;
-      steps?: PlanningStep[];
+      takeaways?: string;
       // 한국 시간 `YYYY-MM-DD-HH:MM`.
       updated_at?: string;
     };
     plan_id?: string;
-    // 과거 회차 또는 명시적으로 지정한 리비전이면 `true`. 수정 전 최신 기록 재조회.
+    // 과거 버전 또는 명시적으로 지정한 리비전이면 `true`. 수정 전 최신 기록 재조회.
     read_only?: boolean;
     revision?: Integer;
     status?: PlanningStatus | "error";
-    step?: {
-      design_rationale?: string;
-      input_refs?: string[];
-      output_refs?: string[];
-      step_type?: string;
-      // 다음 작업에 넘길 주요 발견과 교훈.
-      takeaways?: string;
-    };
-    type?: "phase" | "plan" | "step";
+    type?: "phase" | "plan";
+    version_no?: Integer;
   }>>;
 };
 ```
 
 ### plan_07-list_revisions
 
-Plan 리비전 목록을 최신 회차·리비전 순으로 조회. Step 필터는 해당 Step의 직접 변경만 포함. `offset` 미지원.
+Plan 리비전 목록을 최신 버전·리비전 순으로 조회. `offset` 미지원.
 
-과거 기록은 plan_05-get tool에 같은 `loop_no`와 `revision`을 넣어 조회.
+과거 기록은 plan_05-get tool에 같은 `version_no`와 `revision`을 넣어 조회.
 
 ```ts
 declare const tools: {
@@ -503,23 +478,20 @@ declare const tools: {
     field_groups?: string[] | null;
     // 1~500. · 기본값 50
     limit?: Integer;
-    // 생략·`null`은 모든 회차, 0은 실행 전 기록.
-    loop_no?: Integer | null;
-    // 생략하거나 비우면 Step으로 필터링하지 않음.
-    step_id?: string;
+    // 1 이상. 생략·`null`은 모든 버전.
+    version_no?: Integer | null;
   }): Promise<CallToolResult<{
     error_code?: string;
     limit?: Integer;
     message?: string;
-    // 행의 `loop_no`·`revision`과 함께 plan_05-get tool의 `request`에 사용.
+    // 행의 `version_no`·`revision`과 함께 plan_05-get tool의 `request`에 사용.
     plan_id?: string;
     revisions?: Array<{
       // `audit` 또는 `all` 그룹에서 반환.
       created_at?: string;
-      loop_no?: Integer;
       operation?: string;
       revision?: Integer;
-      step_id?: string | null;
+      version_no?: Integer;
     }>;
     status?: string;
     total?: Integer;
@@ -530,7 +502,7 @@ declare const tools: {
 
 ### plan_08-list
 
-Phase·Plan 목록 또는 한 Plan의 순서 있는 Step 목록 조회. `offset` 미지원. Step 목록과 리비전 정보는 같은 스냅샷을 기준으로 반환.
+Phase·Plan 목록 또는 한 Plan의 버전 목록 조회. `offset` 미지원.
 
 ```ts
 declare const tools: {
@@ -553,19 +525,14 @@ declare const tools: {
       // 생략하거나 비우면 상태 필터를 적용하지 않음.
       status?: "" | PlanningStatus;
     } | {
-      target: "step";
+      target: "version";
       plan_id: string;
-      // 1~500. 정의된 순서의 앞부분을 반환. · 값 1~500 · 기본값 50
+      // 1~500. 버전 번호 오름차순 반환. · 값 1~500 · 기본값 50
       limit?: Integer;
-      // 0 이상. 생략·`null`은 최신 회차, 0은 실행 전 기록.
-      loop_no?: Integer | null;
-      // 생략·`null`은 선택한 회차의 최신 상태. 지정하면 읽기 전용 스냅샷.
-      revision?: Integer | null;
     };
   }): Promise<CallToolResult<{
     error_code?: string;
     limit?: Integer;
-    loop_no?: Integer;
     message?: string;
     phases?: Array<{
       depends_on?: string[];
@@ -584,21 +551,25 @@ declare const tools: {
     plans?: Array<{
       // Plan의 순서 있는 프로젝트 파일명.
       file_name?: string[];
-      loop_no?: Integer;
       plan_id?: string;
       revision?: Integer;
-      // Step 템플릿 키.
-      scope?: string;
       status?: string;
       title?: string;
+      version_no?: Integer;
     }>;
-    // 과거 회차 또는 명시적으로 지정한 리비전이면 `true`.
-    read_only?: boolean;
-    revision?: Integer;
     status?: string;
-    steps?: PlanningStep[];
     total?: Integer;
     truncated?: boolean;
+    version_no?: Integer;
+    versions?: Array<{
+      artifact_dir?: string;
+      created_at?: string;
+      feedback?: string;
+      revision?: Integer;
+      status?: string;
+      updated_at?: string;
+      version_no?: Integer;
+    }>;
   }>>;
 };
 ```
@@ -613,7 +584,7 @@ declare const tools: {
 
 ### plan_09-rename_artifact_folder
 
-첫 Loop 전에 이미 산출물 폴더를 소유한 Plan의 폴더명을 바꾼다. 새 Plan은 첫 plan_03-execute_looping tool에서 `artifact_name`으로 이름을 정한다.
+버전 1에서 산출물 폴더를 소유한 Plan의 루트 폴더명을 바꾼다. 새 버전을 만든 뒤에는 이전 버전 경로 보존을 위해 이름을 바꿀 수 없다. 새 Plan은 첫 plan_03-set_working tool에서 `artifact_name`으로 이름을 정한다.
 
 ```ts
 declare const tools: {
@@ -634,55 +605,15 @@ declare const tools: {
 };
 ```
 
-### plan_11-next_step
-
-현재 Step을 완료하고 Temp 정리 확인 후 다음 Step을 시작한다. 앞에 미완료 Step이 있으면 변경 없이 거절하고, 모든 Step이 완료되어야 회차를 닫고 `artifact_dir`을 반환한다. 실제 결과를 한 번 보고하고 멈춘다. 도면이 있으면 반환 경로를 사용한다. Plan은 사용자 확인 후 plan_12-update tool로 별도 완료한다. 결과가 불명확하면 재호출하지 말고 context_04-get_project_info tool 및 plan_05-get tool로 확인한다.
-
-같은 연결에서 이미 전환 중이면 겹친 호출은 `step_transition_in_progress`로 거절하며 아무것도 바꾸지 않는다. 첫 요청의 결과를 기다린다.
-
-`step_temp_cleanup_failed`이면 Step 완료는 저장됐으나 Temp 정리가 확인되지 않아 전환을 멈춘 상태다. 요청을 반복하거나 바로 다른 연결로 넘어가지 않는다. 같은 연결에서 Rhino의 Temp와 Plan·Step을 확인하고 정리 문제를 해결한다. 남은 Step이 있을 때만 해결 후 새 연결에서 plan_03-execute_looping tool에 `resume=true`를 명시한다.
-
-`step_selection_unconfirmed`(`cleanup_state=confirmed`)이면 Step 완료와 Temp 정리는 확인됐으나 선택 전환은 확인되지 않았다. Temp 정리를 반복하지 않는다. 선택이 복구되지 않으면 모델과 Plan 기록을 확인한 뒤 해당 회차가 최신이고 미완료 Step이 남은 경우에만 새 연결에서 `resume=true`로 이어간다. 모두 완료됐다면 새 회차를 시작하지 말고 plan_05-get tool의 Plan 상세에 `loop_no`를 지정해 `plan.loop_artifact_dir`을 확인한다.
-
-```ts
-declare const tools: {
-  mcp__rhino__plan_11_next_step(args: { connection_id: string }): Promise<CallToolResult<{
-    artifact_dir?: string | null;
-    cleanup_state?: string;
-    completed_step?: LoopStep;
-    current_step?: LoopStep | null;
-    error_code?: string;
-    loop_finished?: boolean;
-    loop_no?: Integer;
-    message?: string;
-    next_step_guide?: string;
-    changed?: boolean;
-    issues?: unknown[];
-    plan?: Record<string, unknown>;
-    step?: Record<string, unknown>;
-    plan_artifact_dir?: string;
-    plan_id?: string;
-    requires_reconciliation?: boolean;
-    revision?: Integer;
-    status?: string;
-    step_id?: string;
-  }>>;
-};
-```
-
 ### plan_12-update
 
-Phase·Plan 작업 정보 또는 Step 상태·입출력 참조·판단 기록 수정. Plan·Step은 현재 회차만 수정 가능.
+Phase 또는 Plan의 현재 버전 작업 정보·상태·입출력 참조·판단 기록을 수정한다.
 
-현재 연결의 활성 Plan·Loop·Step을 `completed`로 바꾸려 하면 `active_step_requires_next_step`으로 거절한다. 함께 보낸 필드와 Rhino Temp는 바꾸지 않는다. 활성 Step의 기록은 `status`를 빼고 수정하고, 완료·전환에는 plan_11-next_step tool을 쓴다.
+`depends_on`은 `add`/`remove` 패치. `input_refs`, `output_refs`, `artifact_refs` 및 나머지 대상·상하위 관계 배열은 전체 교체. 생략·`null`은 기존 값 유지, 교체 배열의 `[]`는 전체 삭제.
 
-첫 Step을 제외하면 같은 Plan·최신 Loop의 직전 Step이 `completed`여야 이 Step을 `running` 또는 `completed`로 지정할 수 있다.
+응답 `status`는 모두 반영해 값이 바뀌면 `updated`, 바뀐 값이 없으면 `no_change`, 변경과 건너뛴 항목이 함께 있으면 `partial_success`. 이미 추가된 값, 없어서 지울 수 없는 값, 중복·잘못된 값과 두 목록에 동시에 넣은 값은 issues에서 확인.
 
-`depends_on`은 `add`/`remove` 패치. Step의 `input_refs`, `output_refs` 및 나머지 대상·산출물·상하위 관계 배열은 전체 교체. 생략·`null`은 기존 값 유지, 교체 배열의 `[]`는 전체 삭제.
-
-응답 `status`는 모두 반영해 값이 바뀌면 `updated`, 바뀐 값이 없으면 `no_change`, 변경과 건너뛴 항목이 함께 있으면 `partial_success`. 이미 추가된 값, 없어서 지울 수 없는 값, 중복·잘못된 값과 두 목록에 동시에 넣은 값은 issues에서 확인. Step을 `completed`로 지정하면 함께 전달한 필드와 한 번에 저장.
-
-Plan 완료는 사용자 확인 후 지정. 최종 관리 출력은 모든 Step을 완료하고 정상 종료한 최신 회차의 기존 폴더에, 같은 연결에서만 가능하다. 이미 완료된 Plan의 새 회차는 정상 종료한 같은 연결에서 `target="plan"`, `status="completed"`, 해당 `loop_no`를 지정해 다른 수정과 별도로 승인한다. 이 승인은 `no_change`를 유지하며 첫 유효 승인에만 출력 안내를 반환한다. 종료가 미확정이거나 연결이 바뀌면 plan_05-get tool로 기존 파일 위치만 확인한다.
+Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
 
 ```ts
 type StringListPatch = { add?: string[]; remove?: string[] };
@@ -712,15 +643,23 @@ declare const tools: {
       child_plan?: string[] | null;
       // 결과나 결정에 의존하는 관련 Plan. Plan ID 형식만 검사. 대상 존재·자기 참조·순환은 확인하지 않으며 순서나 완료도 강제하지 않음.
       depends_on?: StringListPatch | null;
-      // 현재 리비전과 다르면 수정 거부. Loop 시작 후에는 `loop_no`도 함께 지정.
+      // 설계 결정의 이유와 근거. 빈 문자열은 내용 삭제.
+      design_rationale?: string | null;
+      // 현재 버전의 리비전과 다르면 수정 거부.
       expected_revision?: Integer | null;
+      // 현재 버전에 대한 사용자 피드백. 빈 문자열은 내용 삭제.
+      feedback?: string | null;
       // context_04-get_project_info tool의 `project.files`에 등록된 파일명 배열로 교체. 입력 순서를 유지. 생략·`null`은 유지, `[]`는 연결 해제.
       file_name?: string[] | null;
       // 이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 합의한 범위·완료 기준·고정 조건은 사용자 확인 후에만 변경한다.
       goal?: string | null;
+      // 현재 대상 공간·장면·도면의 현황과 출발 기준 서술. 빈 문자열은 내용 삭제.
+      grounding?: string | null;
       holon_ids?: string[] | null;
-      // 현재 회차만 허용. 생략하면 현재 회차 적용.
-      loop_no?: Integer | null;
+      // 문자열 배열로 전체 교체. 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. 예: `file: drawings/A-101.pdf`(프로젝트 루트 기준 상대경로), `layout: A-101`(Rhino Layout 이름), `named view: Entrance`(Named View 이름). 생략·`null`은 유지, `[]`는 비운다.
+      input_refs?: string[] | null;
+      // 문자열 배열로 전체 교체. 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. 예: `file: drawings/A-101.pdf`(프로젝트 루트 기준 상대경로), `layout: A-101`(Rhino Layout 이름), `named view: Entrance`(Named View 이름). 생략·`null`은 유지, `[]`는 비운다.
+      output_refs?: string[] | null;
       // 상대 Plan을 자동 수정하거나 참조 대상의 존재를 검사하지 않음.
       parent_plan?: string[] | null;
       // 빈 문자열은 Phase 소속 해제.
@@ -730,33 +669,14 @@ declare const tools: {
       scene_ids?: string[] | null;
       // `completed`는 사용자의 완료 결정 후 지정.
       status?: PlanningStatus | null;
-      // 빈 제목은 거부.
-      title?: string | null;
-    } | {
-      target: "step";
-      // plan_08-list tool의 request.target=plan 응답에 있는 plans[].plan_id 또는 plan_05-get tool의 plan_id
-      plan_id: string;
-      // plan_05-get tool의 Plan 상세에서 확인한 Step ID.
-      step_id: string;
-      // 설계 결정의 이유와 근거. 빈 문자열은 내용 삭제.
-      design_rationale?: string | null;
-      // 현재 리비전과 다르면 수정 거부. Loop 시작 후에는 `loop_no`도 함께 지정.
-      expected_revision?: Integer | null;
-      // 문자열 배열로 전체 교체. 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. 예: `file: drawings/A-101.pdf`(프로젝트 루트 기준 상대경로), `layout: A-101`(Rhino Layout 이름), `named view: Entrance`(Named View 이름). 생략·`null`은 유지, `[]`는 비운다.
-      input_refs?: string[] | null;
-      // 현재 회차만 허용. 생략하면 현재 회차 적용.
-      loop_no?: Integer | null;
-      // 문자열 배열로 전체 교체. 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. 예: `file: drawings/A-101.pdf`(프로젝트 루트 기준 상대경로), `layout: A-101`(Rhino Layout 이름), `named view: Entrance`(Named View 이름). 생략·`null`은 유지, `[]`는 비운다.
-      output_refs?: string[] | null;
-      status?: PlanningStatus | null;
       // 다음 작업에 넘길 핵심 결론과 확인 사항. 빈 문자열은 내용 삭제.
       takeaways?: string | null;
+      // 빈 제목은 거부.
+      title?: string | null;
     };
   }): Promise<CallToolResult<{
-    // 실제 저장 값이 바뀌었으면 true. Step 완료 후 Rhino 후속 작업이 실패해도 저장된 변경은 유지.
+    // 실제 저장 값이 바뀌었으면 true.
     changed?: boolean;
-    // 실패 시 확인된 Rhino 후속 작업 상태.
-    cleanup_state?: "not_started" | "rolled_back" | "unknown";
     error_code?: string;
     // 이 목록에 없는 변경은 저장되었을 수 있음.
     issues?: Array<{
@@ -774,23 +694,15 @@ declare const tools: {
       phase_id?: string;
       status?: PlanningStatus;
     };
-    // Step 수정 응답에도 소속 Plan의 저장 정보 포함.
     plan?: {
-      // 0은 회차 시작 전 기록.
-      loop_no?: Integer;
       plan_id?: string;
-      // 다음 수정에서 `loop_no`와 함께 `expected_revision`으로 사용 가능.
+      // 다음 수정에서 `expected_revision`으로 사용 가능.
       revision?: Integer;
       status?: PlanningStatus;
+      version_no?: Integer;
     };
-    // `true`면 Rhino 또는 DB 상태를 확인해 후속 작업을 결정.
-    requires_reconciliation?: boolean;
     // 수정 결과. 실제 변경은 updated, 무변경은 no_change, 변경과 건너뛴 항목이 함께 있으면 partial_success.
     status?: "updated" | "no_change" | "partial_success" | "error";
-    step?: {
-      status?: PlanningStatus;
-      step_id?: string;
-    };
   }>>;
 };
 ```
@@ -799,7 +711,7 @@ declare const tools: {
 
 ### script_01-run_project_python
 
-실행 중인 회차 폴더에서 Python을 실행한다. 같은 연결에서 최신 회차를 정상 종료하고 사용자 확인 후 Plan을 완료했다면 기존 회차 폴더를 최종 출력에 사용할 수 있다. 상대 경로로 산출물을 쓰고 JSON 결과는 result에 할당한다.
+선택한 작업 Plan의 버전 산출물 폴더(`plan_03-set_working`으로 지정)에서 Python을 실행한다. 상대 경로로 산출물을 쓰고 JSON 결과는 result에 할당한다.
 
 ```ts
 type LogPage = { returned_bytes?: Integer; retained_bytes?: Integer; next_offset?: Integer | null };
@@ -811,6 +723,7 @@ type ExecutionReceipt = {
   result?: unknown; result_error?: string | null; result_display_error?: string | null;
   error_code?: string; message?: string;
   result_file?: string; result_bytes?: Integer; result_sha256?: string;
+  stdout_preview?: string; truncated?: boolean;
   result_page?: {
     type?: string; unit?: string; available_fields?: string[]; metadata_truncated?: boolean;
     pages?: Record<string, { returned?: Integer; total?: Integer; next_offset?: Integer | null }>;
@@ -838,18 +751,22 @@ declare const tools: {
 
 ### script_02-run_rhino
 
-RhinoCode에서 스크립트나 명령을 실행한다. 관리 출력은 실행 중인 회차 또는 같은 연결에서 정상 종료하고 Plan 완료까지 확인한 최신 회차에 한한다. 실행 완료가 불확실하면 request_id로 실행 기록과 모델 상태를 확인한다. Rhino 모달 대화상자나 명령 대기로 막히면 GUI/Computer Use로 우회하지 말고 원인을 보고한다.
+RhinoCode에서 스크립트나 명령을 실행한다. 관리 출력은 `plan_03-set_working`으로 선택한 현재 버전의 산출물 폴더에 기록한다. 실행 완료가 불확실하면 request_id로 실행 기록과 모델 상태를 확인한다. Rhino 모달 대화상자나 명령 대기로 막히면 GUI/Computer Use로 우회하지 말고 원인을 보고한다.
 
 ```ts
 declare const tools: {
   mcp__rhino__script_02_run_rhino(args: {
     connection_id: string;
-    // Python은 result에 JSON 호환 값, C# 문장 본문은 result_json에 JSON을 할당. doc은 연결 문서. 명령 매크로는 !·Pause·대화상자 없이 종료해야 한다.
-    script: string;
+    // Python은 result에 JSON 호환 값, C# 문장 본문은 result_json에 JSON을 할당. doc은 연결 문서. 명령 매크로는 !·Pause·대화상자 없이 종료해야 한다. script와 script_path 중 하나만 비어 있지 않게 전달.
+    script?: string;
+    // 프로젝트 또는 임시 폴더 안의 UTF-8 스크립트 파일 경로. script와 동시에 지정할 수 없다.
+    script_path?: string;
     // 기본값 "python" (Python 3)
     language?: "python" | "python2" | "csharp" | "csharp-script" | "command";
     // 1~600초, 기본 60. 60초 이내에 완료를 확인하지 못하면 pending과 request_id를 반환할 수 있다.
     timeout_seconds?: Integer;
+    // true이거나 stdout이 임계값을 넘으면 전체 출력을 result_file에 저장하고 stdout_preview와 truncated=true를 반환. 기본값 false
+    compact_output?: boolean;
   }): Promise<CallToolResult<ExecutionReceipt>>;
 };
 ```
@@ -1241,6 +1158,29 @@ declare const tools: {
 연결 문서의 상태와 Named View·Layout·레이어 계층·표시 모드를 조회한다. Named View·Layout·표시 모드는 목록별 최대 128개이며 항상 ID를 반환한다.
 
 ```ts
+type LayoutDetail = {
+  detail_id: string;
+  scale: number | null;
+  projection: string;
+  display_mode: string | null;
+  locked: boolean;
+  clipping_plane_ids: string[];
+  bounds_mm: [number, number, number, number] | null;
+  camera_target: [number, number, number] | null;
+  camera_direction: [number, number, number] | null;
+};
+type PageAnnotationCounts = {
+  text_count: Integer;
+  dimension_count: Integer;
+  curve_count: Integer;
+};
+type LayoutEntry = {
+  id?: string;
+  name?: string;
+  details?: LayoutDetail[];
+  page_annotation_counts?: PageAnnotationCounts;
+};
+
 declare const tools: {
   mcp__rhino__inspect_03_get_document_context(args: {
     connection_id: string;
@@ -1249,7 +1189,7 @@ declare const tools: {
     // 뷰포트 등 선택적으로 ID를 반환하는 항목에 적용
     include_ids?: boolean;
     // 기본값: document, named_views, layouts, layer_tree, display_modes. []이면 조회 항목 없음.
-    sections?: Array<"document" | "viewport" | "editor" | "viewports" | "named_views" | "layouts" | "layer_tree" | "display_modes"> | null;
+    sections?: Array<"document" | "viewport" | "editor" | "viewports" | "named_views" | "layouts" | "layout_details" | "layer_tree" | "display_modes"> | null;
   }): Promise<CallToolResult<{
     document?: {
       // 문서 길이 단위
@@ -1272,10 +1212,8 @@ declare const tools: {
     }> | null;
     error_code?: string;
     layer_tree?: string | null;
-    layouts?: Array<{
-      id?: string;
-      name?: string;
-    }> | null;
+    layout_details?: LayoutEntry[] | null;
+    layouts?: LayoutEntry[] | null;
     message?: string;
     named_views?: Array<{
       id?: string;
@@ -1307,8 +1245,8 @@ declare const tools: {
     structural_role: StructuralRole | "";
     // research_01-get_construction_guidance tool에 field_groups: ["rules"]를 요청하고 선택한 구법 행의 systems[].construction_detail(라이브러리 등록명)을 그대로 전달. 생략 시 기존 값을 유지하고 없는 키는 만들지 않음. ""는 빈값을 기록.
     construction_detail?: string;
-    // research_01-get_construction_guidance tool에서 선택한 같은 행의 systems[].system_id(라이브러리 ID)를 전달. 기록된 ID로 같은 도구에서 역조회. 생략 또는 ""는 기존 상태 보존.
-    construction_system?: string;
+    // research_01-get_construction_guidance tool에서 선택한 같은 행의 systems[].system_id(라이브러리 ID)를 전달. 기록된 ID로 같은 도구에서 역조회. 생략 시 기존 값을 유지하고 없는 키는 만들지 않음. ""는 빈값을 기록.
+    construction_system?: string | null;
     // 구법 라이브러리 분류를 객체 속성 User Text에 기록. 생략 시 기존 상태 보존.
     category?: "floor" | "wall" | "roof" | "foundation";
   }): Promise<CallToolResult<{
@@ -1332,6 +1270,54 @@ declare const tools: {
     warnings?: string[];
   }>>;
 };
+```
+
+### model_02-update_metadata
+
+렌더 재료나 레이어를 바꾸지 않고 객체의 이름·층(Floor UserDictionary)·구축 메타데이터 User Text를 단일 Rhino Undo 기록으로 갱신하거나 지정 키를 제거한다.
+
+```ts
+declare const tools: {
+  mcp__rhino__model_02_update_metadata(args: {
+    connection_id: string;
+    // 대상 Rhino 객체 GUID (1..4096개).
+    guids: string[];
+    // 객체 속성 Name. 생략 시 유지, ""는 이름 지움.
+    name?: string | null;
+    // 객체 속성 UserDictionary의 Floor. 생략 시 유지.
+    floor?: string | string[] | null;
+    // 객체 속성 User Text의 structural_role. 생략 시 유지, ""는 빈값 기록.
+    structural_role?: string | null;
+    // 객체 속성 User Text의 category. 생략 시 유지, ""는 빈값 기록.
+    category?: string | null;
+    // research_01-get_construction_guidance tool의 system_id. 생략 시 유지, ""는 빈값 기록.
+    construction_system?: string | null;
+    // 객체 속성 User Text의 construction_detail. 생략 시 유지, ""는 빈값 기록.
+    construction_detail?: string | null;
+    // 렌더 재질·레이어를 변경하지 않고 제거할 User Text 또는 UserDictionary(Floor) 키 목록.
+    clear_keys?: string[] | null;
+    // 생략 시 연결의 저장 문서 경로를 사용. 지정 값은 연결 경로와 일치해야 한다.
+    expected_model_path?: string;
+  }): Promise<CallToolResult<{
+    status?: "executed" | "partial" | "error";
+    applied_guids?: string[];
+    changed_guids?: string[];
+    cleared_keys?: string[];
+    missing_guids?: string[];
+    error_code?: string;
+    message?: string;
+    mutation_state?: string;
+    result_error?: string;
+  }>>;
+};
+```
+
+**입력 제약**
+
+```json
+{
+  "/guids": {"minItems": 1, "maxItems": 4096}
+}
 ```
 
 ### model_03-edit_planar_faces
@@ -2392,8 +2378,12 @@ declare const tools: {
   }): Promise<CallToolResult<ScenePage & {
     error_code?: string;
     message?: string;
+    // 현재 문서에 존재하지 않는 직접 등록 객체 GUID 목록.
+    missing_object_ids?: string[];
     model_path?: string;
     objects?: SceneMember[];
+    // 현재 문서에서 누락된 직접 등록 멤버십 수.
+    stale_membership_count?: Integer;
     status?: string;
   }>>;
 };
@@ -2507,6 +2497,8 @@ declare const tools: {
     connection_id: string;
     // 생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.
     expected_model_path?: string;
+    // true이면 scene_id 또는 전체 문서 동기화 시 문서에 없는 직접 등록 Scene 객체 멤버십을 정리한다. · 기본값 false
+    prune_missing_objects?: boolean;
   } & (
     | { holon_ids: string[]; holon_id?: never; scene_id?: never; rhino_group_id?: never }
     | { holon_id: string; rhino_group_id?: string; holon_ids?: never; scene_id?: never }
@@ -2526,6 +2518,8 @@ declare const tools: {
     next_action?: string;
     // 문제 항목과 무관한 유효 등록은 함께 갱신될 수 있음
     problems?: Array<unknown>;
+    // prune_missing_objects=true일 때 정리된 직접 등록 객체 GUID 목록
+    pruned_object_ids?: string[];
     scene_revisions?: Record<string, Integer>;
     status?: string;
     // present 이외 상태의 등록 수
@@ -2654,8 +2648,8 @@ type CaptureUsage = {
 declare const tools: {
   mcp__rhino__capture_02_inspection(args: {
     connection_id: string;
-    // 타일 1..16개. 타일별 범위가 비어 있으면 공통 범위 또는 문서 표시 상태를 사용.
-    views: Array<{
+    // 타일 1..16개. preset="iso_4"를 지정하지 않은 경우 필수. 타일별 범위가 비어 있으면 공통 범위 또는 문서 표시 상태를 사용.
+    views?: Array<{
       // 기본 current
       direction?: "current" | "top" | "bottom" | "front" | "back" | "left" | "right"
         | "iso_ne" | "iso_nw" | "iso_se" | "iso_sw" | "below_ne" | "below_nw" | "below_se" | "below_sw";
@@ -2665,16 +2659,26 @@ declare const tools: {
       label?: string; // 120자 이하
       object_ids?: string[]; // 최상위 객체 GUID 0..512개. 블록 인스턴스 포함.
     }>;
-    // 1..뷰 개수. 생략 시 자동 격자.
+    // 1..뷰 개수. 생략 시 자동 격자(iso_4에서는 기본 2).
     columns?: Integer | null;
+    // 모든 타일의 기본 표시 모드(타일별 display_mode 미지정 시 적용).
+    display_mode?: DisplayModeId;
     // 생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.
     expected_model_path?: string;
+    // 모든 타일에 적용할 Rhino 그룹 GUID 1..64개(object_ids/scene_id/holon_ids와 동시 지정 불가).
+    group_ids?: string[] | null;
     // 타일당 128..2048픽셀. 결합 이미지 제한도 적용. · 기본값 480
     height?: Integer;
+    // 모든 타일에 적용할 Holon ID 1..64개(object_ids/scene_id/group_ids와 동시 지정 불가).
+    holon_ids?: string[] | null;
     // 활성화 없이 사용할 모델 뷰포트 GUID. Layout·Detail에서도 지정 가능.
     model_view_id?: string;
     // 모든 타일의 최상위 객체 GUID 1..4096개. 블록 인스턴스 포함. 타일별 object_ids와 동시 지정 불가.
     object_ids?: string[] | null;
+    // "iso_4" 지정 시 views 생략 가능하며 iso_ne/iso_nw/iso_se/iso_sw 4개 타일(2열)로 자동 확장.
+    preset?: "iso_4" | null;
+    // 모든 타일에 적용할 Scene ID(object_ids/holon_ids/group_ids와 동시 지정 불가).
+    scene_id?: string;
     // 타일당 128..2048픽셀. 결합 이미지 제한도 적용. · 기본값 640
     width?: Integer;
   }): Promise<CallToolResult<{
@@ -2715,7 +2719,10 @@ declare const tools: {
   "/views/items/properties/label": {"maxLength": 120},
   "/views/items/properties/object_ids": {"maxItems": 512, "uniqueItems": true},
   "/columns": {"minimum": 1, "maximum": 16},
+  "/display_mode": {"maxLength": 512},
+  "/group_ids": {"minItems": 1, "maxItems": 64, "uniqueItems": true},
   "/height": {"minimum": 128, "maximum": 2048},
+  "/holon_ids": {"minItems": 1, "maxItems": 64, "uniqueItems": true},
   "/object_ids": {"minItems": 1, "maxItems": 4096, "uniqueItems": true},
   "/width": {"minimum": 128, "maximum": 2048}
 }
@@ -2758,8 +2765,8 @@ declare const tools: {
     scale_percent?: Integer;
     // 선택·확대할 대상 ID를 하나 이상 지정. 생략 시 현재 구도로 캡처.
     target_ids?: string[] | null;
-    // 기본 object. 다른 종류에는 target_ids 필요. block에는 배치 객체 ID 사용.
-    target_kind?: "object" | "group" | "block" | "holon";
+    // 기본 object. 다른 종류에는 target_ids 필요. block에는 배치 객체 ID, scene에는 Scene ID 사용.
+    target_kind?: "object" | "group" | "block" | "holon" | "scene";
     display_mode?: DisplayModeId;
     // 128..2048픽셀
     width?: Integer | null;
@@ -2862,7 +2869,9 @@ declare const tools: {
 }
 ```
 
-### capture_05-manipulate_view
+## view
+
+### view_01-manipulate
 
 활성 원근 모델 뷰를 회전하거나 확대한다. rotate에는 mode와 0이 아닌 yaw_deg 또는 pitch_deg를, zoom에는 양수 factor를 사용한다. 결과는 capture_03-current_view tool에 대상 없이 호출해 확인한다.
 
@@ -2870,7 +2879,7 @@ declare const tools: {
 
 ```ts
 declare const tools: {
-  mcp__rhino__capture_05_manipulate_view(args: ConditionalInput<{
+  mcp__rhino__view_01_manipulate(args: ConditionalInput<{
     connection_id: string;
     // look은 카메라 위치 고정. orbit은 타깃과 카메라 거리 고정.
     mode: "look" | "orbit";
@@ -2910,6 +2919,48 @@ declare const tools: {
 ```json
 {
   "/factor": {"exclusiveMinimum": 0}
+}
+```
+
+### view_02-save_named_view
+
+현재 또는 지정한 모델 뷰포트를 문서의 Named View로 저장·갱신하거나 기존 Named View를 삭제한다.
+
+```ts
+declare const tools: {
+  mcp__rhino__view_02_save_named_view(args: {
+    connection_id: string;
+    // 저장·갱신 또는 삭제할 Named View 이름(1..120자).
+    name: string;
+    // true이면 같은 이름의 기존 Named View를 덮어쓴다. · 기본값 true
+    overwrite?: boolean;
+    // true이면 해당 이름의 Named View를 삭제한다. · 기본값 false
+    delete?: boolean;
+    // 저장할 모델 뷰포트 GUID. 생략 시 활성 모델 뷰포트를 사용하며 delete=true일 때는 지정 불가.
+    viewport_id?: string;
+    // 주면 현재 문서의 모델 경로와 일치해야 한다.
+    expected_model_path?: string;
+  }): Promise<CallToolResult<{
+    status: "executed" | "error";
+    action?: "created" | "updated" | "deleted";
+    deleted?: boolean;
+    error_code?: string;
+    message?: string;
+    mutation_applied?: boolean | null;
+    named_view_id?: string;
+    name?: string;
+    overwritten?: boolean;
+    requires_reconciliation?: boolean;
+    viewport_id?: string;
+  }>>;
+};
+```
+
+**입력 제약**
+
+```json
+{
+  "/name": {"minLength": 1, "maxLength": 120}
 }
 ```
 
@@ -3235,6 +3286,180 @@ declare const tools: {
 {
   "/clipping_ids": {"minItems": 1}
 }
+```
+
+### drawing_07-export_layouts_pdf
+
+현재 문서의 Layout(RhinoPageView)을 탭 순서 또는 지정한 목록으로 일괄 PDF로 내보낸다. 각 페이지의 용지 크기(mm)·방향·Detail 수와 빈 Detail 경고를 함께 반환한다.
+
+```ts
+declare const tools: {
+  mcp__rhino__drawing_07_export_layouts_pdf(args: {
+    connection_id: string;
+    // 프로젝트 폴더 내부의 .pdf 저장 경로. 생략 시 활성 Plan/연결 임시 폴더에 저장.
+    output_path?: string;
+    // 내보낼 Layout 이름 목록(layout_ids와 동시 지정 불가).
+    layout_names?: string[] | null;
+    // 내보낼 Layout MainViewport GUID 목록(layout_names와 동시 지정 불가).
+    layout_ids?: string[] | null;
+    // 주면 현재 문서의 모델 경로와 일치해야 한다.
+    expected_model_path?: string;
+  }): Promise<CallToolResult<{
+    byte_size?: Integer;
+    error_code?: string;
+    message?: string;
+    output_path?: string;
+    page_count?: Integer;
+    pages?: Array<{
+      detail_count?: Integer;
+      empty_detail_warnings?: string[];
+      height_mm?: number;
+      layout_id?: string;
+      layout_name?: string;
+      orientation?: "landscape" | "portrait";
+      width_mm?: number;
+    }>;
+    sha256?: string;
+    status?: "executed" | "error";
+  }>>;
+};
+```
+
+**입력 제약**
+
+```json
+{
+  "/layout_ids": {"minItems": 1, "uniqueItems": true},
+  "/layout_names": {"minItems": 1, "uniqueItems": true}
+}
+```
+
+### drawing_08-resolve_plan_section_sources
+
+PlanSection 2D 도면 객체의 `UserDictionary["ps:sources"]`를 읽어 현재 문서의 살아 있는 3D 원본 객체 GUID·이름·레이어와 누락된 원본 GUID를 조회하고, 요청 시 Rhino에서 선택한다.
+
+```ts
+declare const tools: {
+  mcp__rhino__drawing_08_resolve_plan_section_sources(args: {
+    connection_id: string;
+    // 조회할 PlanSection 2D 도면 객체 GUID 1..4096개.
+    object_ids: string[];
+    // true이면 찾은 3D 원본 객체를 Rhino에서 선택한다. · 기본값 false
+    select?: boolean;
+    // 주면 현재 문서의 모델 경로와 일치해야 한다.
+    expected_model_path?: string;
+  }): Promise<CallToolResult<{
+    drawing_object_count?: Integer;
+    error_code?: string;
+    message?: string;
+    missing_source_ids?: string[];
+    selected?: boolean;
+    source_object_ids?: string[];
+    sources?: Array<{
+      layer_path?: string;
+      name?: string;
+      object_id?: string;
+      source_paths?: string[];
+    }>;
+    status?: "executed" | "error";
+  }>>;
+};
+```
+
+**입력 제약**
+
+```json
+{
+  "/object_ids": {"minItems": 1, "maxItems": 4096, "uniqueItems": true}
+}
+```
+
+### drawing_09-manage_layout
+
+Rhino Layout 페이지를 생성·수정·삭제한다. 작업은 Rhino Undo 기록으로 감싸며, 용지 크기·방향과 최종 레이아웃 메타데이터를 반환한다.
+
+```ts
+declare const tools: {
+  mcp__rhino__drawing_09_manage_layout(args: {
+    connection_id: string;
+    // 수행할 작업.
+    operation: "create" | "update" | "delete";
+    // 대상 Layout의 메인 뷰포트 GUID. update/delete에서 지정.
+    layout_id?: string;
+    // 대상 Layout 이름(create에서는 생성 이름).
+    layout_name?: string;
+    // update 시 새 Layout 이름.
+    new_name?: string;
+    // ISO 용지 규격 프리셋. width_mm/height_mm와 동시에 지정할 수 없다.
+    paper_preset?: "A4" | "A3" | "A2" | "A1" | "A0" | null;
+    // 용지 방향.
+    orientation?: "landscape" | "portrait" | null;
+    // 사용자 지정 용지 너비(mm). height_mm와 함께 지정.
+    width_mm?: number | null;
+    // 사용자 지정 용지 높이(mm). width_mm와 함께 지정.
+    height_mm?: number | null;
+    // 생략 시 연결의 저장 문서 경로를 사용.
+    expected_model_path?: string;
+  }): Promise<CallToolResult<{
+    status?: "executed" | "error";
+    layout_id?: string;
+    layout_name?: string;
+    width_mm?: number;
+    height_mm?: number;
+    orientation?: "landscape" | "portrait";
+    error_code?: string;
+    message?: string;
+    mutation_state?: string;
+  }>>;
+};
+```
+
+### drawing_10-manage_detail
+
+Layout 위의 Detail 뷰포트를 생성·수정·삭제한다. 용지 경계(mm)·축척·Named View·표시 모드·클리핑 평면·잠금 상태를 Rhino Undo 기록 안에서 적용하고 갱신된 Detail 메타데이터를 반환한다.
+
+```ts
+declare const tools: {
+  mcp__rhino__drawing_10_manage_detail(args: {
+    connection_id: string;
+    // 수행할 작업.
+    operation: "create" | "update" | "delete";
+    // 대상 Layout의 ID 또는 이름.
+    layout_target: string;
+    // 대상 Detail 객체 GUID. update/delete에서 필수.
+    detail_id?: string;
+    // 용지 단위(mm) Detail 경계 [x_min, y_min, x_max, y_max].
+    bounds_mm?: [number, number, number, number] | null;
+    // 축척 분모(예: 1:50이면 50). 평행 투영 Detail에서 적용.
+    scale?: number | null;
+    // 적용할 Named View 이름 또는 ID.
+    named_view?: string;
+    // 적용할 표시 모드 이름 또는 ID.
+    display_mode?: string;
+    // Detail에 적용할 클리핑 평면 GUID 목록. []이면 Detail의 모든 클리핑을 해제.
+    clipping_plane_ids?: string[] | null;
+    // Detail 투영 잠금 여부.
+    locked?: boolean | null;
+    // 생략 시 연결의 저장 문서 경로를 사용.
+    expected_model_path?: string;
+  }): Promise<CallToolResult<{
+    status?: "executed" | "error";
+    layout_id?: string;
+    layout_name?: string;
+    detail_id?: string;
+    scale?: number | null;
+    projection?: string;
+    display_mode?: string | null;
+    locked?: boolean;
+    clipping_plane_ids?: string[];
+    bounds_mm?: [number, number, number, number] | null;
+    camera_target?: [number, number, number] | null;
+    camera_direction?: [number, number, number] | null;
+    error_code?: string;
+    message?: string;
+    mutation_state?: string;
+  }>>;
+};
 ```
 
 ## asset

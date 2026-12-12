@@ -10,8 +10,8 @@ from almond_mcp.tool_response import error_payload, wrapped_json_result
 VIEW_CATALOGUES = ("named_views", "layouts")
 DISCOVERY_SECTIONS = ("document", *VIEW_CATALOGUES, "layer_tree")
 DEFAULT_SECTIONS = (*DISCOVERY_SECTIONS, "display_modes")
-SECTIONS = (*DEFAULT_SECTIONS, "viewport", "editor", "viewports")
-ALWAYS_IDENTIFIED = (*VIEW_CATALOGUES, "display_modes")
+SECTIONS = (*DEFAULT_SECTIONS, "layout_details", "viewport", "editor", "viewports")
+ALWAYS_IDENTIFIED = (*VIEW_CATALOGUES, "layout_details", "display_modes")
 VIEW_LIST_LIMIT = 128
 
 
@@ -145,7 +145,7 @@ def query(send, sections=None, include_ids=False, include_editor_details=False):
             value = response[section]
             if section == "document":
                 value = document_metadata(value, angle_key="angle_tolerance")
-            elif section in (*VIEW_CATALOGUES, "layer_tree", "display_modes"):
+            elif section in (*VIEW_CATALOGUES, "layout_details", "layer_tree", "display_modes"):
                 value = project_discovery_section(section, value, warnings)
             elif section == "editor" and isinstance(value, dict) and not include_editor_details:
                 value = {k: value.get(k) for k in ("mode", "target", "stable", "warnings")}

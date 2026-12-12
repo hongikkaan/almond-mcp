@@ -92,8 +92,6 @@ def _serve(args, binding, locations, db, *, register_tools, configure):
             send=bound_sender,
             execute_source=runtime.execute_rhinocode,
             exchange_reports=lambda: _exchange_reports(runtime),
-            step_selection=lambda: workspace.step_selection(),
-            confirm_loop_output=lambda update: workspace.confirm_loop_output(update),
             response_mode=response_mode,
         )
     worker_path = Path(locations['session_dir']) / 'worker.json'

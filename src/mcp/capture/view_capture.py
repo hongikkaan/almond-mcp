@@ -2,13 +2,14 @@
 import json
 from uuid import UUID
 
+from almond_mcp.capture.scope_resolution import resolve_scene_object_ids
 from almond_mcp.inspect.context_query import display_mode_menu_error
 from almond_mcp.managed_paths import bound_model_path
 from almond_mcp.tool_response import error_payload
 
 
 def execute(send, name, *, scale_percent=75, include_usage=False, display_mode="", labels=False,
-            depth=1, width=None, height=None, expected_model_path="", **target):
+            depth=1, width=None, height=None, expected_model_path="", retrieval_store=None, **target):
     changes_view = name == "get_current_viewcapture" and bool(target.get("target_ids") or display_mode)
     try:
         if type(scale_percent) is not int or not 1 <= scale_percent <= 100:
@@ -30,8 +31,8 @@ def execute(send, name, *, scale_percent=75, include_usage=False, display_mode="
                 display_mode = "Shaded"
         elif name == "get_current_viewcapture":
             kind, ids, isolate = target["target_kind"], target["target_ids"], target["isolate"]
-            if kind not in ("object", "group", "block", "holon") or type(isolate) is not bool:
-                raise ValueError("Use target_kind object/group/block/holon and boolean isolate.")
+            if kind not in ("object", "group", "block", "holon", "scene") or type(isolate) is not bool:
+                raise ValueError("Use target_kind object/group/block/holon/scene and boolean isolate.")
             if ids is None:
                 if isolate or kind != "object":
                     raise ValueError("target_ids are required for isolation or a nondefault target_kind.")
@@ -39,15 +40,19 @@ def execute(send, name, *, scale_percent=75, include_usage=False, display_mode="
             else:
                 if not isinstance(ids, list) or not ids or any(not isinstance(v, str) or not v.strip() for v in ids):
                     raise ValueError("target_ids must be a nonempty array of strings when supplied.")
-                if kind != "holon":
+                if kind not in ("holon", "scene"):
                     if any(UUID(v).int == 0 for v in ids):
                         raise ValueError("Target GUIDs must not be empty.")
                     ids = [str(UUID(v)) for v in ids]
                 target["target_ids"] = list(dict.fromkeys(ids))
         else:
             raise ValueError("Unknown capture tool.")
+        model_path = bound_model_path(expected_model_path)
+        if name == "get_current_viewcapture" and target.get("target_kind") == "scene":
+            target["target_ids"] = resolve_scene_object_ids(send, retrieval_store, model_path, target["target_ids"])
+            target["target_kind"] = "object"
         request = {"type": name, "scale_percent": scale_percent, "display_mode": display_mode,
-                   "labels": labels, "depth": depth, "expected_model_path": bound_model_path(expected_model_path), **target}
+                   "labels": labels, "depth": depth, "expected_model_path": model_path, **target}
         if explicit_size:
             request.update(width=width, height=height)
         payload = json.dumps(request, allow_nan=False).encode("utf-8")
