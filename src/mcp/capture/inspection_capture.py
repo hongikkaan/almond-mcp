@@ -243,6 +243,20 @@ def execute(send, payload, path, *, retrieval_store=None):
         return _result(_error("invalid_capture_response", "Expected an inspection response object."))
     if response.get("status") != "success":
         response.pop("image", None)
+        if response.get("error_code") == "layout_not_supported":
+            try:
+                vp_reply = json.loads(send(b'{"type":"get_rhino_context","sections":["viewports"],"selection_limit":0}'))
+                viewports = vp_reply.get("viewports") if isinstance(vp_reply, dict) else None
+                if isinstance(viewports, list):
+                    available = [
+                        {"id": item["id"], "name": item["name"]}
+                        for item in viewports
+                        if isinstance(item, dict) and isinstance(item.get("id"), str) and isinstance(item.get("name"), str)
+                    ]
+                    if available:
+                        response["available_model_views"] = available
+            except Exception:
+                pass
         return _result(response)
     try:
         tiles = response.get("tiles")

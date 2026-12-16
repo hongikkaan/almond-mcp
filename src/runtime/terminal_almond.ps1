@@ -102,7 +102,15 @@ try {
     if($ready.pid -ne $info.pid -or $ready.process_start_ticks -ne $info.process_start_ticks){throw 'Rhino 프로세스가 바뀌었습니다.'}
     if($ready.ready_path -ine $project.ready_path -or $ready.session_dir -ine $project.session_dir){throw '연결 세대의 저장 경로가 다릅니다.'}
     Set-AlmondEnvironment $project.project_dir $previous
+    $workspaceDir = if ($project.PSObject.Properties['workspace_dir'] -and $project.workspace_dir) {
+        $project.workspace_dir
+    } else {
+        $project.project_dir
+    }
     Write-Host "Almond 연결: $($project.model_path)"
+    if ($workspaceDir -ine $project.project_dir) {
+        Write-Host "Workspace: $workspaceDir"
+    }
     Write-Host "DB: $($project.state_db)"
     Write-Host '산출물: 선택한 Plan의 .almond/produced/날짜_이름 폴더. 도구에는 상대경로를 사용하세요.'
     if ($resolvedClient -eq 'antigravity') {
@@ -110,7 +118,7 @@ try {
         Write-Host '이전 대화는 /exit 후 PowerShell에서 almond agy resume. Antigravity 안의 /resume은 MCP 잠금과 충돌합니다.'
         & (Join-Path $PSScriptRoot 'antigravity.ps1') -Port $port -AlmondVersion $config.almond_version `
             -RhinoPid $ready.pid -RhinoStartTicks $ready.process_start_ticks -AntigravityPath $cliExe `
-            -StateDb $project.state_db -WorkDir $project.project_dir `
+            -StateDb $project.state_db -WorkDir $workspaceDir -ProjectRoot $project.project_dir `
             -SessionPath $project.ready_path -SessionToken $sessionToken -TempRoot $project.temp `
             -CheckOnly:$CheckOnly -RhinoTerminal -Resume:$resume -ResumeSessionId $resumeSessionId
         if (-not $CheckOnly) {
@@ -121,7 +129,7 @@ try {
         Write-Host '이전 대화는 /exit 후 PowerShell에서 almond resume. Codex 안의 /resume은 MCP 잠금과 충돌합니다.'
         & (Join-Path $PSScriptRoot 'codex.ps1') -Port $port -AlmondVersion $config.almond_version `
             -RhinoPid $ready.pid -RhinoStartTicks $ready.process_start_ticks -CodexPath $cliExe `
-            -StateDb $project.state_db -WorkDir $project.project_dir `
+            -StateDb $project.state_db -WorkDir $workspaceDir -ProjectRoot $project.project_dir `
             -SessionPath $project.ready_path -SessionToken $sessionToken -CheckOnly:$CheckOnly `
             -RhinoTerminal -Resume:$resume -ResumeSessionId $resumeSessionId
         if (-not $CheckOnly) {

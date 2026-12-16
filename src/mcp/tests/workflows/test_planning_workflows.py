@@ -15,7 +15,6 @@ from almond_mcp.scene import tools as scene_tools
 CREATE = "plan_02-create"
 GET = "plan_05-get"
 LIST = "plan_08-list"
-REVISIONS = "plan_07-list_revisions"
 UPDATE = "plan_12-update"
 
 
@@ -36,14 +35,13 @@ def test_plan_version_history_and_pause(tmp_path, call_tool):
     })
     assert created["status"] == "executed"
     assert created["plan"]["version_no"] == 1
-    assert created["plan"]["revision"] == 1
+    assert "revision" not in created["plan"]
     plan = {"target": "plan", "plan_id": created["plan"]["plan_id"]}
 
     _, paused = call_tool(server, UPDATE, request={**plan, "status": "paused"})
-    paused_revision = paused["plan"]["revision"]
+    assert paused["plan"]["status"] == "paused"
     _, saved = call_tool(server, UPDATE, request={
         **plan,
-        "expected_revision": paused_revision,
         "status": "running",
         "grounding": "North porch has 1.2m clear width with 150mm threshold",
         "takeaways": "Keep 1.2m clear path",
@@ -51,35 +49,27 @@ def test_plan_version_history_and_pause(tmp_path, call_tool):
         "input_refs": ["file: source/survey.md", "named view: Entrance: north"],
         "output_refs": ["layout: A-101", "file: drawings/entrance.png"],
     })
-    assert saved["plan"]["revision"] == paused_revision + 1
+    assert saved["status"] == "updated"
 
     reopened = planning_server(database)
     for invalid in ({"add": ["layout: A-102"]}, '["layout: A-102"]', ["layout: A-102", 42]):
         response, error = call_tool(reopened, UPDATE, request={**plan, "output_refs": invalid})
         assert response.is_error and error["status"] == "error"
-    _, rejected = call_tool(reopened, UPDATE, request={
-        **plan, "expected_revision": paused_revision, "output_refs": [],
-    })
-    assert rejected["status"] == "error"
 
     _, current = call_tool(reopened, GET, request={**plan, "include_details": True})
-    _, previous = call_tool(reopened, GET, request={
-        **plan, "revision": paused_revision, "include_details": True,
-    })
 
     assert current["status"] == "running"
     assert current["version_no"] == 1
-    assert current["revision"] == paused_revision + 1
+    assert "revision" not in current
     assert not current["read_only"]
     assert current["plan"]["grounding"] == "North porch has 1.2m clear width with 150mm threshold"
     assert current["plan"]["takeaways"] == "Keep 1.2m clear path"
     assert current["plan"]["design_rationale"] == "Preserve existing stone sill"
     assert current["plan"]["input_refs"] == ["file: source/survey.md", "named view: Entrance: north"]
     assert current["plan"]["output_refs"] == ["layout: A-101", "file: drawings/entrance.png"]
-    assert previous["read_only"] and previous["plan"]["output_refs"] == []
 
     _, cleared = call_tool(reopened, UPDATE, request={**plan, "input_refs": None, "output_refs": []})
-    assert cleared["plan"]["revision"] == paused_revision + 2
+    assert cleared["changed"] is True
     _, current = call_tool(reopened, GET, request={**plan, "include_details": True})
     assert current["plan"]["input_refs"] == ["file: source/survey.md", "named view: Entrance: north"]
     assert current["plan"]["output_refs"] == []
@@ -87,10 +77,7 @@ def test_plan_version_history_and_pause(tmp_path, call_tool):
     _, versions = call_tool(reopened, LIST, request={"target": "version", "plan_id": plan["plan_id"]})
     assert versions["version_no"] == 1
     assert len(versions["versions"]) == 1
-    assert versions["versions"][0]["revision"] == paused_revision + 2
-
-    _, revs = call_tool(reopened, REVISIONS, plan_id=plan["plan_id"])
-    assert [row["revision"] for row in revs["revisions"]] == [4, 3, 2, 1]
+    assert "revision" not in versions["versions"][0]
 
 
 def test_step_target_is_rejected(tmp_path, call_tool):
@@ -112,7 +99,7 @@ def test_rename_artifact_folder_updates_only_file_refs(tmp_path):
     pid = plan["plan_id"]
     working = workspace.set_working(pid, artifact_name="261208_before")
     version_dir = working["artifact_dir"]
-    assert version_dir == ".almond/produced/261208_before/v01"
+    assert version_dir == ".almond/produced/261208_before/Version_01"
     source = tmp_path / version_dir / "entrance.pdf"
     source.write_bytes(b"artifact")
     ref = version_dir + "/entrance.pdf"
@@ -124,9 +111,9 @@ def test_rename_artifact_folder_updates_only_file_refs(tmp_path):
     )
     destination = workspace.rename("261208_after", pid)["artifact_dir"]
     updated = store.get_plan(pid)
-    replacement = destination + "/v01/entrance.pdf"
+    replacement = destination + "/Version_01/entrance.pdf"
     assert not source.exists() and (tmp_path / replacement).read_bytes() == b"artifact"
-    assert updated["artifact_dir"] == destination + "/v01"
+    assert updated["artifact_dir"] == destination + "/Version_01"
     assert updated["input_refs"] == [replacement, "named view: " + ref]
     assert updated["output_refs"] == ["file: " + replacement, "layout: " + ref]
     assert updated["artifact_refs"] == [replacement]
@@ -153,7 +140,6 @@ def test_plan_file_edit_is_atomic(tmp_path, call_tool):
     _, saved = call_tool(planning_server(database), GET, request={**plan, "include_details": True})
     assert saved["plan_id"] == plan["plan_id"]
     assert saved["name"] == "Survey"
-    assert saved["revision"] == created["plan"]["revision"]
     assert saved["file_name"] == ["Proposed.3dm", "Existing.3dm"]
     _, listed = call_tool(server, LIST, request={"target": "plan"})
     row, = listed["plans"]
@@ -178,17 +164,15 @@ def test_plan_file_replacement_and_history(tmp_path, call_tool):
     })
     _, renamed = call_tool(server, UPDATE, request={**plan, "title": "Site survey"})
     _, unchanged = call_tool(server, UPDATE, request={**plan, "file_name": None})
-    assert unchanged["status"] == "no_change" and unchanged["plan"]["revision"] == renamed["plan"]["revision"]
+    assert unchanged["status"] == "no_change"
     _, preserved = call_tool(server, GET, request=plan)
     assert preserved["file_name"] == ["Site.3dm"]
 
     _, cleared = call_tool(server, UPDATE, request={**plan, "file_name": []})
-    assert cleared["plan"]["revision"] == renamed["plan"]["revision"] + 1
+    assert cleared["changed"] is True
     reopened = planning_server(database)
     _, current = call_tool(reopened, GET, request={**plan, "include_details": True})
-    _, previous = call_tool(reopened, GET, request={**plan, "revision": linked["plan"]["revision"]})
     assert current["file_name"] == [] and current["plan"]["artifact_refs"] == ["survey.pdf"]
-    assert previous["read_only"] and previous["file_name"] == ["Site.3dm"]
 
 
 def test_phase_rejects_project_files(tmp_path, call_tool):

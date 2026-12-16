@@ -14,7 +14,6 @@ PHASE_GROUPS = {
     "scope": set(),  # Preserve existing Phase list requests after file links move to Plan.
     "audit": AUDIT_FIELDS,
 }
-REVISION_GROUPS = {"audit": AUDIT_FIELDS}
 PLAN_HANDOFF_FIELDS = ("grounding", "goal", "takeaways", "design_rationale", "feedback")
 
 
@@ -31,7 +30,7 @@ def update_ack(update: PlanningUpdate, kind: str) -> dict:
     outcome = "no_change"
     if update.changed:
         outcome = "partial_success" if update.issues else "updated"
-    keys = ("phase_id", "status") if kind == "phase" else ("plan_id", "version_no", "revision", "status")
+    keys = ("phase_id", "status") if kind == "phase" else ("plan_id", "version_no", "status")
     result = {
         "status": outcome,
         "changed": update.changed,
@@ -69,7 +68,6 @@ def plan_detail(plan: dict, include_details: bool = False, *, historical: bool =
         "status": plan["status"],
         "plan_id": plan["plan_id"],
         "version_no": plan["version_no"],
-        "revision": plan["revision"],
         "read_only": historical or bool(plan.get("read_only")),
     }
     if "file_name" in plan:
@@ -112,9 +110,5 @@ def project(payload: dict, groups: list[str] | None) -> dict:
     result = dict(payload)
     if "phases" in result:
         result["phases"] = [select_fields(row, groups, PHASE_CORE, PHASE_GROUPS) for row in result["phases"]]
-
-    if "revisions" in result:
-        core = {"version_no", "revision", "operation"}
-        result["revisions"] = [select_fields(row, groups, core, REVISION_GROUPS) for row in result["revisions"]]
 
     return result

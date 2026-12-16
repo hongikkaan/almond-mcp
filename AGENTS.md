@@ -6,7 +6,7 @@
 - 사용자는 개발자가 아니다. 실제 사용할 때까지의 절차를 생략하지 말고, 바꾼 파일과 결과를 구체적으로 설명한다.
 - 개발 워크트리, GitHub main, 일상 폴더, 디스크의 RHP·의존 파일, Rhino 등록, 실행 중 로드된 assembly를 구분한다. 소스 수정은 설정 변경이라고 축소하지 않는다.
 - 빌드 성공·파일 배치·등록·실제 로드·모델링 검증은 각각 별도 증거다. 구현과 현재 상태를 확인하지 않고 재빌드·재시작을 단정하지 않는다.
-- 기존 사용자 변경·모델·DB를 보존한다. Rhino를 강제 종료하거나 로드된 RHP를 덮어쓰지 않는다.
+- 기존 사용자 변경·모델·DB를 보존한다. Rhino를 강제 종료하지 않는다. Rhino 실행이나 RHP 로드 사실만으로 빌드·일상 폴더 갱신을 중단하거나 종료를 요구하지 않는다. 이미 로드한 assembly는 해당 프로세스에서 유지된다. 디스크 교체 후 새로 시작한 Rhino는 등록 경로에서 갱신된 파일을 로드한다.
 - 개발 검사와 티켓별 검증은 오프라인으로 수행한다. 여러 개발 결과를 통합하는 오케스트레이터는 사용자와 대상·변경 범위를 협의하고 명시적으로 허가받은 경우에만 [실제 Rhino 통합 검수](tests/README.md#실제-rhino-통합-검수)를 수행한다.
 - 설정 완료 후 답변하라는 요청에는 일상적인 설명을 줄이고, 중요한 차단과 직접 질문에만 즉시 답한다.
 - 태스크는 세션을 기준으로 관리한다. 같은 세션에서 이어지는 작업은 기존 태스크의 범위·진행 내용·결정·검증 근거를 갱신하며 이어가고, 별도 후속 태스크로 분리해 진행 맥락을 끊지 않는다.
@@ -77,7 +77,7 @@ Codex에 이전 연결 주소나 중복 등록이 남았거나 기존 실행·�
 
 일반 시작은 의존성을 동기화하지 않는다. Python 공통 도구 변경 후에는 관련 beyond MCP 또는 Terminal의 almond 세션을 정상 종료하고 새로 시작한다. 시작 시 현재 등록과 생성된 공개 schema로 카탈로그를 구성한다. `uv.lock` 버전·세션 source fingerprint·실제 worker schema 검사를 유지한다. 기존 프로세스에 대한 hot reload/restart 도구는 제공하지 않는다.
 
-Rhino 실행 여부와 관계없이 개발 워크트리에서 RHP를 빌드할 수 있다. 빌드 스크립트는 대상 출력 파일의 사용 가능 여부를 확인하고 staging 후 교체한다. .NET 8 SDK와 Windows Rhino 8 SDK를 사용하며 기본 빌드는 설치된 SDK를 참조한다. 선택 SDK 위치는 `src/rhp/RhinoTerminal/data/sdk`다.
+Rhino 실행 여부와 관계없이 개발 워크트리에서 RHP를 빌드할 수 있다. 빌드 스크립트는 대상 출력 파일의 사용 가능 여부를 확인하고 staging 후 교체한다. 파일 잠금으로 교체가 막히면 기존 파일을 보존하고 실제로 막힌 경로와 단계를 확인한다. 빌드와 디스크 반영, 새 Rhino의 실제 로드 확인을 구분한다. .NET 8 SDK와 Windows Rhino 8 SDK를 사용하며 기본 빌드는 설치된 SDK를 참조한다. 선택 SDK 위치는 `src/rhp/RhinoTerminal/data/sdk`다.
 
 ```powershell
 ./src/bridge/build.ps1
@@ -90,13 +90,13 @@ Bridge와 AlmondRhino 출력은 위의 각 `plugin-runtime` 폴더다. Engine을
 
 검증 기록은 `src/bridge/RhinoAlmondBridge/runtime-manifest.json`과 `src/bridge/AlmondRhino/runtime-manifest.json`으로 나뉜다. 모듈별 빌드 후에는 `verify_runtime.py --record --component bridge` 또는 `--component beyond`로 자기 기록만 갱신한다. 통합 시 옵션 없이 검사하면 양쪽 기록과 Engine 바이너리 일치까지 확인한다.
 
-**개발 워크트리에서 구현·빌드·검증 → 소스와 실행 파일을 같은 commit → push·PR·merge → Rhino를 닫고 일상 폴더에서 pull → 사용자 Rhino 시작 시 새 런타임 로드**가 전체 전달 순서다. 실제 로드 검증은 별도 요청이 있을 때 수행한다. 사용자에게 빌드·바이너리 복사·등록 수정을 떠넘기는 소스만의 전달은 하지 않는다. commit, push, merge, 일상 파일 갱신과 실제 로드를 각각 구분해 보고한다.
+**개발 워크트리에서 구현·빌드·검증 → 소스와 실행 파일을 같은 commit → push·PR·merge → 일상 폴더에서 pull → 새 Rhino 시작 시 갱신된 런타임 로드**가 전체 전달 순서다. 실제 로드 검증은 별도 요청이 있을 때 수행한다. 사용자에게 빌드·바이너리 복사·등록 수정을 떠넘기는 소스만의 전달은 하지 않는다. commit, push, merge, 일상 파일 갱신과 실제 로드를 각각 구분해 보고한다.
 
 ## 데이터와 실행 안전
 
 기존 AppData 라이브러리와 명시적 `RHINO_MCP_*_DIR`을 보존한다. 저장소 `asset/`, wheel의 `almond_mcp/data/`, AppData의 이름은 서로 다른 배치다. Bridge와 Python의 라이브러리 경로를 일치시키고 원본 다운로드 URL·manifest 상대 경로·모델 바이트·해시를 임의로 바꾸지 않는다. 자산 준비·등록·갱신의 잠금 범위는 [자산 스펙](src/mcp/asset/SPEC.md)을 따른다.
 
-[공유 DB와 작업자료](src/runtime/CONNECTION-SPEC.md#공유-db와-작업자료)의 잠금·회수·이전 규칙을 따른다. 모델을 이동하거나 이름을 바꾸기 전에 연결을 정상 종료한다.
+[공유 DB와 작업자료](src/runtime/CONNECTION-SPEC.md#공유-db와-작업자료)의 잠금·회수·이전 규칙을 따른다. 모델을 이동하거나 이름을 바꾸기 전에 연결을 정상 종료한다. 기존 프로젝트 DB의 스키마 정합(DB align)이 필요할 때는 런타임에 자동 마이그레이션 코드를 추가하지 않고, 백업을 만든 뒤 에이전트가 대상 DB 스키마를 직접 정렬하고 무결성(`PRAGMA integrity_check`, `PRAGMA foreign_key_check`)을 검증한다.
 
 프로젝트 정보는 `context_04-get_project_info` tool에서 필요한 `option`만 고른다. 파일 작성에는 `plan_03-execute_looping` tool이 반환한 회차 산출물 폴더와 프로젝트 상대경로를 사용한다. 고정 조회와 수정 실행의 경계는 [Inspect](src/mcp/inspect/SPEC.md), [Capture](src/mcp/capture/SPEC.md), [Bridge](src/bridge/SPEC.md#문서-변경과-비동기-결과)를 따른다. 결과가 미확정인 수정을 자동으로 재시도하지 않는다.
 

@@ -66,22 +66,9 @@ class PlanningStore:
                 artifact_dir TEXT NOT NULL DEFAULT '',
                 feedback TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'pending' REFERENCES workflow_statuses(status) ON DELETE RESTRICT,
-                revision INTEGER NOT NULL DEFAULT 1 CHECK(revision >= 1),
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (plan_id, version_no)
-            )
-        """)
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS plan_revisions (
-                plan_id TEXT NOT NULL REFERENCES generation_plans(plan_id) ON DELETE CASCADE,
-                version_no INTEGER NOT NULL CHECK(version_no >= 1),
-                revision INTEGER NOT NULL CHECK(revision >= 1),
-                operation TEXT NOT NULL,
-                snapshot_json TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                PRIMARY KEY (plan_id, version_no, revision),
-                FOREIGN KEY (plan_id, version_no) REFERENCES plan_versions(plan_id, version_no) ON DELETE CASCADE
             )
         """)
         connection.execute(
@@ -102,9 +89,7 @@ class PlanningStore:
         initialize_file_relations(self, connection)
         initialize_minute_timestamps(connection)
         from almond_mcp.plan.file_schema import migrate_plan_files
-        for plan_id in migrate_plan_files(connection):
-            if connection.execute("SELECT 1 FROM plan_revisions WHERE plan_id=? LIMIT 1", (plan_id,)).fetchone():
-                self._record_generation_revision(connection, plan_id, "migrate_plan_files")
+        migrate_plan_files(connection)
 
     @staticmethod
     def _generation_text(value: str, field: str, *, allow_empty: bool = False) -> str:
@@ -143,20 +128,6 @@ class PlanningStore:
         if type(value) is not int or value < 1:
             raise ValueError("version_no must be an integer >= 1.")
         return value
-
-    @staticmethod
-    def _check_generation_revision(plan: dict | sqlite3.Row, expected_revision: int | None) -> None:
-        if expected_revision is None:
-            return
-        if type(expected_revision) is not int or expected_revision < 1:
-            raise ValueError("expected_revision must be an integer >= 1.")
-        if expected_revision != plan["revision"]:
-            raise ValueError(
-                (
-                    "Plan revision conflict: expected {0}, current {1}. Read the current plan before updating; "
-                    "no change was made."
-                ).format(expected_revision, plan["revision"])
-            )
 
     @staticmethod
     def _validate_generation_refs(connection, scene_ids, component_ids, phase_id=None) -> None:
@@ -323,7 +294,6 @@ class PlanningStore:
             "phase": dict(phase) if phase else None,
             "version_no": selected_version,
             "current_version_no": current_version,
-            "revision": ver_row["revision"],
             "read_only": selected_version != current_version,
             "plan_artifact_dir": plan_row["artifact_dir"],
             "artifact_dir": ver_row["artifact_dir"],
@@ -353,40 +323,20 @@ class PlanningStore:
             )]
         return result
 
-    def _record_generation_revision(
-        self, connection, plan_id: str, operation: str, *, bump_revision: bool = True,
-    ) -> dict[str, Any]:
+    def _touch_generation_plan(self, connection, plan_id: str) -> dict[str, Any]:
         now = _utc_now()
         version_no = connection.execute(
             "SELECT version_no FROM generation_plans WHERE plan_id=?", (plan_id,)
         ).fetchone()[0]
-        if bump_revision:
-            revision = connection.execute(
-                "SELECT COALESCE(MAX(revision), 0) + 1 FROM plan_revisions WHERE plan_id=? AND version_no=?",
-                (plan_id, version_no),
-            ).fetchone()[0]
-            connection.execute(
-                "UPDATE plan_versions SET revision = ?, updated_at = ? WHERE plan_id = ? AND version_no = ?",
-                (revision, now, plan_id, version_no),
-            )
-            connection.execute(
-                "UPDATE generation_plans SET updated_at = ? WHERE plan_id = ?",
-                (now, plan_id),
-            )
-        else:
-            revision = connection.execute(
-                "SELECT revision FROM plan_versions WHERE plan_id=? AND version_no=?",
-                (plan_id, version_no),
-            ).fetchone()[0]
-        snapshot = self._read_generation_plan(connection, plan_id)
         connection.execute(
-            """
-            INSERT INTO plan_revisions (plan_id, version_no, revision, operation, snapshot_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (plan_id, version_no, revision, operation, _json(snapshot), now),
+            "UPDATE plan_versions SET updated_at = ? WHERE plan_id = ? AND version_no = ?",
+            (now, plan_id, version_no),
         )
-        return snapshot
+        connection.execute(
+            "UPDATE generation_plans SET updated_at = ? WHERE plan_id = ?",
+            (now, plan_id),
+        )
+        return self._read_generation_plan(connection, plan_id)
 
     def create_plan(
         self,
@@ -444,22 +394,20 @@ class PlanningStore:
             connection.execute(
                 """
                 INSERT INTO plan_versions(
-                    plan_id, version_no, grounding, goal, status, revision, created_at, updated_at
-                ) VALUES (?, 1, ?, ?, 'pending', 1, ?, ?)
+                    plan_id, version_no, grounding, goal, status, created_at, updated_at
+                ) VALUES (?, 1, ?, ?, 'pending', ?, ?)
                 """,
                 (plan_id, grounding, goal, now, now),
             )
             self._write_generation_refs(connection, plan_id, scene_ids, component_ids)
             self._write_plan_files(connection, plan_id, file_names)
-            result = self._record_generation_revision(connection, plan_id, "create_plan", bump_revision=False)
+            result = self._read_generation_plan(connection, plan_id)
         return result
 
     def get_plan(
-        self, plan_id: str, revision: int | None = None, version_no: int | None = None,
+        self, plan_id: str, version_no: int | None = None,
     ) -> dict[str, Any] | None:
-        """Read current state or an immutable snapshot in the selected Version."""
-        if revision is not None and (type(revision) is not int or revision < 1):
-            raise ValueError("revision must be an integer >= 1.")
+        """Read current or historical Version of a Plan."""
         if version_no is not None:
             self._version_number(version_no)
         with self._connect() as connection:
@@ -470,17 +418,7 @@ class PlanningStore:
             if current is None:
                 return None
             selected = current[0] if version_no is None else version_no
-            if revision is None:
-                return self._read_generation_plan(connection, plan_id, version_no=selected)
-            row = connection.execute(
-                "SELECT snapshot_json FROM plan_revisions WHERE plan_id=? AND version_no=? AND revision=? LIMIT 1",
-                (plan_id, selected, revision),
-            ).fetchone()
-            snapshot = _decode(row["snapshot_json"], None) if row else None
-            if snapshot is not None:
-                snapshot["version_no"] = selected
-                snapshot["read_only"] = True
-            return snapshot
+            return self._read_generation_plan(connection, plan_id, version_no=selected)
 
     def list_plans(
         self, phase_id: str = "", scene_id: str = "", status: str = "", limit: int = 50,
@@ -507,7 +445,7 @@ class PlanningStore:
             ).fetchone()[0]
             rows = connection.execute(
                 """
-                SELECT p.plan_id, p.title, p.version_no, v.status, v.revision,
+                SELECT p.plan_id, p.title, p.version_no, v.status,
                     (SELECT json_group_array(file_name) FROM (
                         SELECT file_name FROM generation_plan_files WHERE plan_id=p.plan_id ORDER BY position
                     )) AS file_names_json
@@ -537,7 +475,7 @@ class PlanningStore:
             ).fetchone()[0]
             rows = connection.execute(
                 """
-                SELECT version_no, status, revision, artifact_dir, feedback, created_at, updated_at
+                SELECT version_no, status, artifact_dir, feedback, created_at, updated_at
                 FROM plan_versions WHERE plan_id=? ORDER BY version_no ASC LIMIT ?
                 """,
                 (plan_id, limit),
@@ -550,35 +488,6 @@ class PlanningStore:
             "total": total,
             "limit": limit,
             "truncated": total > len(versions),
-        }
-
-    def list_plan_revisions(
-        self, plan_id: str, limit: int = 50, version_no: int | None = None,
-    ) -> dict[str, Any]:
-        limit = self._generation_limit(limit)
-        clauses, parameters = ["plan_id=?"], [plan_id]
-        if version_no is not None:
-            clauses.append("version_no=?")
-            parameters.append(self._version_number(version_no))
-        where = " AND ".join(clauses)
-        with self._connect() as connection:
-            connection.execute("BEGIN")
-            if not connection.execute("SELECT 1 FROM generation_plans WHERE plan_id=?", (plan_id,)).fetchone():
-                raise KeyError(f"Unknown plan_id: {plan_id}")
-            total = connection.execute(
-                "SELECT COUNT(*) FROM plan_revisions WHERE " + where, parameters
-            ).fetchone()[0]
-            rows = connection.execute(
-                "SELECT version_no, revision, operation, created_at FROM plan_revisions WHERE "
-                + where + " ORDER BY version_no DESC, revision DESC LIMIT ?",
-                [*parameters, limit],
-            ).fetchall()
-        return {
-            "plan_id": plan_id,
-            "revisions": [dict(row) for row in rows],
-            "total": total,
-            "limit": limit,
-            "truncated": total > len(rows),
         }
 
     def edit_plan(
@@ -603,7 +512,6 @@ class PlanningStore:
         previous_id: str | None = None,
         parent_plan: list[str] | None = None,
         child_plan: list[str] | None = None,
-        expected_revision: int | None = None,
     ) -> PlanningUpdate:
         for field, value in (
             ("grounding", grounding),
@@ -619,7 +527,6 @@ class PlanningStore:
             plan = self._read_generation_plan(connection, plan_id)
             if not plan:
                 raise KeyError(f"Unknown plan_id: {plan_id}")
-            self._check_generation_revision(plan, expected_revision)
             title = plan["title"] if title is None else self._generation_text(title, "title")
             grounding = plan["grounding"] if grounding is None else grounding
             goal = plan["goal"] if goal is None else goal
@@ -688,6 +595,6 @@ class PlanningStore:
             self._write_generation_refs(connection, plan_id, scene_ids, component_ids)
             if file_names != plan["file_name"]:
                 self._write_plan_files(connection, plan_id, file_names)
-            result = self._record_generation_revision(connection, plan_id, "update_plan")
+            result = self._touch_generation_plan(connection, plan_id)
             plan_completed = plan["status"] != "completed" and result["status"] == "completed"
         return PlanningUpdate(result, True, issues, plan_completed=plan_completed)

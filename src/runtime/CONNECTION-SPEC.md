@@ -29,7 +29,7 @@ beyond에서 Rhino까지 종료할 때는 연결을 유지한 채 `connect_05-cl
 `mcp_server.py`는 CLI 진입점과 문서 전용 도구를 등록하며 Plan의 문서 전용 도구는 `../mcp/plan/workspace.py`에서 등록한다. `document_session.py`는 binding 재확인, 세션 lease, `worker.json` 기록과 MCP 실행·종료를 맡는다. 공유 DB gate 아래에서 이전 DB와 종료된 세션을 정리하고 `startup.create_server`를 호출한다. gate를 해제한 뒤 같은 저장소로 `Workspace`를 구성하고 문서 도구와 외부 구성 훅을 순서대로 적용한다. worker는 종료를 기록한 뒤 lease를 반납한다.
 외부 연결의 인자와 작업 수명은 [beyond 연결 계약](beyond/SPEC.md#의존연결-계약)을 따른다.
 
-공유 DB gate와 연결별 요청 직렬화 잠금은 획득을 최대 10초 기다린다. 대기 초과 호출은 operation·native 요청 생성 전 종료하며 소유자의 작업·잠금은 유지한다. 실행 제한과 cleanup·native 완료를 기다리는 시간은 이 10초와 구분한다.
+공유 DB gate(`store.lock`)는 worker 시작(이전 DB 이전·초기화·은퇴 세션 정리)과 종료(은퇴 세션 정리)에서만 배타적으로 잡는다. 일반 도구 호출에서는 `store.lock`을 잡지 않으며, 서로 다른 `.3dm` 세션의 병렬 호출 중 공유 SQLite 쓰기 직렬화는 WAL 모드와 `BEGIN IMMEDIATE`·busy timeout(30초)이 맡는다. 산출물 잠금(`artifacts.lock`)은 일반 파일 쓰기 도구(스크립트·캡처·PDF 출력·문서 저장 등)에 공유(`shared=True`) lease를 사용해 다른 `.3dm` 세션의 병렬 실행을 허용하고, `plan_09-rename_artifact_folder` tool과 중단된 폴더 이름 변경 복구(`workspace-rename.json`)만 배타(`shared=False`) lease를 잡아 진행 중인 파일 쓰기와 경합하지 않게 한다. `store.lock`, `artifacts.lock`과 연결별 요청 직렬화 잠금은 획득을 최대 10초 기다린다. 대기 초과 호출은 operation·native 요청 생성 전 종료하며 소유자의 작업·잠금은 유지한다. 실행 제한과 cleanup·native 완료를 기다리는 시간은 이 10초와 구분한다.
 
 Rhino 플러그인의 assembly·namespace·출력 폴더는 `AlmondRhino`, 클래스는 `RhinoPlugin`·`RhinoHost`다.
 플러그인 GUID는 `39eb74f6-8283-4e43-bf26-f0106d891b75`다.
@@ -71,7 +71,7 @@ Antigravity CLI(`almond agy` / `almond agy resume [UUID]` / `launch.ps1 -Client 
 일상 실행용 Python 환경은 `src/engine/.venv`에 둔다.
 루트 `.venv`가 있으면 저장소 셸·`uv run`의 별도 환경으로 유지보수 대상에 포함한다. 일반 유지보수는 두 환경의 사용 여부를 모두 확인한 뒤 lock 동기화·editable 메타데이터 재설치·검증을 수행한다. 없는 루트 환경은 만들지 않는다. `-VerifyOnly`는 실행 중인 환경에서도 lock 정합성·패키지 호환성·중복·Python 버전·editable 출처/메타데이터를 읽기 전용으로 검사한다. `-Development`는 일상 환경·루트 환경·연결 등록을 변경하지 않는다. 일반 실행에서 자동 동기화하지 않는다.
 
-일상 업데이트는 외부 연결과 작업 중인 Rhino를 정상 종료한 뒤 일상 폴더에서 `git pull --ff-only`를 실행하고 Rhino와 클라이언트를 새로 시작한다. 소스와 대응 RHP가 함께 반영된다. 최초 설치와 등록 확인은 [설치 절차](../../AGENTS.md#일상-실행과-최초-설치), 이전 등록·복구 기록의 이관은 [기존 설치 전환](beyond/SPEC.md#기존-설치-전환)을 따른다.
+일상 업데이트는 일상 폴더에서 `git pull --ff-only`로 소스와 대응 RHP를 함께 반영한다. 작업 중인 Rhino는 이미 로드한 assembly를 계속 사용한다. 갱신한 RHP는 반영 후 새로 시작한 Rhino에서 로드한다. Python 공통 도구가 바뀌면 관련 MCP 세션을 정상 종료하고 새로 시작한다. 최초 설치와 등록 확인은 [설치 절차](../../AGENTS.md#일상-실행과-최초-설치), 이전 등록·복구 기록의 이관은 [기존 설치 전환](beyond/SPEC.md#기존-설치-전환)을 따른다.
 
 의존성이 바뀐 업데이트는 pull 후 클라이언트를 시작하기 전에 `./src/mcp/rebuild_environment.ps1 -VerifyOnly`로 확인한다. 실패 시 해당 환경의 MCP 클라이언트·host/worker·관리형 Rhino 연결을 정상 종료한 뒤 같은 스크립트를 `-VerifyOnly` 없이 실행한다. 환경이 사용 중이면 변경 전에 경로·PID와 함께 중단한다.
 

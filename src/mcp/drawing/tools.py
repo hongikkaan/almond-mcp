@@ -422,7 +422,13 @@ def register(mcp, context):
                 "mutation_state": "unknown" if dispatched else "not_started"}, ensure_ascii=False)
 
         if response.get("status") != "success":
-            return json.dumps(response, ensure_ascii=False)
+            return json.dumps({
+                **error_payload(
+                    response.get("message") or "Layout management failed.",
+                    error_code=response.get("error_code") or "layout_management_error",
+                ),
+                "mutation_state": response.get("mutation_state") or ("unknown" if dispatched else "not_started"),
+            }, ensure_ascii=False)
         native = response.get("result")
         if response.get("result_error") or not isinstance(native, dict) or not native.get("layout_id"):
             return json.dumps({**error_payload(
@@ -566,7 +572,13 @@ def register(mcp, context):
                 "mutation_state": "unknown" if dispatched else "not_started"}, ensure_ascii=False)
 
         if response.get("status") != "success":
-            return json.dumps(response, ensure_ascii=False)
+            return json.dumps({
+                **error_payload(
+                    response.get("message") or "Detail management failed.",
+                    error_code=response.get("error_code") or "detail_management_error",
+                ),
+                "mutation_state": response.get("mutation_state") or ("unknown" if dispatched else "not_started"),
+            }, ensure_ascii=False)
         native = response.get("result")
         if response.get("result_error") or not isinstance(native, dict) or not native.get("detail_id"):
             return json.dumps({**error_payload(

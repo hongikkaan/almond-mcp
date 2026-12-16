@@ -828,6 +828,141 @@ class OutputCommit(unittest.TestCase):
         self.assertEqual(preserved.GetUserString("ps:source_layer"), "Model::Walls")
         self.assertEqual(list(preserved.UserDictionary["ps:sources"]), ["a-wall", "b-wall"])
 
+    def test_none_hatch_index_minus_one_does_not_fall_back_to_solid(self):
+        ps = load_plan_section()
+        ps.R.RhinoMath.UnsetIntIndex = -2147483647
+        ps.D.ObjectSectionFillRule = SimpleNamespace(ClosedCurves="ClosedCurves")
+        ps.D.ObjectSectionAttributesSource = SimpleNamespace(FromObject="object", FromSectioner="sectioner")
+        ps.D.ObjectLinetypeSource = SimpleNamespace(LinetypeFromObject="object")
+        ps.G.Mesh = type("Mesh", (), {})
+        ps.G.Brep = type("Brep", (), {"CreatePlanarBreps": staticmethod(lambda curves, _tol: list(curves))})
+
+        class SectionStyle:
+            def __init__(self, hatch_index, bg_mode="None"):
+                self.HatchIndex = hatch_index
+                self.BackgroundFillMode = bg_mode
+                self.BackgroundFillColor = SimpleNamespace(A=255)
+                self.BoundaryColor = SimpleNamespace(A=0)
+                self.BoundaryPrintColor = SimpleNamespace(A=0)
+                self.HatchRotationRadians = 0.0
+                self.HatchScale = 1.0
+                self.HatchPatternColor = SimpleNamespace(A=0)
+                self.SectionFillRule = "ClosedCurves"
+
+            def GetBoundaryLinetype(self):
+                return None
+
+            def DataCRC(self, _):
+                return hash((self.HatchIndex, self.BackgroundFillMode))
+
+        ps.D.SectionStyle = lambda s: SectionStyle(s.HatchIndex, s.BackgroundFillMode)
+        ps.D.SectionAttributesSource = None
+        ps.D.ObjectAttributes = lambda: SourceAttrs(None)
+
+        class SourceAttrs(Attributes):
+            ColorSource = "ColorFromObject"
+            PlotColorSource = "object"
+            PlotWeightSource = "object"
+            LinetypeSource = "object"
+            SectionAttributesSource = "object"
+            ObjectColor = SimpleNamespace(ToArgb=lambda: 0)
+            PlotColor = SimpleNamespace(ToArgb=lambda: 0)
+            LinetypeIndex = -1
+            LinetypePatternScale = 1.0
+
+            def __init__(self, style):
+                super().__init__({})
+                self._style = style
+
+            def DrawColor(self, _doc):
+                return self.ObjectColor
+
+            def ComputedPlotColor(self, _doc):
+                return self.PlotColor
+
+            def ComputedPlotWeight(self, _doc):
+                return 0.35
+
+            def GetCustomLinetype(self):
+                return None
+
+            def GetCustomSectionStyle(self):
+                return self._style
+
+            def SetCustomSectionStyle(self, style):
+                self._style = style
+
+        clip = Clipping()
+        doc = document(clip)
+        doc.HatchPatterns = SimpleNamespace(
+            FindIndex=lambda _i: None,
+            FindName=lambda _n: SimpleNamespace(Index=0),
+        )
+        doc.Layers.AddPath("Walls")
+        doc.Layers.items[0].GetCustomSectionStyle = lambda: None
+        solid_curve = SimpleNamespace(IsClosed=True, Duplicate=lambda: SimpleNamespace())
+        solid_geo = SimpleNamespace(
+            IsSolid=True,
+            Faces=SimpleNamespace(Count=6),
+            GetBoundingBox=lambda _acc: SimpleNamespace(GetCorners=lambda: [Point(0, 0, -1), Point(0, 0, 1)]),
+        )
+
+        # Pattern=None (-1) with no BackgroundFillMode must produce section lines only (zero hatches)
+        none_style = SectionStyle(-1, "None")
+        none_resolved = ps.resolved_attributes(doc, SourceAttrs(none_style))
+        self.assertEqual(none_resolved.GetCustomSectionStyle().HatchIndex, -1)
+        with (patch.object(ps, "intersect", return_value=[solid_curve]),
+              patch.object(ps, "clean_closed_curve", side_effect=lambda c, *_: ([c], [])),
+              patch.object(ps, "planar_union", side_effect=lambda r, *_: r),
+              patch.object(ps, "section_region_contributors", side_effect=lambda regs, *_: [{} for _ in regs]),
+              patch.object(ps, "region_boundaries", return_value=[solid_curve]),
+              patch.object(ps, "section_line_sources", return_value=({"w1"}, {"w1"})),
+              patch.object(ps, "create_hatches", side_effect=AssertionError("create_hatches should not run for Pattern=None"))):
+            out_none = ps.sections(doc, [dict(geometry=solid_geo, bounds=solid_geo.GetBoundingBox(True),
+                                              source="w1", resolved=none_resolved)], Plane.WorldXY, True)
+        self.assertEqual([i["role"] for i in out_none], ["section"])
+
+        # Intentional SolidColor background fill still produces hatch
+        class Vec(Point):
+            def __mul__(self, other):
+                if isinstance(other, Point):
+                    return self.X * other.X + self.Y * other.Y + self.Z * other.Z
+                return Vec(self.X * other, self.Y * other, self.Z * other)
+
+            def __add__(self, other):
+                return Vec(self.X + other.X, self.Y + other.Y, self.Z + other.Z)
+
+        plane_vec = Plane(Vec(0, 0, 0), Vec(1, 0, 0), Vec(0, 1, 0))
+        solid_bg_resolved = ps.resolved_attributes(doc, SourceAttrs(SectionStyle(-1, "SolidColor")))
+        fake_hatch = SimpleNamespace(IsValid=True, Plane=plane_vec, PatternRotation=0.0, BasePoint=Point(0, 0, 0))
+        with (patch.object(ps, "intersect", return_value=[solid_curve]),
+              patch.object(ps, "clean_closed_curve", side_effect=lambda c, *_: ([c], [])),
+              patch.object(ps, "planar_union", side_effect=lambda r, *_: r),
+              patch.object(ps, "section_region_contributors", side_effect=lambda regs, *_: [{} for _ in regs]),
+              patch.object(ps, "region_boundaries", return_value=[solid_curve]),
+              patch.object(ps, "section_line_sources", return_value=({"w1"}, {"w1"})),
+              patch.object(ps, "create_hatches", return_value=[fake_hatch])):
+            out_bg = ps.sections(doc, [dict(geometry=solid_geo, bounds=solid_geo.GetBoundingBox(True),
+                                            source="w1", resolved=solid_bg_resolved)], plane_vec, True)
+        self.assertEqual([i["role"] for i in out_bg], ["section", "hatch"])
+
+    def test_bake_purges_stale_plansection_version_objects_while_preserving_current(self):
+        ps = load_plan_section()
+        clip = Clipping()
+        doc = document(clip)
+        old, unowned = previous_output(doc, clip)
+        stale_v1 = drawing_object("stale-v1", Attributes({"ps:generator": "PlanSection/1", "ps:clip": "other"}), serial=40)
+        doc.Objects.active[stale_v1.Id] = stale_v1
+
+        def sections(*_):
+            return [ps.output(Geometry(), Attributes({}), "section", {"wall"})]
+
+        result = run_section(ps, doc, clip, sections, operation="Create")
+        self.assertEqual(result["status"], "completed", result)
+        self.assertNotIn(stale_v1.Id, doc.Objects.active)
+        for kept in unowned:
+            self.assertIn(kept, doc.Objects.active)
+
 
 if __name__ == "__main__":
     unittest.main()

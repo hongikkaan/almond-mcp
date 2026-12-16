@@ -16,6 +16,7 @@ param(
 
     [string]$StateDb,
     [string]$WorkDir = (Get-Location).Path,
+    [string]$ProjectRoot = '',
     [string]$Prompt,
     [switch]$CheckOnly,
     [switch]$RhinoTerminal,
@@ -89,6 +90,7 @@ if (-not (Test-Path -LiteralPath $pythonPath -PathType Leaf)) { throw 'The check
 
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $fullWorkDir = [IO.Path]::GetFullPath($WorkDir)
+$effectiveProjectRoot = if ($ProjectRoot) { [IO.Path]::GetFullPath($ProjectRoot) } else { $fullWorkDir }
 $antigravityTempRoot = Join-Path ([IO.Path]::GetFullPath($TempRoot)) 'antigravity'
 $mcpRoot = Join-Path $antigravityTempRoot $SessionToken
 $agentsDir = Join-Path $mcpRoot '.agents'
@@ -102,7 +104,7 @@ $previousInput = [Console]::InputEncoding
 $previousOutput = [Console]::OutputEncoding
 $previousPipe = $OutputEncoding
 $previousProjectRoot = $env:ALMOND_PROJECT_ROOT
-$env:ALMOND_PROJECT_ROOT = $fullWorkDir
+$env:ALMOND_PROJECT_ROOT = $effectiveProjectRoot
 try {
     [Console]::InputEncoding = $utf8
     [Console]::OutputEncoding = $utf8
@@ -142,7 +144,7 @@ try {
         PYTHONUTF8 = '1'
         PYTHONIOENCODING = 'utf-8'
         PYTHONDONTWRITEBYTECODE = '1'
-        ALMOND_PROJECT_ROOT = $fullWorkDir
+        ALMOND_PROJECT_ROOT = $effectiveProjectRoot
     }
     $inheritedVars = @('TEMP', 'TMP', 'TMPDIR', 'LOCALAPPDATA', 'WINDIR',
         'RHINO_MCP_LIBRARY_DIR', 'RHINO_MCP_DRAWING_ASSET_DIR', 'RHINO_MCP_DIAGRAM_ASSET_DIR',
@@ -160,7 +162,7 @@ try {
             $serverName = [ordered]@{
                 command = $pythonPath
                 args = @($pythonArgs)
-                cwd = $fullWorkDir
+                cwd = $effectiveProjectRoot
                 timeoutSeconds = 600
                 env = $serverEnv
             }

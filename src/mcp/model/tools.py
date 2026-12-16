@@ -37,32 +37,12 @@ def register(mcp, context):
         validate_field_groups(field_groups, GROUPS)
         library = context.material_library
         materials = library.list(category=category, query=query)
-        manifest = library.directory.absolute() / "manifest.json"
-        setup = ""
-        try:
-            # Check the path itself so an existing symlink is not treated as an absent file.
-            manifest.lstat()
-        except FileNotFoundError:
-            setup = (f'활성 라이브러리 폴더가 없으면 먼저 만들고, "{manifest}"에 '
-                     'UTF-8(BOM 없음) JSON 파일 {"materials": []}을 새로 만든다. ')
-        except OSError:
-            setup = f'활성 라이브러리의 "{manifest}" 경로와 접근 권한을 먼저 확인한다. '
-        guide = (
-            f'{setup}재질을 추가하려면 활성 라이브러리의 "{manifest}"에서 materials[]에 JSON 객체를 추가한다. '
-            'material_id(전체 배열에서 중복 금지), name, category, ue_material_slot은 비어 있지 않은 문자열이다. '
-            'material_id와 category는 각각 Rhino 레이어 이름 한 부분으로 쓸 수 있어야 한다. '
-            'base_color는 RGB 정수 3개(0..255), metallic, roughness, opacity는 각각 숫자(0..1)다. '
-            '저장 후 beyond는 connect_04-disconnect tool로 해제하고 connect_02-session tool로 같은 문서에 다시 연결한다. '
-            'RhinoTerminal은 /exit 후 같은 문서에서 almond를 다시 시작한다. '
-            'model_04-list_materials tool의 query에 새 material_id를 넣어 정확히 일치하는 ID가 있는지 확인한다.'
-        )
         payload = {
             "total": len(materials),
             "materials": select_records(materials, field_groups, {"material_id", "name", "category"}, GROUPS),
             "library_dir": str(library.directory),
-            "next_step_guide": guide,
         }
-        return json.dumps(select_fields(payload, field_groups, {"total", "materials", "next_step_guide"}, GROUPS))
+        return json.dumps(select_fields(payload, field_groups, {"total", "materials"}, GROUPS))
 
     @public_tool(mcp, "model_01-assign_material", standalone=needs_document)
     def assign_material(
@@ -74,7 +54,7 @@ def register(mcp, context):
         construction_system: str | None = None,
         category: str | None = None,
     ) -> str:
-        """Apply a material and pass the validated role to Rhino, including a blank role."""
+        """Assign a material, preserving or replacing the role of each object."""
         material = context.material_library.get(material_id)
         if not material:
             known = ", ".join(sorted(context.material_library.materials)) or "none loaded"
@@ -103,7 +83,9 @@ def register(mcp, context):
                     f"Material '{material_id}' is not a typical finish for "
                     f"{construction_system} (typical: {', '.join(typical)}).")
 
-        extra_strings = {"Floor": floor or "", "structural_role": structural_role}
+        # The native assignment contract preserves each existing role on blank input.
+        role = "" if structural_role == "preserve_existing" else structural_role
+        extra_strings = {"Floor": floor or "", "structural_role": role}
         # Omit missing details; an explicit empty string clears the value.
         if construction_detail is not None:
             extra_strings["construction_detail"] = construction_detail

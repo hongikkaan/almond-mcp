@@ -166,6 +166,8 @@ def migrate_project_file_keys(connection):
         return
     columns = {row["name"] for row in connection.execute("PRAGMA table_info(project_files)")}
     description = "description" if "description" in columns else "NULL"
+    required_attachments_json = "required_attachments_json" if "required_attachments_json" in columns else "'[]'"
+    notes = "notes" if "notes" in columns else "NULL"
     for view in ("_scene_records", "_phase_records", "_component_records"):
         connection.execute(f"DROP VIEW IF EXISTS {view}")
     for trigger in ("phase_file_legacy_insert", "phase_file_legacy_update"):
@@ -183,8 +185,10 @@ def migrate_project_file_keys(connection):
         file_name TEXT PRIMARY KEY NOT NULL COLLATE NOCASE CHECK(length(trim(file_name))>0 AND file_name NOT IN ('.','..')
             AND instr(file_name,'/')=0 AND instr(file_name,char(92))=0 AND instr(file_name,':')=0),
         description TEXT,
-        registered INTEGER NOT NULL CHECK(registered IN (0,1))
-    """, f"SELECT file_name,{description},1 FROM project_files", before_drop=lambda: _copy_relations(connection))
+        registered INTEGER NOT NULL CHECK(registered IN (0,1)),
+        required_attachments_json TEXT NOT NULL DEFAULT '[]',
+        notes TEXT
+    """, f"SELECT file_name,{description},1,{required_attachments_json},{notes} FROM project_files", before_drop=lambda: _copy_relations(connection))
     initialize_file_views(connection)
 
 

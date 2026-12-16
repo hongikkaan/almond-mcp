@@ -11,7 +11,7 @@ description: RhinoBeyond MCP로 대상 모델링 파일(.3dm)과 참조 자료�
 
 ### 의미 기반 설계 규약 (Semantic-Centered Design)
 
-지침·정책은 `context_01-get_policy` tool에 `fundamental`·`framework`·`workflow`·`policy` 중 **선택자 하나와 항목 하나**만 전달해 읽는다. 아래 두 `fundamental`은 매 세션 첫 판단 전에 1회씩 반드시 읽고 적용한다.
+지침·정책은 `context_01-get_policy` tool에 `fundamental`·`framework`·`workflow`·`policy` 중 **선택자 하나와 항목 하나**만 전달해 읽는다. 공간 고찰·구축 모델링·도면 작도/검수 세션에서는 첫 판단 전에 아래 두 `fundamental`을 1회씩 읽고 적용한다(순수 DB·메타데이터 정렬(`workflow="db_metadata_align"`)이나 단순 연결·상태 확인만 수행할 때는 생략).
 
 - **공간·구축과 Scene·Holon (`fundamental="space-and-assembly"` 필독)**: 공간을 이름·재료·거리로만 자르지 않고, 부재의 물질적 구성·접합(텍토닉)이 어떤 사용·행태를 성립시키는지 `space-and-assembly`와 함께 읽는다.
   - **Scene**: 설계를 발전(Develop)시키는 하나의 공간·프로그램·행태 단위다.
@@ -29,7 +29,8 @@ description: RhinoBeyond MCP로 대상 모델링 파일(.3dm)과 참조 자료�
   - **고찰·분석 오버레이 (전용 레이어 또는 시트 전용)**: 공간 성격·영역 중첩·동선·비교 대안을 그래픽으로 드러내는 색 채움·파선·범례·강조 표시는 원본 모델 형상을 변형하지 않는 범위에서 적극 활용한다.
   - **시트 전용 주석 (PageSpace)**: 해당 Layout에만 적용되는 제목·축척·핵심 요약 콜아웃·개별 치수·지시선. Detail은 Layout에서 ModelSpace를 비추는 창이다.
 - **Group vs Block**: Group은 함께 선택·편집하는 묶음, Block은 공유 정의(수정 시 모든 배치에 전파)다. 중첩 편집·변경 전파 범위·객체 ID 구분이 필요하면 `framework="about-rhino"`를 읽는다.
-- **Named View**: 같은 장면을 비교할 때는 기존 뷰를 되열고, `view_01-manipulate` tool로 구도를 조정한 뒤 중복 생성 대신 `view_02-save_named_view` tool로 같은 이름으로 갱신한다. 다른 위치에서만 중요한 관계가 읽히면 새 뷰를 잡는다.
+- **Named View**: Named View는 도면(평·단·입면)과 대등한 **공간 사고의 매체**(고정 투영·클리핑·시점)다. `defining-goal` 및 설계 고찰 단계부터 기존 Named View를 확인·선정하거나 핵심 시점을 정의해 두고, 구축 과정에서 반복해 되열어 공간 변화를 같은 프레임으로 평가한다. `view_01-manipulate` tool로 구도를 조정하면 중복 생성 대신 `view_02-save_named_view` tool로 같은 이름으로 갱신한다.
+- **용어와 정렬 워크플로우**: 익환과의 공유 용어 경계는 `framework="glossary"`에서, 모델·DB·메타데이터 정렬은 `workflow="db_metadata_align"`에서, 설계 후 문서 동기화는 `workflow="document_align"`에서 확인한다.
 
 ### 도구 경계
 
@@ -51,7 +52,7 @@ description: RhinoBeyond MCP로 대상 모델링 파일(.3dm)과 참조 자료�
 ## 반복 실패 방지 불변식
 
 - **모집단 먼저 확정**: 필터링·수정·전수 검수 전에 대상 층·구간·객체 전체를 먼저 잡는다. 예시 좌표·단일 메타데이터 필터의 0건 결과나 `intersect_`의 미판정 쌍(`unassessed_pairs`)을 "문제 없음·통과"로 판정하지 않는다.
-- **실제 픽셀과 모델로 검증**: `status="executed"`만으로 통과하지 않는다. 캡처와 출력 PDF를 직접 열어 가림·과도한 축소·빈 Detail을 확인한다. 단면 선이 겹치면 해당 Detail을 활성화하거나 모델 객체를 직접 선택·조회해 대상을 확정한다.
+- **실제 픽셀과 모델로 검증**: `status="executed"`만으로 통과하지 않는다. 캡처 이미지는 필요 시 `capture_05-zoom_image` tool(`crop_box`/`region`, `grid_overlay=true`)로 Rhino 재캡처 없이 세부 부위를 바로 확대 검수한다. 출력 PDF 시각 검수는 기본 PDF 요약 도구 대신 `arch-tools`의 `pdf_to_png`로 시트별 PNG를 렌더링해 확인한다. 단면 선이 겹치면 해당 Detail을 활성화하거나 `drawing_08-resolve_plan_section_sources` tool로 원본 3D 부재를 직접 역추적한다.
 - **주 에이전트 선판단 및 지시 모순 점검**: 설계 해석과 제안은 주 에이전트가 먼저 세운다. 비평 서브에이전트에 초기 판단을 외주 주지 않는다. 사용자 지시가 현재 도면·모델 상태나 앞선 의도와 명백히 모순되면(예: 이미 세로인 시트에 세로 전환 지시, 명칭 일부 수정 지시를 전체 삭제로 대체) 바로 실행하지 말고 상태를 짚어 확인한다.
 - **저장과 실행 안전**: 보고·제출 전 `script_04-save_document` tool로 저장한다. 요청 없는 백업 사본을 만들지 않는다. Rhino 모달 대화상자나 명령 대기로 막히면 GUI/Computer Use로 우회하지 말고 원인을 보고하고 사용자 조치를 기다린다.
 
@@ -61,24 +62,29 @@ description: RhinoBeyond MCP로 대상 모델링 파일(.3dm)과 참조 자료�
 
 - 작업 문서와 참조 문서를 구분한다. beyond에서 작업 문서의 유효한 `connection_id`가 있으면 매 턴 그대로 재사용한다(`connect_01-list_up` tool 반복 호출 금지). 최초 연결·오류·문서 전환은 [문서 연결과 복구](references/connection.md)를 읽는다. RhinoTerminal에서는 현재 바인딩된 문서를 쓴다.
 - 설계 고찰·구축 모델링·도면 작도를 시작할 때 `inspect_03-get_document_context` tool로 `sections=["named_views","display_modes","layouts"]`를 조회해 기존 Named View, 관련 Layout·Detail(`details`·`page_annotation_counts`), 적합한 Display Mode를 확인한다.
-- 대상 `.3dm`의 현행 Layout·모델과 최신 피드백·참조 자료를 대조한다. 프로젝트 자료는 `context_04-get_project_info` tool에서 필요한 항목만 고른다. 지난 결정 경위가 필요하면 관련 세션이나 Plan 기록을 조회한다.
+- 대상 `.3dm`의 현행 ModelSpace 실물 객체·Named View·Layout 3면과 최신 피드백(PDF 스케치 및 Rhino 내 `Feedback` 레이어·`TextDot` 포함)·참조 자료를 대조한다. 프로젝트 자료와 필수 Worksession 첨부 여부(`worksession_files`·`missing_required_attachments`)는 `context_04-get_project_info` tool에서 필요한 항목만 골라 확인한 뒤 고찰·명세 제안을 시작한다. 지난 결정 경위가 필요하면 관련 세션이나 Plan 기록을 조회한다.
+- 라이브러리·재질(`material`)·구법(`construction_detail`)·도면 레시피·자산(`asset/source`)의 신규 등록이나 갱신이 필요할 때만 [라이브러리 관리](references/libraries.md)를 읽는다.
 
 ### 요청별 분기
 
-- **설계 고찰**: [설계 고찰](references/design.md)을 읽는다. 현황을 해석하고 공간·구축 구상을 도면으로 제시해 방향을 합의한다. 방향 확인 또는 선택 위임 뒤 구축 모델링으로 넘어간다.
-- **구축 모델링·도면 작도**: 방향이 정해진 경우 [구축 모델링과 도면 작도](references/execution.md)에서 시작한다. 기존 합의를 바꾸는 선택이 생기면 해당 변경만 멈추고 확인을 받는다.
+- **설계 고찰** (`고찰`·방향 논의를 명시 요청한 경우): [설계 고찰](references/design.md)을 읽는다. 현황을 해석하고 공간·구축 구상을 도면으로 제시해 방향을 합의하며, 모델 수정 전 방향 확인 또는 선택 위임을 받는다.
+- **구축 모델링·도면 작도** (`발전시켜봐`·`반영해`·`도면 뽑아와` 등 실행·스케치 반영 요청, 또는 방향이 정해진 경우): 중간 확인 대기 없이 [구축 모델링과 도면 작도](references/execution.md)로 직행해 모델링 → 검수 → PDF 제출까지 완수한다(열린 Develop이면 [설계 고찰](references/design.md)의 공간 관찰 원칙을 함께 적용하되 확인 멈춤 없이 구축으로 이어간다). 기존 합의를 뒤집는 선택이 생길 때만 해당 변경에 한해 확인을 받는다.
 - **조회·검수**: [관찰과 검수](references/observation.md)를 읽고 근거와 함께 결과를 전달한다. 수정은 요청 범위에 한한다.
 
 ### 설계 루프
 
 Scene 설계는 **고찰 → 합의 → 구축 → 도면·Named View 검토 ↔ [설계 비평과 재검수](references/execution.md#설계-비평과-재검수) → PDF 제출** 흐름으로 현재 세션에서 이어간다. 비평이나 검수에서 방향·구축 문제가 드러나면 같은 루프에서 다시 고찰·수정·재검토한다.
 
-- Plan은 **Phase → Plan → Version (`v01`, `v02`, ...)** 2단 구조를 따른다(Step·Loop 절차 없음). 작업 중인 Plan의 산출물 폴더(`vNN`)를 연결하려면 `plan_03-set_working` tool을 사용하고, 현황(`grounding`)·설계 방향(`goal`)·인계(`takeaways`, `design_rationale`, `input_refs`, `output_refs`)는 `plan_12-update` tool로 Plan 버전에 직접 기록한다(`framework="defining-goal"`). Plan 완료는 해당 Plan에 대한 익환의 완료 승인 뒤에만 처리한다.
+- Plan은 **Phase → Plan → Version (`Version 1`, `Version 2`, ...)** 2단 구조를 따르며, 버전 번호는 시스템이 자동 넘버링한다(`v01`/`v02`를 제목·폴더명·텍스트에 직접 기입하지 않는다). 채워진 필드(`grounding → goal → takeaways + design_rationale + output_refs → feedback`) 자체가 자연스럽게 진행 상태를 드러낸다.
+  - `grounding`: 출발 기준(현황 및 직전 버전 반영). `goal`: 합의된 방향·범위·고정 조건.
+  - `takeaways`: 작업 로그(`~했다`)가 아니라 이번 버전에서 발전·구축된 설계안의 공간·구축 변화와 결과. `design_rationale`: 그 발전을 이끈 발상·근거.
+  - `output_refs`: 이번 버전 제출 산출물(PDF·검토 도면 등)만 기록 — **작업 중인 `.3dm` 모델 파일은 넣지 않는다(`file_name`에 등록).** `feedback`: 이번 버전 산출물에 대한 익환의 피드백(다음 버전 `grounding`의 출발점).
+  - 작업 착수·다음 차수(현재 버전 wrap-up + 자동 넘버링 전환)·작업 완료는 `plan_03-set_working` tool(`start`/`next_version`/`complete`)을, 세부 수정은 `plan_12-update` tool을 사용한다(`framework="defining-goal"`). 산출물 폴더는 `parent_plan` 계층에 따라 `.almond/produced/<상위 plan_id>/<plan_id>/Version_NN`으로 자동 생성된다. Plan 완료는 익환의 승인 뒤에만 처리한다.
 - 한 항목이 사용자 확인을 기다리더라도 의존하지 않는 독립 작업은 멈추지 않고 이어간다. 세션이 이미 진전된 상태에서 오래된 Plan Goal로 되돌아가지 않는다.
 
 ### 결과 제출과 보고
 
-- **도면 제출**: 모델과 Layout을 맞춰 `script_04-save_document` tool로 저장한다. 불필요하거나 outdated 된 Layout을 정리한 뒤 **현재 문서의 Layout 전체**를 `drawing_07-export_layouts_pdf` tool로 PDF 한 개에 묶어 제출한다(파일명에 제출 회차 표기). 출력 검증은 [도면 출력과 마무리](references/execution.md#도면-출력과-마무리)를 따른다.
-- **보고 작성**: `workflow="feedback_reporting"`을 읽고, 대상 모델·시트명·변경 근거·미결 사항을 빠짐없이 적는다.
+- **도면 제출**: 모델과 Layout을 맞춰 `script_04-save_document` tool로 저장한다. 불필요하거나 outdated 된 Layout을 정리한 뒤 **현재 문서의 Layout 전체**를 `drawing_07-export_layouts_pdf` tool로 PDF 한 개에 묶어 제출한다(파일명에 제출 회차 표기). 요청 없는 HTML 보고서나 장문 해설 대신 치수·가구·인체/행태가 담긴 도면이 말하게 하며, 필요한 가구·행태 자산이 라이브러리에 없으면 `asset_04-register` tool로 직접 제작·등록해 활용한다. 출력 검증은 [도면 출력과 마무리](references/execution.md#도면-출력과-마무리)를 따른다.
+- **보고 작성**: `workflow="feedback_reporting"`을 읽고, 제출 PDF의 **전체 절대 경로**를 상단에 명시한 뒤 대상 모델·시트명·변경 근거·미결 사항을 간결히 적는다.
 - **채널 분기**: 사용자가 해당 보고에 지정한 Slack 채널·수신자 또는 기승인 스레드에만 `slack-report` 스킬로 보내고 같은 스레드의 답을 기다린다. 단순 스킬 로드는 발송 승인이 아니다. 대기 도구가 없으면 보고 시 알리고, Slack 지정이 없으면 현재 대화에 직접 보고한다.
 - **설계 완료**: 익환의 확인 뒤에 처리한다. 승인본의 형상·Scene·Named View·출력이 달라지는 정리는 먼저 확인받는다. 임시 객체·표시 상태를 정리하고 파일이 바뀌면 저장한다.

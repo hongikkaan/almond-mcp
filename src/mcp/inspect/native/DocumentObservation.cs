@@ -160,10 +160,11 @@ namespace RhinoAlmondBridge
                     var entry = new JObject { ["name"] = view.MainViewport.Name, ["id"] = view.MainViewport.Id.ToString() };
                     if (view is RhinoPageView page)
                     {
+                        bool includeClippingIds = section == "layout_details";
                         var details = new JArray();
                         foreach (var detail in page.GetDetailViews() ?? Array.Empty<DetailViewObject>())
                         {
-                            details.Add(DescribeDetail(detail, pageMm, clippingPlanes));
+                            details.Add(DescribeDetail(detail, pageMm, clippingPlanes, includeClippingIds));
                         }
                         entry["details"] = details;
                         annotationCounts.TryGetValue(page.MainViewport.Id, out var counts);
@@ -222,7 +223,8 @@ namespace RhinoAlmondBridge
         internal static JObject DescribeDetail(
             DetailViewObject detail,
             double pageMm,
-            IReadOnlyList<ClippingPlaneObject> clippingPlanes)
+            IReadOnlyList<ClippingPlaneObject> clippingPlanes,
+            bool includeClippingIds = true)
         {
             var vp = detail.Viewport;
             var dg = detail.DetailGeometry;
@@ -262,18 +264,22 @@ namespace RhinoAlmondBridge
             }
             JToken targetToken = vp != null && vp.CameraTarget.IsValid ? Coordinates(vp.CameraTarget) : JValue.CreateNull();
             JToken dirToken = vp != null && vp.CameraDirection.IsValid ? Coordinates((Point3d)vp.CameraDirection) : JValue.CreateNull();
-            return new JObject
+            var obj = new JObject
             {
                 ["detail_id"] = detail.Id.ToString(),
                 ["scale"] = scaleToken,
                 ["projection"] = projection,
                 ["display_mode"] = displayMode == null ? JValue.CreateNull() : new JValue(displayMode),
                 ["locked"] = locked,
-                ["clipping_plane_ids"] = clipIds,
                 ["bounds_mm"] = boundsToken,
                 ["camera_target"] = targetToken,
                 ["camera_direction"] = dirToken
             };
+            if (includeClippingIds)
+                obj["clipping_plane_ids"] = clipIds;
+            else
+                obj["clipping_plane_count"] = clipIds.Count;
+            return obj;
         }
 
         private static bool ReadBoolean(JObject request, string name, bool fallback, out bool value)

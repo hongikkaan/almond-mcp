@@ -71,7 +71,6 @@ def test_migrate_phase_file_targets(tmp_path, call_tool):
                        [(owner, name, pos) for owner in (phase_id, empty_id) for pos, name in enumerate(files)])
         db.execute('UPDATE generation_phases SET file_name=?', (files[0],))
         db.execute('INSERT INTO _project_file_locations(file_name,model_path) VALUES(?,?)', ('Site.3dm', source_model))
-        db.execute("UPDATE plan_revisions SET snapshot_json=json_remove(snapshot_json,'$.file_name')")
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         migrated, reopened = workers.map(AlmondStore, [database, database])
@@ -80,8 +79,7 @@ def test_migrate_phase_file_targets(tmp_path, call_tool):
                 (moved_scene, []), (edited, ['Site.3dm']), (conflict, [])]
     for original, matched in expected:
         assert migrated.get_plan(original['plan_id'])['file_name'] == matched
-        assert 'file_name' not in migrated.get_plan(original['plan_id'], revision=original['revision'])
-        assert reopened.get_plan(original['plan_id'])['revision'] == original['revision'] + int(bool(matched))
+        assert reopened.get_plan(original['plan_id'])['file_name'] == matched
     assert migrated.create_plan('New', phase_id=empty_id)['file_name'] == []
     assert migrated.get_phase(empty_id)['legacy_file_candidates'] == files
     assert migrated.get_phase(phase_id)['legacy_file_candidates'] == files

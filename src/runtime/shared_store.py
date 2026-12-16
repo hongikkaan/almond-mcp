@@ -1,12 +1,15 @@
 """Coordinate shared SQLite work and per-call files through public MCP middleware.
 
-The reviewed Rhino-only tools may run in parallel in different workers. Operations that can touch SQLite, including
-initial indexing, hold one OS file lease through the connection close/checkpoint.
+StoreGate (`store.lock`) serializes worker startup/shutdown maintenance. Normal
+tool calls across different .3dm sessions run concurrently without holding
+`store.lock` (SQLite WAL + BEGIN IMMEDIATE + busy_timeout serializes DB writes).
+Artifact writes hold a shared `artifacts.lock` lease while folder renames and
+rename recovery hold an exclusive `artifacts.lock` lease.
 """
 from __future__ import annotations
 
 import asyncio
-from contextlib import AsyncExitStack, closing, nullcontext
+from contextlib import AsyncExitStack
 from contextvars import ContextVar
 import json
 import os
@@ -28,13 +31,13 @@ from fastmcp.server.middleware import Middleware
 from fastmcp.tools import ToolResult
 
 
-from project import (ExclusiveFile, LOCK_WAIT_SECONDS, STORAGE_PROTOCOL, serial_gate, read_binding,
+from project import (FileLease, LOCK_WAIT_SECONDS, STORAGE_PROTOCOL, serial_gate, read_binding,
                      read_json, verify_process, write_json)
 from native_request import RequestBatch
 
 
-# These reviewed tools use the native bridge and files, without opening SQLite.
-# All other upstream tools conservatively share the DB gate.
+# These reviewed tools use the native bridge and files without reading the
+# workspace Plan unless also listed in WORKSPACE_NATIVE_TOOLS.
 NATIVE_ONLY_TOOLS = frozenset({
     "execute_rhino_script", "save_rhino_document",
     "get_rhino_context", "get_defined_viewcapture", "get_current_viewcapture", "analyze_block_reculviely",
@@ -42,8 +45,7 @@ NATIVE_ONLY_TOOLS = frozenset({
     "resolve_object_intersection", "export_layouts_pdf", "resolve_plan_section_sources",
     "manipulate_view", "save_named_view",
 })
-# These tools need the selected Plan even when their implementation uses only
-# native/files. Keep its DB gate until dispatch/completion and artifact fencing.
+# These native/file tools still need the selected Plan's artifact_dir snapshot.
 WORKSPACE_NATIVE_TOOLS = frozenset({"execute_rhino_script",
     "get_defined_viewcapture", "get_current_viewcapture", "capture_rhino_inspection",
     "resolve_object_intersection", "export_layouts_pdf"})
@@ -67,14 +69,18 @@ def capture_file_write(name, arguments):
 
 class StoreGate:
     """A cancellable asynchronous wait, or a bounded startup wait, for an OS lease."""
-    def __init__(self, storage: str | Path, timeout: float = LOCK_WAIT_SECONDS):
-        self.path = Path(storage) / ".sessions" / "store.lock"
+    def __init__(self, storage: str | Path, timeout: float = LOCK_WAIT_SECONDS, *,
+                 shared: bool = False, lock_name: str = "store.lock",
+                 timeout_message: str = "Another connection is using the shared DB. No operation was started."):
+        self.path = Path(storage) / ".sessions" / lock_name
         self.timeout = timeout
+        self.shared = shared
+        self.timeout_message = timeout_message
         self.lease = None
 
     def _try_acquire(self) -> bool:
         try:
-            self.lease = ExclusiveFile(self.path)
+            self.lease = FileLease(self.path, shared=self.shared)
             return True
         except OSError as exc:
             if exc.errno not in (32, 33):
@@ -85,7 +91,7 @@ class StoreGate:
         deadline = time.monotonic() + self.timeout
         while not self._try_acquire():
             if time.monotonic() >= deadline:
-                raise TimeoutError("Another connection is using the shared DB. No operation was started.")
+                raise TimeoutError(self.timeout_message)
             time.sleep(0.05)
         return self
 
@@ -93,7 +99,7 @@ class StoreGate:
         deadline = time.monotonic() + self.timeout
         while not self._try_acquire():
             if time.monotonic() >= deadline:
-                raise TimeoutError("Another connection is using the shared DB. No operation was started.")
+                raise TimeoutError(self.timeout_message)
             await asyncio.sleep(0.05)
         return self
 
@@ -109,17 +115,43 @@ class StoreGate:
         self.close()
 
 
-def validate_artifact_writers(storage: str | Path) -> None:
+class ArtifactGate(StoreGate):
+    """Shared/exclusive OS lease on artifacts.lock.
+
+    Normal artifact writers hold a shared lease so different .3dm sessions can
+    write concurrently; folder rename and rename recovery hold an exclusive lease.
+    """
+    def __init__(self, storage: str | Path, *, shared: bool = True, timeout: float = LOCK_WAIT_SECONDS):
+        super().__init__(
+            storage,
+            timeout=timeout,
+            shared=shared,
+            lock_name="artifacts.lock",
+            timeout_message="Another connection is using the shared artifact folder. No operation was started.",
+        )
+
+
+def validate_artifact_writers(storage: str | Path, *, exclusive: bool = False) -> None:
     """Call under artifacts.lock; persist exclusion even after a worker exits.
 
     A timed-out transport can deliver a delayed native frame. An idle receipt
     alone is therefore insufficient: require native stop/drain or Rhino exit.
     This is an operation-lifetime barrier, independent of Plan/Step status.
+
+    Under a shared artifacts.lock (normal parallel writers), another live worker's
+    in-flight ``state == "running"`` operation is allowed to proceed concurrently.
+    Under an exclusive artifacts.lock (folder rename/recovery), no other worker
+    can hold the lock, so any non-completed record must prove drain or Rhino exit.
     """
     # operation.json is the latest call, including read-only calls made by a
     # replacement worker. Keep unresolved file ownership in a separate record.
     for path in (Path(storage) / ".sessions").glob("*/artifact-write.json"):
-        operation = read_json(path)
+        try:
+            operation = read_json(path)
+        except OSError as exc:
+            if exc.errno in (2, 3):
+                continue
+            raise
         if not operation.get("artifact_write") or operation.get("state") == "completed":
             continue
         session = path.parent
@@ -133,6 +165,14 @@ def validate_artifact_writers(storage: str | Path) -> None:
         ready, native = snapshot("ready.json"), snapshot("native.json")
         token = operation.get("token")
         if token == session.name:
+            if not exclusive and operation.get("state") == "running":
+                worker = snapshot("worker.json")
+                worker_identity = {
+                    "pid": operation.get("worker_pid"),
+                    "process_start_ticks": operation.get("worker_start_ticks"),
+                }
+                if not worker.get("closed") and process_identity_alive(worker_identity) is True:
+                    continue
             if ready.get("token") == token and process_identity_alive(ready) is False:
                 continue
             if not rhinocode_settled(session):
@@ -168,12 +208,17 @@ class _DuplicateRemovalPending(RuntimeError):
 
 
 def validate_duplicate_removals(storage, model_path, identities, *, own_token=None):
-    """Call with the store lease before a Scene add or another duplicate removal."""
+    """Check unsettled duplicate-removal markers before a Scene add or another duplicate removal."""
     if not identities:
         return
     model_key = _model_key(model_path)
     for path in (Path(storage) / ".sessions").glob(f"*/{DUPLICATE_MARKER}"):
-        marker = read_json(path)
+        try:
+            marker = read_json(path)
+        except OSError as exc:
+            if exc.errno in (2, 3):
+                continue
+            raise
         if duplicate_removal_settled(path.parent, marker):
             path.unlink(missing_ok=True)
             continue
@@ -389,7 +434,8 @@ class ProjectRuntime(Middleware):
         return response
 
     def _record_duplicate_removal(self, model_path, object_id, envelope):
-        # The workspace-native review keeps StoreGate through admission and dispatch.
+        # Publish atomically before native dispatch so any concurrent or later
+        # Scene admission on the same model/object observes the pending removal.
         marker = Path(self.locations["session_dir"]) / DUPLICATE_MARKER
         write_json(marker, {
             "schema": "almond-duplicate-removal", "storage_protocol": STORAGE_PROTOCOL,
@@ -509,11 +555,6 @@ class ProjectRuntime(Middleware):
             try:
                 await admission.enter_async_context(serial_gate(self.serial, self.queue_timeout))
                 self.validate()
-                gate = (nullcontext() if name in NATIVE_ONLY_TOOLS and name not in WORKSPACE_NATIVE_TOOLS
-                        else StoreGate(self.locations["storage"]))
-                # Waiting has no side effects and remains cancellable.
-                await admission.enter_async_context(gate)
-                self.validate()
                 await anyio.lowlevel.checkpoint()
                 if name == "add_scene_objects":
                     arguments = context.message.arguments or {}
@@ -534,15 +575,23 @@ class ProjectRuntime(Middleware):
                 return ToolResult(content=[], structured_content=body, is_error=True)
 
             artifact_write = writes_artifacts(name, context.message.arguments or {})
-            artifact_gate = StoreGate(self.locations["storage"])
-            artifact_gate.path = Path(self.locations["storage"]) / ".sessions" / "artifacts.lock"
+            exclusive_artifacts = (
+                name == "rename_artifact_folder"
+                or (Path(self.locations["storage"]) / "workspace-rename.json").exists()
+            )
+            artifact_gate = ArtifactGate(
+                self.locations["storage"],
+                shared=not exclusive_artifacts,
+                timeout=self.queue_timeout,
+            )
             save_error = ""
             try:
-                if artifact_write:
+                if artifact_write or exclusive_artifacts:
                     try:
                         await artifact_gate.__aenter__()
-                        validate_artifact_writers(self.locations["storage"])
+                        validate_artifact_writers(self.locations["storage"], exclusive=exclusive_artifacts)
                     except (OSError, RuntimeError, TimeoutError) as exc:
+                        artifact_gate.close()
                         if not capture_file_write(name, context.message.arguments or {}):
                             raise
                         # File persistence is optional to a successful image observation.
