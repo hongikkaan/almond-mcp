@@ -4,10 +4,16 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from almond_mcp.plan.updates import StringListPatch
 
-PLAN_REFS_DESCRIPTION = (
-    '문자열 배열로 전체 교체. 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. '
+PLAN_INPUT_REFS_DESCRIPTION = (
+    '이번 버전 설계의 출발·참고 입력 참조 배열(전체 교체). 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. '
     '예: `file: drawings/A-101.pdf`(프로젝트 루트 기준 상대경로), '
     '`layout: A-101`(Rhino Layout 이름), `named view: Entrance`(Named View 이름). '
+    '생략·`null`은 유지, `[]`는 비운다.'
+)
+PLAN_OUTPUT_REFS_DESCRIPTION = (
+    '이번 Plan 버전에서 만들어 제출한 구체적 설계 산출물 배열(전체 교체). '
+    '예: `file: .almond/produced/plan_xxx/Version_01/review.pdf`, `layout: 1F_PLAN`, `named view: Entry_Iso`. '
+    '작업 중인 `.3dm` 프로젝트 모델 파일은 여기에 넣지 말고 `file_name`에 등록한다. '
     '생략·`null`은 유지, `[]`는 비운다.'
 )
 
@@ -29,9 +35,9 @@ class CreatePhase(PlanningRequest):
 
 class CreatePlan(PlanningRequest):
     target: Literal['plan']
-    title: str | None = Field(None, description='생략하면 goal 또는 grounding 첫 줄에서 생성. 공백만 있는 제목은 거부.')
-    grounding: str = Field('', description='현재 대상 공간·장면·도면의 현황과 출발 기준 서술.')
-    goal: str = Field('', description='이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 회차 질문은 별도로 둔다.')
+    title: str | None = Field(None, description='생략하면 goal 또는 grounding 첫 줄에서 생성. 버전 번호(`v01`/`v02`)는 시스템이 자동 넘버링하므로 제목에 직접 적지 않는다. 공백만 있는 제목은 거부.')
+    grounding: str = Field('', description='현재 대상 공간·장면·도면의 현황과 출발 기준(직전 버전에서 이어받은 상태·검증된 사실).')
+    goal: str = Field('', description='이 Plan에서 합의된 설계 방향·범위·고정 조건·열어둔 탐색 기준. 회차 질문·피드백은 별도로 둔다.')
     phase_id: str = ''
     file_name: list[str] = Field(
         default_factory=list,
@@ -60,7 +66,6 @@ class GetPlan(PlanningRequest):
     target: Literal['plan']
     plan_id: str
     version_no: StrictInt | None = Field(None, description='1 이상. 생략·`null`은 최신 버전.')
-    revision: StrictInt | None = Field(None, description='1 이상. 생략·`null`은 선택한 버전의 최신 상태.')
     include_details: StrictBool = False
 
 
@@ -110,17 +115,17 @@ class UpdatePlan(PlanningRequest):
         description='plan_08-list tool의 request.target=plan 응답에 있는 plans[].plan_id 또는 plan_05-get tool의 plan_id',
     )
     title: str | None = Field(None, description='빈 제목은 거부.')
-    grounding: str | None = Field(None, description='현재 대상 공간·장면·도면의 현황과 출발 기준 서술. 빈 문자열은 내용 삭제.')
+    grounding: str | None = Field(None, description='현재 대상 공간·장면·도면의 현황과 출발 기준(직전 버전에서 이어받은 상태·검증된 사실). 빈 문자열은 내용 삭제.')
     goal: str | None = Field(
         None,
-        description='이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 합의한 범위·완료 기준·고정 조건은 사용자 확인 후에만 변경한다.',
+        description='이 Plan에서 합의된 설계 방향·범위·고정 조건·완료 기준. 합의한 범위·고정 조건은 사용자 확인 후에만 변경한다.',
     )
-    takeaways: str | None = Field(None, description='다음 작업에 넘길 핵심 결론과 확인 사항. 빈 문자열은 내용 삭제.')
-    design_rationale: str | None = Field(None, description='설계 결정의 이유와 근거. 빈 문자열은 내용 삭제.')
-    input_refs: list[str] | None = Field(None, description=PLAN_REFS_DESCRIPTION)
-    output_refs: list[str] | None = Field(None, description=PLAN_REFS_DESCRIPTION)
+    takeaways: str | None = Field(None, description='작업 로그(`~했다`)가 아니라, `grounding`에서 출발해 이번 버전에서 발전·구축된 설계안의 공간·구축·동선 변화와 확인된 결과. 빈 문자열은 내용 삭제.')
+    design_rationale: str | None = Field(None, description='`takeaways`에 담긴 설계 발전을 이끈 발상·문제의식·트레이드오프 판단 근거. 빈 문자열은 내용 삭제.')
+    input_refs: list[str] | None = Field(None, description=PLAN_INPUT_REFS_DESCRIPTION)
+    output_refs: list[str] | None = Field(None, description=PLAN_OUTPUT_REFS_DESCRIPTION)
     artifact_refs: list[str] | None = None
-    feedback: str | None = Field(None, description='현재 버전에 대한 사용자 피드백. 빈 문자열은 내용 삭제.')
+    feedback: str | None = Field(None, description='이번 버전의 `output_refs`에 대한 사용자 피드백·스케치·지적. 비어 있으면 진행 중, 채워지면 다음 버전 `grounding`으로 이어지는 연결 고리. 빈 문자열은 내용 삭제.')
     status: Literal['pending', 'running', 'paused', 'completed', 'failed', 'blocked'] | None = Field(
         None, description='`completed`는 사용자의 완료 결정 후 지정.'
     )
@@ -138,7 +143,6 @@ class UpdatePlan(PlanningRequest):
     previous_id: str | None = Field(None, description='작업 순서상 직전 Plan. 빈 문자열은 연결 해제.')
     parent_plan: list[str] | None = Field(None, description='상대 Plan을 자동 수정하거나 참조 대상의 존재를 검사하지 않음.')
     child_plan: list[str] | None = Field(None, description='상대 Plan을 자동 수정하거나 참조 대상의 존재를 검사하지 않음.')
-    expected_revision: StrictInt | None = Field(None, description='현재 버전의 리비전과 다르면 수정 거부.')
 
 
 CreateRequest = Annotated[CreatePhase | CreatePlan, Field(discriminator="target")]

@@ -1,4 +1,6 @@
-"""Plan-owned artifact folders and their current references in the shared store."""
+"""Plan-owned hierarchical artifact folders and 3-mode working lifecycle."""
+from __future__ import annotations
+
 from datetime import datetime
 import json
 import ntpath
@@ -9,14 +11,20 @@ from typing import Literal
 from pydantic import StrictBool
 
 from almond_mcp.managed_paths import bound_model_path, project_path, relative_path
-from almond_mcp.store_common import _json, _utc_now
+from almond_mcp.store_common import _decode, _json, _utc_now
 from almond_mcp.tool_declarations import public_tool
 from almond_mcp.tool_response import DocumentConnectionRequired, document_required, error_payload
 
 
 ARTIFACT_ROOT = ".almond/produced"
+VERSION_DIR_PREFIX = "Version_"
 TEMP_CLEANUP_FAILED = "temp_cleanup_failed"
 CLEANUP_UNKNOWN = "unknown"
+_MANUAL_VERSION_RE = re.compile(r"^(?:v|ver|version|r|loop)[_\s-]?\d+$", re.IGNORECASE)
+
+
+def version_folder_name(version_no: int) -> str:
+    return f"{VERSION_DIR_PREFIX}{version_no:02d}"
 
 
 class CleanupFailure(RuntimeError):
@@ -63,8 +71,53 @@ def folder_name(name: str) -> str:
     name = name.strip()
     if re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or name.endswith((".", " ")) or name in {".", ".."}:
         raise ValueError("artifact_name must be one Windows folder name, not a path.")
+    if _MANUAL_VERSION_RE.fullmatch(name):
+        raise ValueError("버전 번호(v01/Version_01 등)는 시스템이 자동 넘버링하므로 artifact_name에 직접 입력하지 마세요.")
     # All runtime hosts are local Windows processes using the user's local date.
     return name if re.match(r"^\d{6}_", name) else datetime.now().strftime("%y%m%d_") + name
+
+
+def _ancestor_chain(db, plan_id: str) -> list[tuple[str, str]]:
+    """Walk primary parent_plan[0] upward (cycle-safe) and return [(plan_id, artifact_dir), ...] root-first."""
+    chain: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    current = plan_id
+    while current and current not in seen:
+        seen.add(current)
+        row = db.execute(
+            "SELECT plan_id, artifact_dir, parent_plan_json FROM generation_plans WHERE plan_id = ?",
+            (current,),
+        ).fetchone()
+        if row is None:
+            break
+        chain.append((row["plan_id"], row["artifact_dir"] or ""))
+        parents = _decode(row["parent_plan_json"], [])
+        next_parent = next((p for p in parents if isinstance(p, str) and p.strip()), "")
+        if not next_parent or next_parent in seen:
+            break
+        current = next_parent
+    chain.reverse()
+    return chain
+
+
+def hierarchical_plan_dir(db, plan_id: str, *, custom_leaf: str = "") -> str:
+    """Compute hierarchical .almond/produced/<ancestor_ids...>/<plan_id> (or custom leaf under parent)."""
+    chain = _ancestor_chain(db, plan_id)
+    if not chain:
+        leaf = custom_leaf or plan_id
+        return f"{ARTIFACT_ROOT}/{leaf}"
+    # If an ancestor already owns a valid artifact_dir under ARTIFACT_ROOT, nest directly under it.
+    base_dir = ARTIFACT_ROOT
+    start_index = 0
+    for idx in range(len(chain) - 2, -1, -1):
+        anc_dir = chain[idx][1]
+        if anc_dir and anc_dir.replace("\\", "/").startswith(ARTIFACT_ROOT + "/"):
+            base_dir = anc_dir.replace("\\", "/").rstrip("/")
+            start_index = idx + 1
+            break
+    segments = [pid for pid, _ in chain[start_index:-1]]
+    segments.append(custom_leaf or chain[-1][0])
+    return base_dir + "/" + "/".join(segments)
 
 
 class PlanArtifacts:
@@ -94,7 +147,8 @@ class PlanArtifacts:
         original, destination = intent["original"], intent["destination"]
         source = project_path(original, base=self.root)
         target = self.artifact_root(destination)
-        if source.parent not in {project_path(p, base=self.root) for p in (ARTIFACT_ROOT, "tmp", ".almond/tmp")}:
+        allowed_roots = [project_path(p, base=self.root) for p in (ARTIFACT_ROOT, "tmp", ".almond/tmp")]
+        if not any(source.is_relative_to(r) and source != r for r in allowed_roots):
             raise ValueError("Invalid workspace rename recovery source.")
         if plan is None or plan["plan_artifact_dir"] not in (original, destination):
             raise ValueError("Workspace rename recovery conflicts with current Plan ownership.")
@@ -108,49 +162,67 @@ class PlanArtifacts:
         self.rename_path.unlink()
 
     def artifact_root(self, value: str) -> Path:
+        produced = project_path(ARTIFACT_ROOT, base=self.root)
         target = project_path(value, base=self.root)
-        if target.parent != project_path(ARTIFACT_ROOT, base=self.root):
+        if not target.is_relative_to(produced) or target == produced:
             raise ValueError(
                 "Plan artifacts must be under .almond/produced. "
                 "Use plan_09-rename_artifact_folder tool with this Plan ID to migrate its legacy folder."
             )
         return target
 
-    def _claim_folder(self, db, plan, artifact_name):
+    def _claim_folder(self, db, plan, artifact_name: str):
         plan_id = plan["plan_id"]
         directory = plan["plan_artifact_dir"]
         if not directory:
-            basis = plan["title"] or plan["goal"] or plan["grounding"]
-            label = artifact_name or re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", basis)[:60].strip(". ") or "work"
-            directory = ARTIFACT_ROOT + "/" + folder_name(label)
+            custom_leaf = folder_name(artifact_name) if artifact_name else ""
+            directory = hierarchical_plan_dir(db, plan_id, custom_leaf=custom_leaf)
             existing = db.execute("SELECT 1 FROM generation_plans WHERE artifact_dir = ? COLLATE NOCASE", (directory,)).fetchone()
             if existing or project_path(directory, base=self.root).exists():
                 if artifact_name:
                     raise ValueError("That artifact folder is already in use; choose another name.")
-                directory += "_" + plan_id.removeprefix("plan_")
-            if project_path(directory, base=self.root).exists():
                 raise ValueError("The artifact folder already exists and is not owned by this Plan.")
             db.execute("UPDATE generation_plans SET artifact_dir = ? WHERE plan_id = ?", (directory, plan_id))
-            plan = self.store._record_generation_revision(db, plan_id, "set_artifact_dir")
+            plan = self.store._touch_generation_plan(db, plan_id)
         else:
             self.artifact_root(directory)
-            if artifact_name and directory != ARTIFACT_ROOT + "/" + folder_name(artifact_name):
-                raise ValueError("This Plan already owns an artifact folder. Use plan_09-rename_artifact_folder tool to rename it.")
+            if artifact_name:
+                expected_leaf = folder_name(artifact_name)
+                if directory != hierarchical_plan_dir(db, plan_id, custom_leaf=expected_leaf) and directory != f"{ARTIFACT_ROOT}/{expected_leaf}":
+                    raise ValueError("This Plan already owns an artifact folder. Use plan_09-rename_artifact_folder tool to rename it.")
         return plan
 
     def set_working(
         self,
         plan_id: str,
-        mode: str = "continue",
+        mode: str = "start",
         feedback: str = "",
         artifact_name: str = "",
+        *,
+        grounding: str | None = None,
+        takeaways: str | None = None,
+        design_rationale: str | None = None,
+        output_refs: list[str] | None = None,
     ) -> dict:
-        if mode not in ("continue", "new_version"):
-            raise ValueError("mode must be 'continue' or 'new_version'.")
+        if mode not in ("start", "next_version", "complete"):
+            raise ValueError("mode must be 'start', 'next_version', or 'complete'.")
         if not isinstance(feedback, str):
             raise ValueError("feedback must be text.")
         if not isinstance(artifact_name, str):
             raise ValueError("artifact_name must be text.")
+        for field_name, field_value in (
+            ("grounding", grounding),
+            ("takeaways", takeaways),
+            ("design_rationale", design_rationale),
+        ):
+            if field_value is not None and not isinstance(field_value, str):
+                raise ValueError(f"{field_name} must be text.")
+        if output_refs is not None:
+            if not isinstance(output_refs, list) or any(
+                not isinstance(item, str) or not item.strip() for item in output_refs
+            ):
+                raise ValueError("output_refs must be a list of nonempty strings.")
+            output_refs = list(dict.fromkeys(item.strip() for item in output_refs))
 
         with self.store._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -161,58 +233,123 @@ class PlanArtifacts:
             plan = self._claim_folder(db, plan, artifact_name)
             plan_dir = plan["plan_artifact_dir"]
 
-            if mode == "continue":
+            if mode in ("start", "complete"):
                 version_no = plan["version_no"]
-                version_dir = f"{plan_dir}/v{version_no:02d}"
+                # Preserve an existing version_dir (e.g. legacy v01) until migrated; otherwise use Version_NN.
+                version_dir = plan["artifact_dir"] or f"{plan_dir}/{version_folder_name(version_no)}"
                 target_path = project_path(version_dir, base=self.root)
                 if target_path.exists() and not target_path.is_dir():
                     raise ValueError("The version artifact path exists and is not a directory.")
+                new_grounding = plan["grounding"] if grounding is None else grounding.strip()
+                new_takeaways = plan["takeaways"] if takeaways is None else takeaways.strip()
+                new_rationale = plan["design_rationale"] if design_rationale is None else design_rationale.strip()
+                new_outputs = plan["output_refs"] if output_refs is None else output_refs
                 new_feedback = feedback if feedback else plan["feedback"]
-                changed = (version_dir != plan["artifact_dir"]) or (new_feedback != plan["feedback"])
+                if mode == "complete":
+                    new_status = "completed"
+                elif plan["status"] == "pending":
+                    new_status = "running"
+                else:
+                    new_status = plan["status"]
+                changed = (
+                    version_dir != plan["artifact_dir"]
+                    or new_grounding != plan["grounding"]
+                    or new_takeaways != plan["takeaways"]
+                    or new_rationale != plan["design_rationale"]
+                    or new_outputs != plan["output_refs"]
+                    or new_feedback != plan["feedback"]
+                    or new_status != plan["status"]
+                )
                 if changed:
                     db.execute(
-                        "UPDATE plan_versions SET artifact_dir = ?, feedback = ? WHERE plan_id = ? AND version_no = ?",
-                        (version_dir, new_feedback, plan_id, version_no),
+                        """
+                        UPDATE plan_versions
+                        SET artifact_dir = ?, grounding = ?, takeaways = ?, design_rationale = ?,
+                            output_refs_json = ?, feedback = ?, status = ?
+                        WHERE plan_id = ? AND version_no = ?
+                        """,
+                        (
+                            version_dir,
+                            new_grounding,
+                            new_takeaways,
+                            new_rationale,
+                            _json(new_outputs),
+                            new_feedback,
+                            new_status,
+                            plan_id,
+                            version_no,
+                        ),
                     )
-                    plan = self.store._record_generation_revision(db, plan_id, "set_working")
+                    plan = self.store._touch_generation_plan(db, plan_id)
             else:
-                version_no = plan["version_no"] + 1
-                version_dir = f"{plan_dir}/v{version_no:02d}"
+                # next_version: first seal current Version N (takeaways/rationale/outputs/feedback),
+                # then auto-number Version N+1 with clean empty feedback.
+                prev_version = plan["version_no"]
+                prev_takeaways = plan["takeaways"] if takeaways is None else takeaways.strip()
+                prev_rationale = plan["design_rationale"] if design_rationale is None else design_rationale.strip()
+                prev_outputs = plan["output_refs"] if output_refs is None else output_refs
+                prev_feedback = feedback if feedback else plan["feedback"]
+                now = _utc_now()
+                if (
+                    prev_takeaways != plan["takeaways"]
+                    or prev_rationale != plan["design_rationale"]
+                    or prev_outputs != plan["output_refs"]
+                    or prev_feedback != plan["feedback"]
+                ):
+                    db.execute(
+                        """
+                        UPDATE plan_versions
+                        SET takeaways = ?, design_rationale = ?, output_refs_json = ?, feedback = ?, updated_at = ?
+                        WHERE plan_id = ? AND version_no = ?
+                        """,
+                        (
+                            prev_takeaways,
+                            prev_rationale,
+                            _json(prev_outputs),
+                            prev_feedback,
+                            now,
+                            plan_id,
+                            prev_version,
+                        ),
+                    )
+
+                next_version = prev_version + 1
+                version_dir = f"{plan_dir}/{version_folder_name(next_version)}"
                 target_path = project_path(version_dir, base=self.root)
                 if target_path.exists():
                     raise ValueError(
                         "The next version folder already exists; preserve or relocate those files before creating a new version."
                     )
-                now = _utc_now()
+                next_grounding = plan["grounding"] if grounding is None else grounding.strip()
                 db.execute(
                     """
                     INSERT INTO plan_versions(
                         plan_id, version_no, grounding, goal, artifact_dir, feedback,
-                        status, revision, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 1, ?, ?)
+                        status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, '', 'running', ?, ?)
                     """,
-                    (plan_id, version_no, plan["grounding"], plan["goal"], version_dir, feedback, now, now),
+                    (plan_id, next_version, next_grounding, plan["goal"], version_dir, now, now),
                 )
                 db.execute(
                     "UPDATE generation_plans SET version_no = ?, updated_at = ? WHERE plan_id = ?",
-                    (version_no, now, plan_id),
+                    (next_version, now, plan_id),
                 )
-                plan = self.store._record_generation_revision(
-                    db, plan_id, "new_version", bump_revision=False
-                )
+                plan = self.store._read_generation_plan(db, plan_id)
+                plan["previous_version_no"] = prev_version
 
         project_path(plan["artifact_dir"], base=self.root).mkdir(parents=True, exist_ok=True)
         return plan
 
     def rename(self, name: str, plan_id: str) -> dict:
         self.recover()
-        destination = ARTIFACT_ROOT + "/" + folder_name(name)
+        leaf = folder_name(name)
         with self.store._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             plan = self.store._read_generation_plan(db, plan_id)
             if not plan or not plan["plan_artifact_dir"]:
                 raise ValueError("Select an existing Plan artifact folder before renaming it.")
             original = plan["plan_artifact_dir"]
+            destination = hierarchical_plan_dir(db, plan_id, custom_leaf=leaf)
             source, target = project_path(original, base=self.root), project_path(destination, base=self.root)
             if source == target:
                 return {"artifact_dir": original}
@@ -222,8 +359,8 @@ class PlanArtifacts:
                 )
             if target.exists() or db.execute("SELECT 1 FROM generation_plans WHERE artifact_dir = ? COLLATE NOCASE", (destination,)).fetchone():
                 raise ValueError("The target artifact folder already exists or belongs to another Plan.")
-            allowed_roots = {project_path(relative, base=self.root) for relative in (ARTIFACT_ROOT, "tmp", ".almond/tmp")}
-            if source.parent not in allowed_roots:
+            allowed_roots = [project_path(relative, base=self.root) for relative in (ARTIFACT_ROOT, "tmp", ".almond/tmp")]
+            if not any(source.is_relative_to(r) and source != r for r in allowed_roots):
                 raise ValueError("Only a directly owned Plan artifact folder can be renamed.")
 
             def rewrite(ref):
@@ -232,7 +369,7 @@ class PlanArtifacts:
                 value = ntpath.normpath(relative_path(ref, str(self.root))).replace("\\", "/")
                 prefix = ntpath.normpath(original).replace("\\", "/")
                 key, prefix_key = ntpath.normcase(value), ntpath.normcase(prefix)
-                matches = key == prefix_key or key.startswith(prefix_key + "\\")
+                matches = key == prefix_key or key.startswith(prefix_key + "/") or key.startswith(prefix_key + "\\")
                 return destination + value[len(prefix):] if matches else ref
 
             def rewrite_typed_ref(ref):
@@ -246,14 +383,14 @@ class PlanArtifacts:
 
             for row in db.execute(
                 """
-                SELECT r.snapshot_json FROM plan_revisions r
-                JOIN generation_plans p ON p.plan_id = r.plan_id
-                WHERE r.version_no < p.version_no
+                SELECT v.artifact_refs_json, v.input_refs_json, v.output_refs_json
+                FROM plan_versions v
+                JOIN generation_plans p ON p.plan_id = v.plan_id
+                WHERE v.version_no < p.version_no
                 """
             ):
-                snapshot = json.loads(row[0])
-                refs = snapshot.get("artifact_refs", [])
-                typed = [*snapshot.get("input_refs", []), *snapshot.get("output_refs", [])]
+                refs = _decode(row["artifact_refs_json"], [])
+                typed = [*_decode(row["input_refs_json"], []), *_decode(row["output_refs_json"], [])]
                 if any(rewrite(ref) != ref for ref in refs) or any(rewrite_typed_ref(ref) != ref for ref in typed):
                     raise ValueError("Cannot rename a folder referenced by a past version; its file paths must remain unchanged.")
 
@@ -280,9 +417,12 @@ class PlanArtifacts:
                     outputs = [rewrite_typed_ref(ref) for ref in current["output_refs"]]
                     ver_dir = current["artifact_dir"]
                     new_ver_dir = rewrite(ver_dir) if ver_dir else ""
-                    new_plan_dir = destination if current["plan_id"] == plan_id else current["plan_artifact_dir"]
+                    new_plan_dir = destination if current["plan_id"] == plan_id else (
+                        rewrite(current["plan_artifact_dir"]) if current["plan_artifact_dir"] else ""
+                    )
                     changed = (
                         current["plan_id"] == plan_id
+                        or new_plan_dir != current["plan_artifact_dir"]
                         or refs != current["artifact_refs"]
                         or inputs != current["input_refs"]
                         or outputs != current["output_refs"]
@@ -308,7 +448,7 @@ class PlanArtifacts:
                                 current["version_no"],
                             ),
                         )
-                        self.store._record_generation_revision(db, current["plan_id"], "rename_artifact_folder")
+                        self.store._touch_generation_plan(db, current["plan_id"])
                 db.commit()
             except BaseException:
                 db.rollback()
@@ -327,10 +467,14 @@ def register(mcp, runtime, send):
     @public_tool(mcp, "plan_03-set_working")
     def set_working(
         plan_id: str,
-        mode: Literal["continue", "new_version"] = "continue",
+        mode: Literal["start", "next_version", "complete"] = "start",
         feedback: str = "",
         cleanup_temp: StrictBool = False,
         artifact_name: str = "",
+        grounding: str | None = None,
+        takeaways: str | None = None,
+        design_rationale: str | None = None,
+        output_refs: list[str] | None = None,
     ) -> dict:
         try:
             model_path = None
@@ -338,7 +482,16 @@ def register(mcp, runtime, send):
                 if send is None:
                     raise DocumentConnectionRequired
                 model_path = bound_model_path()
-            plan = workspace().set_working(plan_id, mode=mode, feedback=feedback, artifact_name=artifact_name)
+            plan = workspace().set_working(
+                plan_id,
+                mode=mode,
+                feedback=feedback,
+                artifact_name=artifact_name,
+                grounding=grounding,
+                takeaways=takeaways,
+                design_rationale=design_rationale,
+                output_refs=output_refs,
+            )
         except DocumentConnectionRequired:
             return {**document_required(), "changed": False, "cleanup_state": "not_started"}
         except Exception as exc:
@@ -348,16 +501,26 @@ def register(mcp, runtime, send):
             "status": "executed",
             "plan_id": plan["plan_id"],
             "version_no": plan["version_no"],
-            "revision": plan["revision"],
             "plan_artifact_dir": plan["plan_artifact_dir"],
             "artifact_dir": plan["artifact_dir"],
-            "working": True,
+            "working": mode != "complete",
             "title": plan["title"],
             "grounding": plan["grounding"],
             "goal": plan["goal"],
             "feedback": plan["feedback"],
             "plan_status": plan["status"],
         }
+        if "previous_version_no" in plan:
+            result["previous_version_no"] = plan["previous_version_no"]
+        if output_refs and any(ref.lower().endswith(".3dm") for ref in output_refs):
+            result["warnings"] = [
+                "output_refs에 .3dm 모델 파일이 포함되어 있습니다. output_refs에는 이번 버전 제출 산출물(PDF·검토 도면 등)만 적고, .3dm은 file_name에 등록하세요."
+            ]
+        if mode == "complete":
+            result["next_step_guide"] = (
+                "이 Plan에서만 사용했고 더 이상 필요 없는 객체·레이어·레이아웃·Named View를 정리하세요. "
+                "최종 기록은 plan_05-get tool로 확인할 수 있습니다."
+            )
         if model_path is not None:
             try:
                 cleanup_temp_layers(send, model_path)
@@ -378,7 +541,7 @@ def register(mcp, runtime, send):
                     "plan_id": plan["plan_id"],
                     "version_no": plan["version_no"],
                     "artifact_dir": plan["artifact_dir"],
-                    "working": True,
+                    "working": mode != "complete",
                     "next_step_guide": (
                         "Check the Plan with plan_05-get tool and inspect Rhino's Temp tree with "
                         "context_04-get_project_info tool (option=['layer_tree']), or directly in Rhino. "

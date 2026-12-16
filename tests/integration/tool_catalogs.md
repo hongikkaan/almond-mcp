@@ -2,8 +2,8 @@
 
 beyond와 RhinoTerminal의 `tools/list`에서 읽은 설명과 입출력 스키마다. 공통 값은 한 번만 표시한다. 각 해시는 도구를 이름순으로 정렬하고 객체 키를 정렬한 뒤, 공백과 유니코드 이스케이프 없이 UTF-8 JSON으로 직렬화한 전체 배열에서 계산한다.
 
-- beyond 도구 77개, 선언 SHA-256 `4fc6c31a7442ad99c9bf0beb45af900462e1bcfe8699ab760cb5a05dd385dd80`
-- RhinoTerminal 도구 72개, 선언 SHA-256 `6e33a8e41a1227b330430cd8d03b2c4ab35a85f0bfbcb947940796c87b56debb`
+- beyond 도구 77개, 선언 SHA-256 `710256e0194c2ffd0e1f7f76aae0c0226fa5fee979d6e77125493c9153011bc0`
+- RhinoTerminal 도구 72개, 선언 SHA-256 `b089ddb774111564fbf554f801559653a1f1dba68e15f38c0a7b2838e34dbfe9`
 
 ### 1. analysis_01-list_design_codes
 
@@ -4428,6 +4428,25 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
 ```json
 {
   "properties": {
+    "available_model_views": {
+      "description": "`layout_not_supported` 오류 시 즉시 `model_view_id`로 지정할 수 있는 모델 뷰포트 목록.",
+      "items": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
     "complete": {
       "type": "boolean"
     },
@@ -4435,7 +4454,7 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
       "type": "string"
     },
     "image_file": {
-      "description": "저장에 실패해도 PNG는 전달될 수 있다.\npath는 프로젝트 상대 경로. connection 파일은 연결 해제 때 정리된다.",
+      "description": "저장에 실패해도 PNG는 전달될 수 있다.\npath는 프로젝트 상대 경로. temp 파일은 임시 폴더에 저장되고 plan 파일은 Plan captures/에 보관된다.",
       "properties": {
         "bytes": {
           "type": "integer"
@@ -4446,7 +4465,7 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
         "lifetime": {
           "enum": [
             "plan",
-            "connection"
+            "temp"
           ],
           "type": "string"
         },
@@ -4575,6 +4594,10 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
       "description": "생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.",
       "type": "string"
     },
+    "file_name": {
+      "description": "임시 폴더 대신 지정 파일명(.png)으로 저장할 때 지정.",
+      "type": "string"
+    },
     "height": {
       "anyOf": [
         {
@@ -4588,6 +4611,10 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
       "maximum": 2048,
       "minimum": 128
     },
+    "include_image": {
+      "description": "true면 MCP ImageContent(base64)도 함께 반환. 기본 false(경로 반환 후 view_image 권장).",
+      "type": "boolean"
+    },
     "include_usage": {
       "description": "이미지 크기와 픽셀 기준 토큰 추정치 포함.",
       "type": "boolean"
@@ -4597,8 +4624,29 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
       "type": "boolean"
     },
     "labels": {
-      "description": "주변 객체에도 최대 200개 표시하므로 화면을 가릴 수 있다.",
+      "description": "true면 화면에 번호 배지(#1, #2, ...)를 겹침 회피로 배치하고 structuredContent.labels_legend에 GUID·이름·레이어 매핑을 반환한다. 기본 false.",
       "type": "boolean"
+    },
+    "max_labels": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "labels=true일 때 표시할 최대 배지 수(1..200). 생략 시 50.",
+      "maximum": 200,
+      "minimum": 1
+    },
+    "save_mode": {
+      "description": "temp(기본·단순 확인용) 또는 save(중간·최종 결과물을 Plan captures/에 보관).",
+      "enum": [
+        "temp",
+        "save"
+      ],
+      "type": "string"
     },
     "scale_percent": {
       "default": 75,
@@ -4676,6 +4724,10 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
       "description": "생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.",
       "type": "string"
     },
+    "file_name": {
+      "description": "임시 폴더 대신 지정 파일명(.png)으로 저장할 때 지정.",
+      "type": "string"
+    },
     "height": {
       "anyOf": [
         {
@@ -4689,6 +4741,10 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
       "maximum": 2048,
       "minimum": 128
     },
+    "include_image": {
+      "description": "true면 MCP ImageContent(base64)도 함께 반환. 기본 false(경로 반환 후 view_image 권장).",
+      "type": "boolean"
+    },
     "include_usage": {
       "description": "이미지 크기와 픽셀 기준 토큰 추정치 포함.",
       "type": "boolean"
@@ -4698,8 +4754,29 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
       "type": "boolean"
     },
     "labels": {
-      "description": "주변 객체에도 최대 200개 표시하므로 화면을 가릴 수 있다.",
+      "description": "true면 화면에 번호 배지(#1, #2, ...)를 겹침 회피로 배치하고 structuredContent.labels_legend에 GUID·이름·레이어 매핑을 반환한다. 기본 false.",
       "type": "boolean"
+    },
+    "max_labels": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "labels=true일 때 표시할 최대 배지 수(1..200). 생략 시 50.",
+      "maximum": 200,
+      "minimum": 1
+    },
+    "save_mode": {
+      "description": "temp(기본·단순 확인용) 또는 save(중간·최종 결과물을 Plan captures/에 보관).",
+      "enum": [
+        "temp",
+        "save"
+      ],
+      "type": "string"
     },
     "scale_percent": {
       "default": 75,
@@ -4899,7 +4976,7 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
       "type": "object"
     },
     "image_file": {
-      "description": "저장과 PNG 전달은 별개로 확인.\npath는 프로젝트 상대 경로. connection 파일은 연결 해제 때 정리된다.",
+      "description": "저장과 PNG 전달은 별개로 확인.\npath는 프로젝트 상대 경로. temp 파일은 임시 폴더에 저장되고 plan 파일은 Plan captures/에 보관된다.",
       "properties": {
         "bytes": {
           "type": "integer"
@@ -4910,7 +4987,7 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
         "lifetime": {
           "enum": [
             "plan",
-            "connection"
+            "temp"
           ],
           "type": "string"
         },
@@ -4931,6 +5008,77 @@ PAT 해치 패턴이면 문서를 변경하기 전에 `error_code: "asset_requir
           "type": "string"
         }
       },
+      "type": "object"
+    },
+    "labels_legend": {
+      "description": "labels=true일 때 배지 번호(#1..)와 GUID·이름·레이어 매핑.",
+      "properties": {
+        "entries": {
+          "description": "이미지 위 배지(#1..#N)와 1:1로 대응하는 범례 목록",
+          "items": {
+            "properties": {
+              "id": {
+                "description": "Rhino 객체·그룹·블록의 전체 GUID",
+                "type": "string"
+              },
+              "kind": {
+                "description": "객체 종류(예: \"Brep\", \"Extrusion\", \"Group\", \"Block\")",
+                "type": "string"
+              },
+              "layer": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "전체 레이어 경로(Group 등 레이어가 없으면 null)"
+              },
+              "name": {
+                "description": "객체·그룹·블록 이름(없으면 \"\")",
+                "type": "string"
+              },
+              "tag": {
+                "description": "이미지 위 번호 배지(예: \"#1\")",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tag",
+              "id",
+              "name",
+              "kind"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "max_labels": {
+          "description": "적용된 최대 배지 수(기본 50, 최대 200)",
+          "type": "integer"
+        },
+        "shown": {
+          "description": "실제로 이미지에 그린 배지 수",
+          "type": "integer"
+        },
+        "total": {
+          "description": "뷰포트에서 찾은 레이블 후보 수",
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "상한 또는 겹침 방지로 일부 후보가 생략되었는지 여부",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "max_labels",
+        "total",
+        "shown",
+        "truncated",
+        "entries"
+      ],
       "type": "object"
     },
     "message": {
@@ -5091,6 +5239,10 @@ Layout은 현재 탭과 관계없이 명시한 시트를 캡처하며, 이미지
       "description": "생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.",
       "type": "string"
     },
+    "file_name": {
+      "description": "임시 폴더 대신 지정 파일명(.png)으로 저장할 때 지정.",
+      "type": "string"
+    },
     "height": {
       "anyOf": [
         {
@@ -5104,13 +5256,38 @@ Layout은 현재 탭과 관계없이 명시한 시트를 캡처하며, 이미지
       "maximum": 2048,
       "minimum": 128
     },
+    "include_image": {
+      "description": "true면 MCP ImageContent(base64)도 함께 반환. 기본 false(경로 반환 후 view_image 권장).",
+      "type": "boolean"
+    },
     "include_usage": {
       "description": "이미지 크기와 픽셀 기준 토큰 추정치 포함.",
       "type": "boolean"
     },
     "labels": {
-      "description": "최대 200개. 주변 레이블과 겹칠 수 있다.",
+      "description": "Named View 전용. true면 번호 배지(#1, #2, ...)와 structuredContent.labels_legend 매핑을 반환한다. 기본 false.",
       "type": "boolean"
+    },
+    "max_labels": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Named View에서 labels=true일 때 최대 배지 수(1..200). 생략 시 50.",
+      "maximum": 200,
+      "minimum": 1
+    },
+    "save_mode": {
+      "description": "temp(기본·단순 확인용) 또는 save(중간·최종 결과물을 Plan captures/에 보관).",
+      "enum": [
+        "temp",
+        "save"
+      ],
+      "type": "string"
     },
     "scale_percent": {
       "default": 75,
@@ -5176,6 +5353,10 @@ Layout은 현재 탭과 관계없이 명시한 시트를 캡처하며, 이미지
       "description": "생략 시 현재 연결의 저장 문서 경로 사용. 지정 시 그 경로와 일치해야 한다.",
       "type": "string"
     },
+    "file_name": {
+      "description": "임시 폴더 대신 지정 파일명(.png)으로 저장할 때 지정.",
+      "type": "string"
+    },
     "height": {
       "anyOf": [
         {
@@ -5189,13 +5370,38 @@ Layout은 현재 탭과 관계없이 명시한 시트를 캡처하며, 이미지
       "maximum": 2048,
       "minimum": 128
     },
+    "include_image": {
+      "description": "true면 MCP ImageContent(base64)도 함께 반환. 기본 false(경로 반환 후 view_image 권장).",
+      "type": "boolean"
+    },
     "include_usage": {
       "description": "이미지 크기와 픽셀 기준 토큰 추정치 포함.",
       "type": "boolean"
     },
     "labels": {
-      "description": "최대 200개. 주변 레이블과 겹칠 수 있다.",
+      "description": "Named View 전용. true면 번호 배지(#1, #2, ...)와 structuredContent.labels_legend 매핑을 반환한다. 기본 false.",
       "type": "boolean"
+    },
+    "max_labels": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Named View에서 labels=true일 때 최대 배지 수(1..200). 생략 시 50.",
+      "maximum": 200,
+      "minimum": 1
+    },
+    "save_mode": {
+      "description": "temp(기본·단순 확인용) 또는 save(중간·최종 결과물을 Plan captures/에 보관).",
+      "enum": [
+        "temp",
+        "save"
+      ],
+      "type": "string"
     },
     "scale_percent": {
       "default": 75,
@@ -5248,7 +5454,7 @@ Layout은 현재 탭과 관계없이 명시한 시트를 캡처하며, 이미지
       "type": "string"
     },
     "image_file": {
-      "description": "path는 프로젝트 상대 경로. connection 파일은 연결 해제 때 정리된다.",
+      "description": "path는 프로젝트 상대 경로. temp 파일은 임시 폴더에 저장되고 plan 파일은 Plan captures/에 보관된다.",
       "properties": {
         "bytes": {
           "type": "integer"
@@ -5259,7 +5465,7 @@ Layout은 현재 탭과 관계없이 명시한 시트를 캡처하며, 이미지
         "lifetime": {
           "enum": [
             "plan",
-            "connection"
+            "temp"
           ],
           "type": "string"
         },
@@ -5280,6 +5486,77 @@ Layout은 현재 탭과 관계없이 명시한 시트를 캡처하며, 이미지
           "type": "string"
         }
       },
+      "type": "object"
+    },
+    "labels_legend": {
+      "description": "Named View에서 labels=true일 때 배지 번호(#1..)와 GUID·이름·레이어 매핑.",
+      "properties": {
+        "entries": {
+          "description": "이미지 위 배지(#1..#N)와 1:1로 대응하는 범례 목록",
+          "items": {
+            "properties": {
+              "id": {
+                "description": "Rhino 객체·그룹·블록의 전체 GUID",
+                "type": "string"
+              },
+              "kind": {
+                "description": "객체 종류(예: \"Brep\", \"Extrusion\", \"Group\", \"Block\")",
+                "type": "string"
+              },
+              "layer": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "전체 레이어 경로(Group 등 레이어가 없으면 null)"
+              },
+              "name": {
+                "description": "객체·그룹·블록 이름(없으면 \"\")",
+                "type": "string"
+              },
+              "tag": {
+                "description": "이미지 위 번호 배지(예: \"#1\")",
+                "type": "string"
+              }
+            },
+            "required": [
+              "tag",
+              "id",
+              "name",
+              "kind"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "max_labels": {
+          "description": "적용된 최대 배지 수(기본 50, 최대 200)",
+          "type": "integer"
+        },
+        "shown": {
+          "description": "실제로 이미지에 그린 배지 수",
+          "type": "integer"
+        },
+        "total": {
+          "description": "뷰포트에서 찾은 레이블 후보 수",
+          "type": "integer"
+        },
+        "truncated": {
+          "description": "상한 또는 겹침 방지로 일부 후보가 생략되었는지 여부",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "max_labels",
+        "total",
+        "shown",
+        "truncated",
+        "entries"
+      ],
       "type": "object"
     },
     "message": {
@@ -5333,7 +5610,395 @@ Layout은 현재 탭과 관계없이 명시한 시트를 캡처하며, 이미지
 </details>
 
 
-### 14. connect_01-list_up
+### 14. capture_05-zoom_image
+
+**beyond · RhinoTerminal**
+
+```txt
+이미 저장된 캡처 PNG나 `pdf_to_png`로 변환한 도면 이미지의 특정 구간을 Rhino 재캡처 없이 로컬에서 바로 잘라 확인한다. 강제 업스케일 없이 원본 픽셀을 유지하며, `regions`로 여러 부위를 1장 합본으로 묶어 볼 수도 있다.
+```
+
+<details><summary>beyond 입력 스키마</summary>
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "connection_id": {
+      "maxLength": 32,
+      "minLength": 32,
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "crop_box": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "정규화 크롭 좌표 `[x0, y0, x1, y1]` (0.0..1.0, `x0 < x1`, `y0 < y1`). `region`·`regions`와 동시 지정 불가.",
+      "maxItems": 4,
+      "minItems": 4
+    },
+    "file_name": {
+      "description": "임시 폴더 대신 지정 파일명(.png)으로 저장할 때 지정.",
+      "type": "string"
+    },
+    "grid_overlay": {
+      "default": false,
+      "description": "`true`면 A1~D4 4x4 좌표 격자를 겹쳐 표시해 다음 크롭 좌표를 쉽게 정할 수 있다. · 기본값 false",
+      "type": "boolean"
+    },
+    "image_path": {
+      "description": "프로젝트 루트 기준 상대 이미지 경로(PNG/JPG/WebP/BMP).",
+      "type": "string"
+    },
+    "include_image": {
+      "description": "true면 MCP ImageContent(base64)도 함께 반환. 기본 false(경로 반환 후 view_image 권장).",
+      "type": "boolean"
+    },
+    "max_dimension": {
+      "default": 1280,
+      "description": "반환 PNG의 최대 가로·세로 픽셀(256..2048). · 기본값 1280",
+      "maximum": 2048,
+      "minimum": 256,
+      "type": "integer"
+    },
+    "region": {
+      "anyOf": [
+        {
+          "const": "full",
+          "type": "string"
+        },
+        {
+          "const": "top_left",
+          "type": "string"
+        },
+        {
+          "const": "top_right",
+          "type": "string"
+        },
+        {
+          "const": "bottom_left",
+          "type": "string"
+        },
+        {
+          "const": "bottom_right",
+          "type": "string"
+        },
+        {
+          "const": "center",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "미리 정해진 영역 프리셋. `crop_box`·`regions`와 동시 지정 불가. 모두 생략하면 `\"full\"`."
+    },
+    "regions": {
+      "anyOf": [
+        {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "1..9개 영역을 1장 합본으로 패킹. 각 항목은 crop_box 또는 region과 선택적 label 지정."
+    },
+    "save_mode": {
+      "description": "temp(기본·단순 확인용) 또는 save(중간·최종 결과물을 Plan captures/에 보관).",
+      "enum": [
+        "temp",
+        "save"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "connection_id",
+    "image_path"
+  ],
+  "type": "object"
+}
+```
+
+</details>
+
+<details><summary>RhinoTerminal 입력 스키마</summary>
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "crop_box": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "정규화 크롭 좌표 `[x0, y0, x1, y1]` (0.0..1.0, `x0 < x1`, `y0 < y1`). `region`·`regions`와 동시 지정 불가.",
+      "maxItems": 4,
+      "minItems": 4
+    },
+    "file_name": {
+      "description": "임시 폴더 대신 지정 파일명(.png)으로 저장할 때 지정.",
+      "type": "string"
+    },
+    "grid_overlay": {
+      "default": false,
+      "description": "`true`면 A1~D4 4x4 좌표 격자를 겹쳐 표시해 다음 크롭 좌표를 쉽게 정할 수 있다. · 기본값 false",
+      "type": "boolean"
+    },
+    "image_path": {
+      "description": "프로젝트 루트 기준 상대 이미지 경로(PNG/JPG/WebP/BMP).",
+      "type": "string"
+    },
+    "include_image": {
+      "description": "true면 MCP ImageContent(base64)도 함께 반환. 기본 false(경로 반환 후 view_image 권장).",
+      "type": "boolean"
+    },
+    "max_dimension": {
+      "default": 1280,
+      "description": "반환 PNG의 최대 가로·세로 픽셀(256..2048). · 기본값 1280",
+      "maximum": 2048,
+      "minimum": 256,
+      "type": "integer"
+    },
+    "region": {
+      "anyOf": [
+        {
+          "const": "full",
+          "type": "string"
+        },
+        {
+          "const": "top_left",
+          "type": "string"
+        },
+        {
+          "const": "top_right",
+          "type": "string"
+        },
+        {
+          "const": "bottom_left",
+          "type": "string"
+        },
+        {
+          "const": "bottom_right",
+          "type": "string"
+        },
+        {
+          "const": "center",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "미리 정해진 영역 프리셋. `crop_box`·`regions`와 동시 지정 불가. 모두 생략하면 `\"full\"`."
+    },
+    "regions": {
+      "anyOf": [
+        {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "1..9개 영역을 1장 합본으로 패킹. 각 항목은 crop_box 또는 region과 선택적 label 지정."
+    },
+    "save_mode": {
+      "description": "temp(기본·단순 확인용) 또는 save(중간·최종 결과물을 Plan captures/에 보관).",
+      "enum": [
+        "temp",
+        "save"
+      ],
+      "type": "string"
+    }
+  },
+  "required": [
+    "image_path"
+  ],
+  "type": "object"
+}
+```
+
+</details>
+
+<details><summary>beyond · RhinoTerminal 출력 스키마</summary>
+
+```json
+{
+  "properties": {
+    "crop_pixels": {
+      "items": {
+        "type": "integer"
+      },
+      "maxItems": 4,
+      "minItems": 4,
+      "type": "array"
+    },
+    "error_code": {
+      "type": "string"
+    },
+    "grid_overlay": {
+      "type": "boolean"
+    },
+    "image_file": {
+      "description": "path는 프로젝트 상대 경로. temp 파일은 임시 폴더에 저장되고 plan 파일은 Plan captures/에 보관된다.",
+      "properties": {
+        "bytes": {
+          "type": "integer"
+        },
+        "error_code": {
+          "type": "string"
+        },
+        "lifetime": {
+          "enum": [
+            "plan",
+            "temp"
+          ],
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "saved",
+            "error"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "message": {
+      "type": "string"
+    },
+    "normalized_box": {
+      "items": {
+        "type": "number"
+      },
+      "maxItems": 4,
+      "minItems": 4,
+      "type": "array"
+    },
+    "output_size": {
+      "items": {
+        "type": "integer"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "source_path": {
+      "type": "string"
+    },
+    "source_size": {
+      "items": {
+        "type": "integer"
+      },
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "status": {
+      "enum": [
+        "executed",
+        "error"
+      ],
+      "type": "string"
+    },
+    "tiles": {
+      "items": {
+        "properties": {
+          "crop_pixels": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
+          "index": {
+            "type": "integer"
+          },
+          "label": {
+            "type": "string"
+          },
+          "normalized_box": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "type": "array"
+          },
+          "tile_size": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "index",
+          "label",
+          "crop_pixels",
+          "normalized_box",
+          "tile_size"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "type": "object"
+}
+```
+
+</details>
+
+
+### 15. connect_01-list_up
 
 **beyond**
 
@@ -5396,7 +6061,7 @@ Layout은 현재 탭과 관계없이 명시한 시트를 캡처하며, 이미지
 </details>
 
 
-### 15. connect_02-session
+### 16. connect_02-session
 
 **beyond**
 
@@ -5458,7 +6123,7 @@ connect_01-list_up tool에서 고른 문서의 host_id와 model_path로 연결�
 </details>
 
 
-### 16. connect_03-start_session
+### 17. connect_03-start_session
 
 **beyond**
 
@@ -5524,7 +6189,7 @@ connect_01-list_up tool에서 고른 문서의 host_id와 model_path로 연결�
 </details>
 
 
-### 17. connect_04-disconnect
+### 18. connect_04-disconnect
 
 **beyond**
 
@@ -5578,7 +6243,7 @@ connect_01-list_up tool에서 고른 문서의 host_id와 model_path로 연결�
 </details>
 
 
-### 18. connect_05-close_session
+### 19. connect_05-close_session
 
 **beyond**
 
@@ -5649,7 +6314,7 @@ Rhino 문서를 저장한 뒤 해당 Rhino 창을 닫는다. 같은 connection_i
 </details>
 
 
-### 19. context_01-get_policy
+### 20. context_01-get_policy
 
 **beyond · RhinoTerminal**
 
@@ -5668,7 +6333,8 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
     "framework": {
       "enum": [
         "defining-goal",
-        "about-rhino"
+        "about-rhino",
+        "glossary"
       ],
       "type": "string"
     },
@@ -5693,7 +6359,9 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
         "inspection",
         "drawing",
         "construction_detail",
-        "feedback_reporting"
+        "feedback_reporting",
+        "db_metadata_align",
+        "document_align"
       ],
       "type": "string"
     }
@@ -5910,7 +6578,8 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
                 "framework": {
                   "enum": [
                     "defining-goal",
-                    "about-rhino"
+                    "about-rhino",
+                    "glossary"
                   ],
                   "type": "string"
                 }
@@ -5927,7 +6596,9 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
                     "inspection",
                     "drawing",
                     "construction_detail",
-                    "feedback_reporting"
+                    "feedback_reporting",
+                    "db_metadata_align",
+                    "document_align"
                   ],
                   "type": "string"
                 }
@@ -6084,7 +6755,8 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
             "framework": {
               "enum": [
                 "defining-goal",
-                "about-rhino"
+                "about-rhino",
+                "glossary"
               ],
               "type": "string"
             }
@@ -6101,7 +6773,9 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
                 "inspection",
                 "drawing",
                 "construction_detail",
-                "feedback_reporting"
+                "feedback_reporting",
+                "db_metadata_align",
+                "document_align"
               ],
               "type": "string"
             }
@@ -6163,7 +6837,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 20. context_04-get_project_info
+### 21. context_04-get_project_info
 
 **beyond · RhinoTerminal**
 
@@ -6566,11 +7240,29 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
                   },
                   "file_name": {
                     "type": "string"
+                  },
+                  "notes": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "required_attachments": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   }
                 },
                 "required": [
                   "file_name",
-                  "description"
+                  "description",
+                  "required_attachments",
+                  "notes"
                 ],
                 "type": "object"
               },
@@ -6593,6 +7285,20 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
             },
             "is_bound_document": {
               "type": "boolean"
+            },
+            "missing_required_attachments": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "현재 열린 문서의 필수 worksession 첨부 중 누락된 목록. []는 누락 없음, null은 worksession_files 조회 실패."
             },
             "project_root": {
               "type": "string"
@@ -6627,7 +7333,8 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
             "is_bound_document",
             "files",
             "files_page",
-            "worksession_files"
+            "worksession_files",
+            "missing_required_attachments"
           ],
           "type": "object"
         },
@@ -7008,11 +7715,29 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
               },
               "file_name": {
                 "type": "string"
+              },
+              "notes": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "required_attachments": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               }
             },
             "required": [
               "file_name",
-              "description"
+              "description",
+              "required_attachments",
+              "notes"
             ],
             "type": "object"
           },
@@ -7035,6 +7760,20 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
         },
         "is_bound_document": {
           "type": "boolean"
+        },
+        "missing_required_attachments": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "현재 열린 문서의 필수 worksession 첨부 중 누락된 목록. []는 누락 없음, null은 worksession_files 조회 실패."
         },
         "project_root": {
           "type": "string"
@@ -7069,7 +7808,8 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
         "is_bound_document",
         "files",
         "files_page",
-        "worksession_files"
+        "worksession_files",
+        "missing_required_attachments"
       ],
       "type": "object"
     },
@@ -7156,12 +7896,12 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 21. context_05-upsert_project_file
+### 22. context_05-upsert_project_file
 
 **beyond · RhinoTerminal**
 
 ```txt
-프로젝트에 파일명을 등록하거나 설명을 갱신한다. 기존 파일은 등록된 대소문자와 실제 저장된 설명을 돌려준다.
+프로젝트에 파일명과 설명, 필수 worksession 첨부 파일 목록, 메모를 등록하거나 갱신한다. 기존 파일은 등록된 대소문자와 실제 저장된 필드를 돌려준다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -7190,6 +7930,31 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
     "file_name": {
       "description": "폴더를 제외한 파일명",
       "type": "string"
+    },
+    "notes": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "생략하거나 null이면 기존 메모를 유지하고, 빈 문자열이면 지운다."
+    },
+    "required_attachments": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "생략하거나 null이면 기존 목록을 유지하고, 빈 배열이면 지운다."
     }
   },
   "required": [
@@ -7222,6 +7987,31 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
     "file_name": {
       "description": "폴더를 제외한 파일명",
       "type": "string"
+    },
+    "notes": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "생략하거나 null이면 기존 메모를 유지하고, 빈 문자열이면 지운다."
+    },
+    "required_attachments": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "생략하거나 null이면 기존 목록을 유지하고, 빈 배열이면 지운다."
     }
   },
   "required": [
@@ -7253,6 +8043,22 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
         "file_name": {
           "type": "string"
         },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "required_attachments": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "status": {
           "const": "executed",
           "type": "string"
@@ -7261,7 +8067,9 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
       "required": [
         "status",
         "file_name",
-        "description"
+        "description",
+        "required_attachments",
+        "notes"
       ],
       "type": "object"
     },
@@ -7299,6 +8107,22 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
     "message": {
       "type": "string"
     },
+    "notes": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "required_attachments": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "status": {
       "enum": [
         "executed",
@@ -7317,7 +8141,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 22. diagram_01-get
+### 23. diagram_01-get
 
 **beyond · RhinoTerminal**
 
@@ -7486,7 +8310,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 23. diagram_02-list
+### 24. diagram_02-list
 
 **beyond · RhinoTerminal**
 
@@ -7674,7 +8498,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 24. diagram_03-place
+### 25. diagram_03-place
 
 **beyond · RhinoTerminal**
 
@@ -8252,7 +9076,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 25. diagram_04-search
+### 26. diagram_04-search
 
 **beyond · RhinoTerminal**
 
@@ -8468,7 +9292,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 26. drawing_01-apply_style
+### 27. drawing_01-apply_style
 
 **beyond · RhinoTerminal**
 
@@ -8620,7 +9444,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 27. drawing_02-get_recipe
+### 28. drawing_02-get_recipe
 
 **beyond · RhinoTerminal**
 
@@ -8797,7 +9621,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 28. drawing_04-import_hatches
+### 29. drawing_04-import_hatches
 
 **beyond · RhinoTerminal**
 
@@ -8878,7 +9702,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 29. drawing_05-list_recipes
+### 30. drawing_05-list_recipes
 
 **beyond · RhinoTerminal**
 
@@ -9043,7 +9867,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 30. drawing_06-generate_plan_section
+### 31. drawing_06-generate_plan_section
 
 **beyond · RhinoTerminal**
 
@@ -9523,7 +10347,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 31. drawing_07-export_layouts_pdf
+### 32. drawing_07-export_layouts_pdf
 
 **beyond · RhinoTerminal**
 
@@ -9720,7 +10544,7 @@ Rhino 기술 자료를 조회한다. `basic`(기본값)은 공통 도구명과 �
 </details>
 
 
-### 32. drawing_08-resolve_plan_section_sources
+### 33. drawing_08-resolve_plan_section_sources
 
 **beyond · RhinoTerminal**
 
@@ -9872,7 +10696,7 @@ PlanSection 2D 도면 객체의 `UserDictionary["ps:sources"]`를 읽어 현재 
 </details>
 
 
-### 33. drawing_09-manage_layout
+### 34. drawing_09-manage_layout
 
 **beyond · RhinoTerminal**
 
@@ -10149,7 +10973,7 @@ Rhino Layout 페이지를 생성·수정·삭제한다. 작업은 Rhino Undo 기
 </details>
 
 
-### 34. drawing_10-manage_detail
+### 35. drawing_10-manage_detail
 
 **beyond · RhinoTerminal**
 
@@ -10475,7 +11299,7 @@ Layout 위의 Detail 뷰포트를 생성·수정·삭제한다. 용지 경계(mm
 </details>
 
 
-### 35. grasshopper_01-get_logic
+### 36. grasshopper_01-get_logic
 
 **beyond · RhinoTerminal**
 
@@ -10637,7 +11461,7 @@ Layout 위의 Detail 뷰포트를 생성·수정·삭제한다. 용지 경계(mm
 </details>
 
 
-### 36. grasshopper_02-list_capsules
+### 37. grasshopper_02-list_capsules
 
 **beyond · RhinoTerminal**
 
@@ -10841,7 +11665,7 @@ Layout 위의 Detail 뷰포트를 생성·수정·삭제한다. 용지 경계(mm
 </details>
 
 
-### 37. grasshopper_03-list_library
+### 38. grasshopper_03-list_library
 
 **beyond · RhinoTerminal**
 
@@ -10959,7 +11783,7 @@ Layout 위의 Detail 뷰포트를 생성·수정·삭제한다. 용지 경계(mm
 </details>
 
 
-### 38. grasshopper_04-run_definition
+### 39. grasshopper_04-run_definition
 
 **beyond · RhinoTerminal**
 
@@ -11211,7 +12035,7 @@ Layout 위의 Detail 뷰포트를 생성·수정·삭제한다. 용지 경계(mm
 </details>
 
 
-### 39. inspect_01-analyze_nested_blocks
+### 40. inspect_01-analyze_nested_blocks
 
 **beyond · RhinoTerminal**
 
@@ -11622,7 +12446,7 @@ outline은 중첩 블록 구조를 조회한다. resolve-block은 경로 끝의 
 </details>
 
 
-### 40. inspect_02-get_objects
+### 41. inspect_02-get_objects
 
 **beyond · RhinoTerminal**
 
@@ -14129,7 +14953,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
 </details>
 
 
-### 41. inspect_03-get_document_context
+### 42. inspect_03-get_document_context
 
 **beyond · RhinoTerminal**
 
@@ -14426,7 +15250,12 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
                         }
                       ]
                     },
+                    "clipping_plane_count": {
+                      "description": "`layouts` 요약 섹션에서는 반복 UUID 배열 대신 활성 클리핑 평면 개수만 반환.",
+                      "type": "integer"
+                    },
                     "clipping_plane_ids": {
+                      "description": "`layout_details` 섹션에서 전체 클리핑 평면 GUID 배열 반환.",
                       "items": {
                         "type": "string"
                       },
@@ -14468,7 +15297,6 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
                     "projection",
                     "display_mode",
                     "locked",
-                    "clipping_plane_ids",
                     "bounds_mm",
                     "camera_target",
                     "camera_direction"
@@ -14565,7 +15393,12 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
                         }
                       ]
                     },
+                    "clipping_plane_count": {
+                      "description": "`layouts` 요약 섹션에서는 반복 UUID 배열 대신 활성 클리핑 평면 개수만 반환.",
+                      "type": "integer"
+                    },
                     "clipping_plane_ids": {
+                      "description": "`layout_details` 섹션에서 전체 클리핑 평면 GUID 배열 반환.",
                       "items": {
                         "type": "string"
                       },
@@ -14607,7 +15440,6 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
                     "projection",
                     "display_mode",
                     "locked",
-                    "clipping_plane_ids",
                     "bounds_mm",
                     "camera_target",
                     "camera_direction"
@@ -14717,7 +15549,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
 </details>
 
 
-### 42. intersect_01-find
+### 43. intersect_01-find
 
 **beyond · RhinoTerminal**
 
@@ -14870,7 +15702,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
 </details>
 
 
-### 43. intersect_02-resolve
+### 44. intersect_02-resolve
 
 **beyond · RhinoTerminal**
 
@@ -15863,12 +16695,12 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
 </details>
 
 
-### 44. model_01-assign_material
+### 45. model_01-assign_material
 
 **beyond · RhinoTerminal**
 
 ```txt
-층·구조 역할·재료 ID를 기록하고 재료는 ByLayer, 지정 객체의 표시색은 ByMaterial로 설정한다. 직접 지정한 표시색도 교체한다. 블록 인스턴스의 실제 표시는 정의 멤버의 속성에 따라 달라진다. 출력색 설정은 유지되며 ByDisplay 출력은 새 표시색을 따른다. applied_guids는 처리 성공, changed_guids는 실제 변경 대상이다.
+재료만 바꿀 때는 floor: [], structural_role: "preserve_existing"으로 객체마다 기존 층과 역할을 유지한다. 여러 재료를 나눠 처리할 때는 각 호출의 성공을 확인한 뒤 다음 묶음을 요청한다. 재료 ID를 기록하고 재료는 ByLayer, 지정 객체의 표시색은 ByMaterial로 설정한다. 직접 지정한 표시색도 교체한다. 블록 인스턴스의 실제 표시는 정의 멤버의 속성에 따라 달라진다. 출력색 설정은 유지되며 ByDisplay 출력은 새 표시색을 따른다. applied_guids는 처리 성공, changed_guids는 실제 변경 대상이다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -15949,11 +16781,11 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
           "type": "string"
         },
         {
-          "const": "",
+          "const": "preserve_existing",
           "type": "string"
         }
       ],
-      "description": "객체 속성 User Text의 부재 역할. 구법 분류와 column, beam, frame, support 중 선택. \"\"는 기존 값을 보존하고 키가 없으면 빈값을 기록."
+      "description": "\"preserve_existing\"은 객체별 기존 역할을 보존하고 키가 없을 때만 빈값을 기록한다. 다른 값은 모든 대상의 부재 역할(User Text)을 해당 값으로 변경한다."
     }
   },
   "required": [
@@ -16041,11 +16873,11 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
           "type": "string"
         },
         {
-          "const": "",
+          "const": "preserve_existing",
           "type": "string"
         }
       ],
-      "description": "객체 속성 User Text의 부재 역할. 구법 분류와 column, beam, frame, support 중 선택. \"\"는 기존 값을 보존하고 키가 없으면 빈값을 기록."
+      "description": "\"preserve_existing\"은 객체별 기존 역할을 보존하고 키가 없을 때만 빈값을 기록한다. 다른 값은 모든 대상의 부재 역할(User Text)을 해당 값으로 변경한다."
     }
   },
   "required": [
@@ -16137,7 +16969,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
 </details>
 
 
-### 45. model_02-update_metadata
+### 46. model_02-update_metadata
 
 **beyond · RhinoTerminal**
 
@@ -16439,7 +17271,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
 </details>
 
 
-### 46. model_03-edit_planar_faces
+### 47. model_03-edit_planar_faces
 
 **beyond · RhinoTerminal**
 
@@ -16677,13 +17509,12 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
 </details>
 
 
-### 47. model_04-list_materials
+### 48. model_04-list_materials
 
 **beyond · RhinoTerminal**
 
 ```txt
 라이브러리에서 이름·ID·설명·태그나 분류로 재료를 검색한다. material_id는 model_01-assign_material tool에 전달한다.
-조회 결과에는 활성 재질 라이브러리에 재질을 추가하고 새 연결에서 확인하는 안내가 포함된다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -16850,10 +17681,6 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
     "message": {
       "type": "string"
     },
-    "next_step_guide": {
-      "description": "조회 건수에 관계없이 활성 manifest 경로, 파일이 없을 때의 생성 방법, 필수 값 및 새 연결에서의 확인 절차를 안내한다.",
-      "type": "string"
-    },
     "total": {
       "type": "integer"
     }
@@ -16865,7 +17692,7 @@ objects는 최상위 객체 행, hierarchy는 그룹·블록 계층, summary는 
 </details>
 
 
-### 48. plan_02-create
+### 49. plan_02-create
 
 **beyond · RhinoTerminal**
 
@@ -16985,11 +17812,11 @@ Phase 또는 Plan을 만든다. Plan은 버전 1(`version_no=1`, `revision=1`, `
               "type": "array"
             },
             "goal": {
-              "description": "이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 회차 질문은 별도로 둔다.",
+              "description": "이 Plan에서 합의된 설계 방향·범위·고정 조건·열어둔 탐색 기준. 회차 질문·피드백은 별도로 둔다.",
               "type": "string"
             },
             "grounding": {
-              "description": "현재 대상 공간·장면·도면의 현황과 출발 기준 서술.",
+              "description": "현재 대상 공간·장면·도면의 현황과 출발 기준(직전 버전에서 이어받은 상태·검증된 사실).",
               "type": "string"
             },
             "holon_ids": {
@@ -17059,7 +17886,7 @@ Phase 또는 Plan을 만든다. Plan은 버전 1(`version_no=1`, `revision=1`, `
                   "type": "null"
                 }
               ],
-              "description": "생략하면 goal 또는 grounding 첫 줄에서 생성. 공백만 있는 제목은 거부."
+              "description": "생략하면 goal 또는 grounding 첫 줄에서 생성. 버전 번호(`v01`/`v02`)는 시스템이 자동 넘버링하므로 제목에 직접 적지 않는다. 공백만 있는 제목은 거부."
             }
           },
           "required": [
@@ -17186,11 +18013,11 @@ Phase 또는 Plan을 만든다. Plan은 버전 1(`version_no=1`, `revision=1`, `
               "type": "array"
             },
             "goal": {
-              "description": "이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 회차 질문은 별도로 둔다.",
+              "description": "이 Plan에서 합의된 설계 방향·범위·고정 조건·열어둔 탐색 기준. 회차 질문·피드백은 별도로 둔다.",
               "type": "string"
             },
             "grounding": {
-              "description": "현재 대상 공간·장면·도면의 현황과 출발 기준 서술.",
+              "description": "현재 대상 공간·장면·도면의 현황과 출발 기준(직전 버전에서 이어받은 상태·검증된 사실).",
               "type": "string"
             },
             "holon_ids": {
@@ -17260,7 +18087,7 @@ Phase 또는 Plan을 만든다. Plan은 버전 1(`version_no=1`, `revision=1`, `
                   "type": "null"
                 }
               ],
-              "description": "생략하면 goal 또는 grounding 첫 줄에서 생성. 공백만 있는 제목은 거부."
+              "description": "생략하면 goal 또는 grounding 첫 줄에서 생성. 버전 번호(`v01`/`v02`)는 시스템이 자동 넘버링하므로 제목에 직접 적지 않는다. 공백만 있는 제목은 거부."
             }
           },
           "required": [
@@ -17304,10 +18131,6 @@ Phase 또는 Plan을 만든다. Plan은 버전 1(`version_no=1`, `revision=1`, `
         "plan_id": {
           "type": "string"
         },
-        "revision": {
-          "description": "수정 시 `expected_revision`으로 사용 가능.",
-          "type": "integer"
-        },
         "version_no": {
           "type": "integer"
         }
@@ -17325,12 +18148,16 @@ Phase 또는 Plan을 만든다. Plan은 버전 1(`version_no=1`, `revision=1`, `
 </details>
 
 
-### 49. plan_03-set_working
+### 50. plan_03-set_working
 
 **beyond · RhinoTerminal**
 
 ```txt
-현재 연결에서 작업할 Plan과 버전을 선택하고 `<plan_dir>/vNN` 산출물 폴더를 생성·바인딩한다. `mode="continue"`(기본값)는 현재 버전을 이어서 작업하며 `feedback`이 있으면 기록을 갱신한다. `mode="new_version"`은 다음 버전(`v02`, `v03`, ...)을 생성하고 `grounding`·`goal`을 이어받는다. `cleanup_temp=true`이면 선택 저장 후 Rhino의 `temp` 하위 레이어·객체를 정리한다.
+현재 연결에서 작업할 Plan과 버전을 선택하고 계층형 `<plan_dir>/Version_NN` 산출물 폴더를 자동 넘버링해 생성·바인딩한다(버전 번호는 시스템이 자동 부여하며 직접 입력하지 않는다).
+- `mode="start"`(기본값 · 작업 착수): 현재 버전을 바인딩하고 상태를 `running`으로 전환하며 필요 시 `grounding`·`feedback` 등을 갱신한다.
+- `mode="next_version"`(다음 차수 · wrap-up 후 자동 넘버링): 현재 버전(`Version N`)에 `takeaways`·`design_rationale`·`output_refs`·`feedback`을 마감 기록한 뒤, 다음 버전(`Version N+1`, 폴더 `Version_NN`)을 자동 생성하고 `grounding`·`goal`을 이어받으며 새 버전의 `feedback`은 비워 둔다.
+- `mode="complete"`(작업 완료): 사용자 확인 후 최종 기록을 남기고 `status="completed"`로 완료 처리하며 불필요한 Layout·Named View·임시 객체 정리 안내를 반환한다.
+`cleanup_temp=true`이면 선택 저장 후 Rhino의 `temp` 하위 레이어·객체를 정리한다.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -17340,7 +18167,7 @@ Phase 또는 Plan을 만든다. Plan은 버전 1(`version_no=1`, `revision=1`, `
   "additionalProperties": false,
   "properties": {
     "artifact_name": {
-      "description": "최초 산출물 폴더명. 생략하면 제목·목표에서 정하고 `YYMMDD_` 접두사를 붙임. 기존 폴더는 재사용.",
+      "description": "선택적 폴더명 재정의. 생략하면 `parent_plan` 계층에 따라 `.almond/produced/<상위 plan_id>/<plan_id>`를 자동 사용. 버전 번호(`v01`/`Version_01` 등)는 입력 불가.",
       "type": "string"
     },
     "cleanup_temp": {
@@ -17354,22 +18181,70 @@ Phase 또는 Plan을 만든다. Plan은 버전 1(`version_no=1`, `revision=1`, `
       "pattern": "^[0-9a-f]{32}$",
       "type": "string"
     },
+    "design_rationale": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`takeaways`의 설계 발전을 이끈 발상·판단 근거. `next_version`에서는 마감되는 현재 버전에 기록."
+    },
     "feedback": {
-      "description": "현재 또는 새 버전에 기록할 피드백.",
+      "description": "현재 버전에 기록할 사용자 피드백(`next_version`에서는 마감되는 직전 버전에 저장됨).",
       "type": "string"
     },
+    "grounding": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "출발 기준(현황). `next_version`에서는 새로 열리는 다음 버전의 `grounding`으로 기록."
+    },
     "mode": {
-      "default": "continue",
-      "description": "`continue`는 현재 버전 유지, `new_version`은 새 버전 생성. · 기본값 \"continue\"",
+      "default": "start",
+      "description": "`start`(작업 착수/이어하기), `next_version`(현재 차수 wrap-up 후 다음 Version 자동 생성), `complete`(사용자 확인 후 작업 완료). · 기본값 \"start\"",
       "enum": [
-        "continue",
-        "new_version"
+        "start",
+        "next_version",
+        "complete"
       ],
       "type": "string"
+    },
+    "output_refs": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "이번 버전의 제출 산출물 참조(PDF·검토 도면 등, `.3dm` 모델 파일 제외). `next_version`에서는 마감되는 현재 버전에 기록."
     },
     "plan_id": {
       "description": "plan_02-create tool 또는 plan_08-list tool에서 얻은 ID.",
       "type": "string"
+    },
+    "takeaways": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "이번 버전에서 발전·구축된 설계 변화와 결과(작업 로그 금지). `next_version`에서는 마감되는 현재 버전에 기록."
     }
   },
   "required": [
@@ -17389,7 +18264,7 @@ Phase 또는 Plan을 만든다. Plan은 버전 1(`version_no=1`, `revision=1`, `
   "additionalProperties": false,
   "properties": {
     "artifact_name": {
-      "description": "최초 산출물 폴더명. 생략하면 제목·목표에서 정하고 `YYMMDD_` 접두사를 붙임. 기존 폴더는 재사용.",
+      "description": "선택적 폴더명 재정의. 생략하면 `parent_plan` 계층에 따라 `.almond/produced/<상위 plan_id>/<plan_id>`를 자동 사용. 버전 번호(`v01`/`Version_01` 등)는 입력 불가.",
       "type": "string"
     },
     "cleanup_temp": {
@@ -17397,22 +18272,70 @@ Phase 또는 Plan을 만든다. Plan은 버전 1(`version_no=1`, `revision=1`, `
       "description": "`true`면 Rhino 문서의 Temp 하위 레이어·객체를 함께 정리. · 기본값 false",
       "type": "boolean"
     },
+    "design_rationale": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`takeaways`의 설계 발전을 이끈 발상·판단 근거. `next_version`에서는 마감되는 현재 버전에 기록."
+    },
     "feedback": {
-      "description": "현재 또는 새 버전에 기록할 피드백.",
+      "description": "현재 버전에 기록할 사용자 피드백(`next_version`에서는 마감되는 직전 버전에 저장됨).",
       "type": "string"
     },
+    "grounding": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "출발 기준(현황). `next_version`에서는 새로 열리는 다음 버전의 `grounding`으로 기록."
+    },
     "mode": {
-      "default": "continue",
-      "description": "`continue`는 현재 버전 유지, `new_version`은 새 버전 생성. · 기본값 \"continue\"",
+      "default": "start",
+      "description": "`start`(작업 착수/이어하기), `next_version`(현재 차수 wrap-up 후 다음 Version 자동 생성), `complete`(사용자 확인 후 작업 완료). · 기본값 \"start\"",
       "enum": [
-        "continue",
-        "new_version"
+        "start",
+        "next_version",
+        "complete"
       ],
       "type": "string"
+    },
+    "output_refs": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "이번 버전의 제출 산출물 참조(PDF·검토 도면 등, `.3dm` 모델 파일 제외). `next_version`에서는 마감되는 현재 버전에 기록."
     },
     "plan_id": {
       "description": "plan_02-create tool 또는 plan_08-list tool에서 얻은 ID.",
       "type": "string"
+    },
+    "takeaways": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "이번 버전에서 발전·구축된 설계 변화와 결과(작업 로그 금지). `next_version`에서는 마감되는 현재 버전에 기록."
     }
   },
   "required": [
@@ -17485,11 +18408,11 @@ Phase 또는 Plan을 만든다. Plan은 버전 1(`version_no=1`, `revision=1`, `
       ],
       "type": "string"
     },
+    "previous_version_no": {
+      "type": "integer"
+    },
     "requires_reconciliation": {
       "type": "boolean"
-    },
-    "revision": {
-      "type": "integer"
     },
     "status": {
       "type": "string"
@@ -17499,6 +18422,12 @@ Phase 또는 Plan을 만든다. Plan은 버전 1(`version_no=1`, `revision=1`, `
     },
     "version_no": {
       "type": "integer"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
     },
     "working": {
       "type": "boolean"
@@ -17511,14 +18440,14 @@ Phase 또는 Plan을 만든다. Plan은 버전 1(`version_no=1`, `revision=1`, `
 </details>
 
 
-### 50. plan_05-get
+### 51. plan_05-get
 
 **beyond · RhinoTerminal**
 
 ```txt
 Phase 또는 Plan 작업 기록 조회. `include_details=true`로 상세를 포함. 다음 작업에 필요한 파일은 반환된 프로젝트 상대경로로 열어 확인.
 
-Plan 조회에 `revision`을 지정하면 현재 번호여도 읽기 전용 스냅샷 반환. 과거 `version_no`를 지정해도 `read_only=true`를 반환.
+과거 `version_no`를 지정하면 읽기 전용(`read_only=true`) 기록을 반환.
 ```
 
 <details><summary>beyond 입력 스키마</summary>
@@ -17563,17 +18492,6 @@ Plan 조회에 `revision`을 지정하면 현재 번호여도 읽기 전용 스�
             },
             "plan_id": {
               "type": "string"
-            },
-            "revision": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "1 이상. 생략·`null`은 선택한 버전의 최신 상태."
             },
             "target": {
               "const": "plan",
@@ -17646,17 +18564,6 @@ Plan 조회에 `revision`을 지정하면 현재 번호여도 읽기 전용 스�
             },
             "plan_id": {
               "type": "string"
-            },
-            "revision": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "1 이상. 생략·`null`은 선택한 버전의 최신 상태."
             },
             "target": {
               "const": "plan",
@@ -17756,7 +18663,7 @@ Plan 조회에 `revision`을 지정하면 현재 번호여도 읽기 전용 스�
     "plan": {
       "properties": {
         "artifact_dir": {
-          "description": "이 버전의 산출물 폴더(`<plan_dir>/vNN`). 선택 전이면 빈 문자열.",
+          "description": "이 버전의 산출물 폴더(`<plan_dir>/Version_NN`). 선택 전이면 빈 문자열.",
           "type": "string"
         },
         "artifact_refs": {
@@ -17836,7 +18743,7 @@ Plan 조회에 `revision`을 지정하면 현재 번호여도 읽기 전용 스�
           ]
         },
         "plan_artifact_dir": {
-          "description": "버전별 폴더를 담는 Plan 루트(`<plan_dir>`).",
+          "description": "버전별 폴더를 담는 Plan 루트(`.almond/produced/<상위 plan_id>/<plan_id>`).",
           "type": "string"
         },
         "previous_id": {
@@ -17869,11 +18776,8 @@ Plan 조회에 `revision`을 지정하면 현재 번호여도 읽기 전용 스�
       "type": "string"
     },
     "read_only": {
-      "description": "과거 버전 또는 명시적으로 지정한 리비전이면 `true`. 수정 전 최신 기록 재조회.",
+      "description": "과거 버전이면 `true`. 수정 전 최신 기록 재조회.",
       "type": "boolean"
-    },
-    "revision": {
-      "type": "integer"
     },
     "status": {
       "anyOf": [
@@ -17903,179 +18807,6 @@ Plan 조회에 `revision`을 지정하면 현재 번호여도 읽기 전용 스�
     },
     "version_no": {
       "type": "integer"
-    }
-  },
-  "type": "object"
-}
-```
-
-</details>
-
-
-### 51. plan_07-list_revisions
-
-**beyond · RhinoTerminal**
-
-```txt
-Plan 리비전 목록을 최신 버전·리비전 순으로 조회. `offset` 미지원.
-
-과거 기록은 plan_05-get tool에 같은 `version_no`와 `revision`을 넣어 조회.
-```
-
-<details><summary>beyond 입력 스키마</summary>
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "connection_id": {
-      "maxLength": 32,
-      "minLength": 32,
-      "pattern": "^[0-9a-f]{32}$",
-      "type": "string"
-    },
-    "field_groups": {
-      "anyOf": [
-        {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "`audit` 또는 `all`은 생성 시각 포함. 생략하거나 비우면 기본 필드만 반환."
-    },
-    "limit": {
-      "default": 50,
-      "description": "1~500. · 기본값 50",
-      "type": "integer"
-    },
-    "plan_id": {
-      "description": "plan_08-list tool의 request.target=plan 응답에 있는 plans[].plan_id 또는 plan_05-get tool의 plan_id",
-      "type": "string"
-    },
-    "version_no": {
-      "anyOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "1 이상. 생략·`null`은 모든 버전."
-    }
-  },
-  "required": [
-    "connection_id",
-    "plan_id"
-  ],
-  "type": "object"
-}
-```
-
-</details>
-
-<details><summary>RhinoTerminal 입력 스키마</summary>
-
-```json
-{
-  "additionalProperties": false,
-  "properties": {
-    "field_groups": {
-      "anyOf": [
-        {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "`audit` 또는 `all`은 생성 시각 포함. 생략하거나 비우면 기본 필드만 반환."
-    },
-    "limit": {
-      "default": 50,
-      "description": "1~500. · 기본값 50",
-      "type": "integer"
-    },
-    "plan_id": {
-      "description": "plan_08-list tool의 request.target=plan 응답에 있는 plans[].plan_id 또는 plan_05-get tool의 plan_id",
-      "type": "string"
-    },
-    "version_no": {
-      "anyOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "1 이상. 생략·`null`은 모든 버전."
-    }
-  },
-  "required": [
-    "plan_id"
-  ],
-  "type": "object"
-}
-```
-
-</details>
-
-<details><summary>beyond · RhinoTerminal 출력 스키마</summary>
-
-```json
-{
-  "properties": {
-    "error_code": {
-      "type": "string"
-    },
-    "limit": {
-      "type": "integer"
-    },
-    "message": {
-      "type": "string"
-    },
-    "plan_id": {
-      "description": "행의 `version_no`·`revision`과 함께 plan_05-get tool의 `request`에 사용.",
-      "type": "string"
-    },
-    "revisions": {
-      "items": {
-        "properties": {
-          "created_at": {
-            "description": "`audit` 또는 `all` 그룹에서 반환.",
-            "type": "string"
-          },
-          "operation": {
-            "type": "string"
-          },
-          "revision": {
-            "type": "integer"
-          },
-          "version_no": {
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "type": "array"
-    },
-    "status": {
-      "type": "string"
-    },
-    "total": {
-      "type": "integer"
-    },
-    "truncated": {
-      "type": "boolean"
     }
   },
   "type": "object"
@@ -18421,9 +19152,6 @@ Phase·Plan 목록 또는 한 Plan의 버전 목록 조회. `offset` 미지원.
           "plan_id": {
             "type": "string"
           },
-          "revision": {
-            "type": "integer"
-          },
           "status": {
             "type": "string"
           },
@@ -18461,9 +19189,6 @@ Phase·Plan 목록 또는 한 Plan의 버전 목록 조회. `offset` 미지원.
           },
           "feedback": {
             "type": "string"
-          },
-          "revision": {
-            "type": "integer"
           },
           "status": {
             "type": "string"
@@ -18774,18 +19499,7 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
                   "type": "null"
                 }
               ],
-              "description": "설계 결정의 이유와 근거. 빈 문자열은 내용 삭제."
-            },
-            "expected_revision": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "현재 버전의 리비전과 다르면 수정 거부."
+              "description": "`takeaways`에 담긴 설계 발전을 이끈 발상·문제의식·트레이드오프 판단 근거. 빈 문자열은 내용 삭제."
             },
             "feedback": {
               "anyOf": [
@@ -18796,7 +19510,7 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
                   "type": "null"
                 }
               ],
-              "description": "현재 버전에 대한 사용자 피드백. 빈 문자열은 내용 삭제."
+              "description": "이번 버전의 `output_refs`에 대한 사용자 피드백·스케치·지적. 비어 있으면 진행 중, 채워지면 다음 버전 `grounding`으로 이어지는 연결 고리. 빈 문자열은 내용 삭제."
             },
             "file_name": {
               "anyOf": [
@@ -18821,7 +19535,7 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
                   "type": "null"
                 }
               ],
-              "description": "이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 합의한 범위·완료 기준·고정 조건은 사용자 확인 후에만 변경한다."
+              "description": "이 Plan에서 합의된 설계 방향·범위·고정 조건·완료 기준. 합의한 범위·고정 조건은 사용자 확인 후에만 변경한다."
             },
             "grounding": {
               "anyOf": [
@@ -18832,7 +19546,7 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
                   "type": "null"
                 }
               ],
-              "description": "현재 대상 공간·장면·도면의 현황과 출발 기준 서술. 빈 문자열은 내용 삭제."
+              "description": "현재 대상 공간·장면·도면의 현황과 출발 기준(직전 버전에서 이어받은 상태·검증된 사실). 빈 문자열은 내용 삭제."
             },
             "holon_ids": {
               "anyOf": [
@@ -18859,7 +19573,7 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
                   "type": "null"
                 }
               ],
-              "description": "문자열 배열로 전체 교체. 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. 예: `file: drawings/A-101.pdf`(프로젝트 루트 기준 상대경로), `layout: A-101`(Rhino Layout 이름), `named view: Entrance`(Named View 이름). 생략·`null`은 유지, `[]`는 비운다."
+              "description": "이번 버전 설계의 출발·참고 입력 참조 배열(전체 교체). 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. 예: `file: drawings/A-101.pdf`(프로젝트 루트 기준 상대경로), `layout: A-101`(Rhino Layout 이름), `named view: Entrance`(Named View 이름). 생략·`null`은 유지, `[]`는 비운다."
             },
             "output_refs": {
               "anyOf": [
@@ -18873,7 +19587,7 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
                   "type": "null"
                 }
               ],
-              "description": "문자열 배열로 전체 교체. 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. 예: `file: drawings/A-101.pdf`(프로젝트 루트 기준 상대경로), `layout: A-101`(Rhino Layout 이름), `named view: Entrance`(Named View 이름). 생략·`null`은 유지, `[]`는 비운다."
+              "description": "이번 Plan 버전에서 만들어 제출한 구체적 설계 산출물 배열(전체 교체). 예: `file: .almond/produced/plan_xxx/Version_01/review.pdf`, `layout: 1F_PLAN`, `named view: Entry_Iso`. 작업 중인 `.3dm` 프로젝트 모델 파일은 여기에 넣지 말고 `file_name`에 등록한다. 생략·`null`은 유지, `[]`는 비운다."
             },
             "parent_plan": {
               "anyOf": [
@@ -18956,7 +19670,7 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
                   "type": "null"
                 }
               ],
-              "description": "다음 작업에 넘길 핵심 결론과 확인 사항. 빈 문자열은 내용 삭제."
+              "description": "작업 로그(`~했다`)가 아니라, `grounding`에서 출발해 이번 버전에서 발전·구축된 설계안의 공간·구축·동선 변화와 확인된 결과. 빈 문자열은 내용 삭제."
             },
             "target": {
               "const": "plan",
@@ -19161,18 +19875,7 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
                   "type": "null"
                 }
               ],
-              "description": "설계 결정의 이유와 근거. 빈 문자열은 내용 삭제."
-            },
-            "expected_revision": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "현재 버전의 리비전과 다르면 수정 거부."
+              "description": "`takeaways`에 담긴 설계 발전을 이끈 발상·문제의식·트레이드오프 판단 근거. 빈 문자열은 내용 삭제."
             },
             "feedback": {
               "anyOf": [
@@ -19183,7 +19886,7 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
                   "type": "null"
                 }
               ],
-              "description": "현재 버전에 대한 사용자 피드백. 빈 문자열은 내용 삭제."
+              "description": "이번 버전의 `output_refs`에 대한 사용자 피드백·스케치·지적. 비어 있으면 진행 중, 채워지면 다음 버전 `grounding`으로 이어지는 연결 고리. 빈 문자열은 내용 삭제."
             },
             "file_name": {
               "anyOf": [
@@ -19208,7 +19911,7 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
                   "type": "null"
                 }
               ],
-              "description": "이 Plan에서 무엇이 어디까지 성립하거나 확인되면 끝낼 수 있는지 적는다. 합의한 범위·완료 기준·고정 조건은 사용자 확인 후에만 변경한다."
+              "description": "이 Plan에서 합의된 설계 방향·범위·고정 조건·완료 기준. 합의한 범위·고정 조건은 사용자 확인 후에만 변경한다."
             },
             "grounding": {
               "anyOf": [
@@ -19219,7 +19922,7 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
                   "type": "null"
                 }
               ],
-              "description": "현재 대상 공간·장면·도면의 현황과 출발 기준 서술. 빈 문자열은 내용 삭제."
+              "description": "현재 대상 공간·장면·도면의 현황과 출발 기준(직전 버전에서 이어받은 상태·검증된 사실). 빈 문자열은 내용 삭제."
             },
             "holon_ids": {
               "anyOf": [
@@ -19246,7 +19949,7 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
                   "type": "null"
                 }
               ],
-              "description": "문자열 배열로 전체 교체. 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. 예: `file: drawings/A-101.pdf`(프로젝트 루트 기준 상대경로), `layout: A-101`(Rhino Layout 이름), `named view: Entrance`(Named View 이름). 생략·`null`은 유지, `[]`는 비운다."
+              "description": "이번 버전 설계의 출발·참고 입력 참조 배열(전체 교체). 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. 예: `file: drawings/A-101.pdf`(프로젝트 루트 기준 상대경로), `layout: A-101`(Rhino Layout 이름), `named view: Entrance`(Named View 이름). 생략·`null`은 유지, `[]`는 비운다."
             },
             "output_refs": {
               "anyOf": [
@@ -19260,7 +19963,7 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
                   "type": "null"
                 }
               ],
-              "description": "문자열 배열로 전체 교체. 항목마다 `<항목 유형>: <이름·경로 등 참조 내용>`을 적는다. 예: `file: drawings/A-101.pdf`(프로젝트 루트 기준 상대경로), `layout: A-101`(Rhino Layout 이름), `named view: Entrance`(Named View 이름). 생략·`null`은 유지, `[]`는 비운다."
+              "description": "이번 Plan 버전에서 만들어 제출한 구체적 설계 산출물 배열(전체 교체). 예: `file: .almond/produced/plan_xxx/Version_01/review.pdf`, `layout: 1F_PLAN`, `named view: Entry_Iso`. 작업 중인 `.3dm` 프로젝트 모델 파일은 여기에 넣지 말고 `file_name`에 등록한다. 생략·`null`은 유지, `[]`는 비운다."
             },
             "parent_plan": {
               "anyOf": [
@@ -19343,7 +20046,7 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
                   "type": "null"
                 }
               ],
-              "description": "다음 작업에 넘길 핵심 결론과 확인 사항. 빈 문자열은 내용 삭제."
+              "description": "작업 로그(`~했다`)가 아니라, `grounding`에서 출발해 이번 버전에서 발전·구축된 설계안의 공간·구축·동선 변화와 확인된 결과. 빈 문자열은 내용 삭제."
             },
             "target": {
               "const": "plan",
@@ -19444,10 +20147,6 @@ Plan 완료(`status="completed"`)는 사용자 확인 후 지정한다.
       "properties": {
         "plan_id": {
           "type": "string"
-        },
-        "revision": {
-          "description": "다음 수정에서 `expected_revision`으로 사용 가능.",
-          "type": "integer"
         },
         "status": {
           "enum": [

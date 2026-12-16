@@ -9,13 +9,15 @@ from almond_mcp.tool_response import error_payload
 
 
 def execute(send, name, *, scale_percent=75, include_usage=False, display_mode="", labels=False,
-            depth=1, width=None, height=None, expected_model_path="", retrieval_store=None, **target):
+            depth=1, max_labels=None, width=None, height=None, expected_model_path="", retrieval_store=None, **target):
     changes_view = name == "get_current_viewcapture" and bool(target.get("target_ids") or display_mode)
     try:
         if type(scale_percent) is not int or not 1 <= scale_percent <= 100:
             raise ValueError("scale_percent must be an integer from 1 to 100.")
         if type(include_usage) is not bool or type(labels) is not bool or type(depth) is not int or not 1 <= depth <= 8:
             raise ValueError("include_usage/labels must be booleans and depth an integer from 1 to 8.")
+        if max_labels is not None and (type(max_labels) is not int or not 1 <= max_labels <= 200):
+            raise ValueError("max_labels must be an integer from 1 to 200.")
         if not isinstance(display_mode, str) or len(display_mode) > 512:
             raise ValueError("display_mode must be a View Display Mode Menu name or GUID of at most 512 characters.")
         explicit_size = width is not None or height is not None
@@ -25,8 +27,8 @@ def execute(send, name, *, scale_percent=75, include_usage=False, display_mode="
         if name == "get_defined_viewcapture":
             if target["target_kind"] not in ("named_view", "layout") or not isinstance(target["target"], str) or not target["target"].strip():
                 raise ValueError("Specify target_kind named_view/layout and a nonempty name or ID as target.")
-            if target["target_kind"] == "layout" and (explicit_size or display_mode or labels):
-                raise ValueError("Layout captures use their paper and Detail print settings; omit pixels, display_mode and labels.")
+            if target["target_kind"] == "layout" and (explicit_size or display_mode or labels or max_labels is not None):
+                raise ValueError("Layout captures use their paper and Detail print settings; omit pixels, display_mode, labels and max_labels.")
             if target["target_kind"] == "named_view" and not display_mode:
                 display_mode = "Shaded"
         elif name == "get_current_viewcapture":
@@ -53,6 +55,8 @@ def execute(send, name, *, scale_percent=75, include_usage=False, display_mode="
             target["target_kind"] = "object"
         request = {"type": name, "scale_percent": scale_percent, "display_mode": display_mode,
                    "labels": labels, "depth": depth, "expected_model_path": model_path, **target}
+        if max_labels is not None:
+            request["max_labels"] = max_labels
         if explicit_size:
             request.update(width=width, height=height)
         payload = json.dumps(request, allow_nan=False).encode("utf-8")

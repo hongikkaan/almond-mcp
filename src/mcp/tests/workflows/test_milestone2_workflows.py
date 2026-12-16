@@ -191,9 +191,14 @@ def test_inspect_03_layout_details_and_annotation_counts(call_tool, section):
     inspect_tools.register(server, SimpleNamespace(_send_and_receive=bridge))
     reply, evidence = call_tool(server, "inspect_03-get_document_context", sections=[section], include_ids=False)
     assert not reply.is_error
-    assert evidence[section] == [layout_entry]
-    assert evidence[section][0]["details"][0]["detail_id"] == DETAIL_ID
-    assert evidence[section][0]["details"][0]["clipping_plane_ids"] == [CLIP_1]
+    detail = evidence[section][0]["details"][0]
+    assert detail["detail_id"] == DETAIL_ID
+    if section == "layouts":
+        assert "clipping_plane_ids" not in detail
+        assert detail["clipping_plane_count"] == 1
+    else:
+        assert evidence[section] == [layout_entry]
+        assert detail["clipping_plane_ids"] == [CLIP_1]
 
 
 def test_drawing_09_manage_layout_crud_and_validation(tmp_path, monkeypatch, call_tool):
@@ -343,6 +348,53 @@ def test_drawing_10_manage_detail_crud_and_clipping_clear(tmp_path, monkeypatch,
     )
     assert bad_reply.is_error and bad_ev["error_code"] == "invalid_arguments"
     assert len(dispatched) == before_count
+
+
+def test_drawing_09_and_10_normalize_bridge_runtime_error(tmp_path, monkeypatch, call_tool):
+    model_path = str(tmp_path / "Plan.3dm")
+    monkeypatch.setenv("ALMOND_MODEL_PATH", model_path)
+
+    def bridge(raw):
+        request = json.loads(raw)
+        if request["type"] == "get_rhino_context":
+            return json.dumps({"status": "success", "capabilities": {"layout_management": 1}})
+        return json.dumps({
+            "status": "runtime_error",
+            "message": "Simulated bridge failure",
+            "guids": [],
+            "error_trace": "System.InvalidOperationException",
+        })
+
+    server = FastMCP("Normalize drawing runtime errors")
+    drawing_tools.register(server, SimpleNamespace(_send_and_receive=bridge))
+
+    layout_reply, layout_ev = call_tool(
+        server,
+        "drawing_09-manage_layout",
+        operation="create",
+        layout_name="A101",
+    )
+    assert layout_reply.is_error
+    assert layout_ev == {
+        "status": "error",
+        "error_code": "layout_management_error",
+        "message": "Simulated bridge failure",
+        "mutation_state": "unknown",
+    }
+
+    detail_reply, detail_ev = call_tool(
+        server,
+        "drawing_10-manage_detail",
+        operation="create",
+        layout_target="A101",
+    )
+    assert detail_reply.is_error
+    assert detail_ev == {
+        "status": "error",
+        "error_code": "detail_management_error",
+        "message": "Simulated bridge failure",
+        "mutation_state": "unknown",
+    }
 
 
 def test_script_02_script_path_and_validation(tmp_path, monkeypatch, call_tool):

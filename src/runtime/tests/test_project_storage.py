@@ -15,10 +15,10 @@ from almond_mcp.scene.tools import register as register_scenes
 from almond_mcp.retrieval_store import AlmondStore
 from mcp_server import main as run_worker
 from project import (
-    ExclusiveFile, SharedStorageLease, STORAGE_PROTOCOL, connection_paths, process_start_ticks, read_json, write_json,
+    ExclusiveFile, SharedStorageLease, STORAGE_PROTOCOL, connection_paths, process_start_ticks, project_paths, read_json, write_json,
 )
 from native_request import RequestBatch
-from shared_store import ProjectRuntime, StoreGate
+from shared_store import ArtifactGate, ProjectRuntime, StoreGate
 from storage_cleanup import cleanup_retired_sessions, migrate_database
 from workspace import Workspace
 
@@ -76,7 +76,7 @@ def test_retiring_one_connection_keeps_the_other_and_shared_work(tmp_path):
 
         drawing = first.artifact_path() / "section.txt"
         drawing.write_text(proof, encoding="utf-8")
-        first.set_working(plan_id, mode="new_version")
+        first.set_working(plan_id, mode="next_version")
         assert second.store.get_plan(plan_id)["version_no"] == 2
         assert second.current()["version_no"] == 1
         assert second.current()["read_only"] is True
@@ -94,7 +94,7 @@ def test_retiring_one_connection_keeps_the_other_and_shared_work(tmp_path):
         assert (scratch_b / "operation.txt").read_text(encoding="utf-8") == scratch_b.name
         assert drawing.read_text(encoding="utf-8") == proof
         second.set_working(plan_id)
-        assert second.artifact_path() == drawing.parent.with_name("v02")
+        assert second.artifact_path() == drawing.parent.with_name("Version_02")
 
 
 def test_set_working_switches_plan_and_versions(tmp_path):
@@ -106,7 +106,7 @@ def test_set_working_switches_plan_and_versions(tmp_path):
 
     v1 = workspace.set_working(first_id, artifact_name="261211_lobby")
     assert v1["version_no"] == 1
-    assert v1["artifact_dir"] == ".almond/produced/261211_lobby/v01"
+    assert v1["artifact_dir"] == ".almond/produced/261211_lobby/Version_01"
     assert (tmp_path / v1["artifact_dir"]).is_dir()
     assert workspace.current()["plan_id"] == first_id
 
@@ -114,12 +114,13 @@ def test_set_working_switches_plan_and_versions(tmp_path):
     assert switched["plan_id"] == second_id and switched["version_no"] == 1
     assert workspace.current()["plan_id"] == second_id
 
-    v2 = workspace.set_working(first_id, mode="new_version", feedback="Widen entrance")
+    v2 = workspace.set_working(first_id, mode="next_version", feedback="Widen entrance")
     assert v2["version_no"] == 2
-    assert v2["revision"] == 1
+    assert "revision" not in v2
     assert v2["grounding"] == "Lobby baseline" and v2["goal"] == "Review lobby"
-    assert v2["feedback"] == "Widen entrance"
-    assert v2["artifact_dir"] == ".almond/produced/261211_lobby/v02"
+    assert v2["feedback"] == ""
+    assert store.get_plan(first_id, version_no=1)["feedback"] == "Widen entrance"
+    assert v2["artifact_dir"] == ".almond/produced/261211_lobby/Version_02"
     assert (tmp_path / v2["artifact_dir"]).is_dir()
     with pytest.raises(ValueError, match="additional versions"):
         workspace.rename("261211_renamed", first_id)
@@ -148,8 +149,8 @@ def test_conflicting_artifact_rename_preserves_both_folders_and_references(tmp_p
 
     renamed = workspace.rename("261126_issued")["artifact_dir"]
     assert not folder.exists()
-    assert (tmp_path / renamed / "v01" / "section.txt").read_text(encoding="utf-8") == "owned drawing"
-    assert store.get_plan(reader)["artifact_refs"] == [f"{renamed}/v01/section.txt"]
+    assert (tmp_path / renamed / "Version_01" / "section.txt").read_text(encoding="utf-8") == "owned drawing"
+    assert store.get_plan(reader)["artifact_refs"] == [f"{renamed}/Version_01/section.txt"]
 
 
 def test_legacy_database_migrates_exclusively_and_refuses_a_collision(tmp_path):
@@ -324,3 +325,204 @@ def test_retiring_session_preserves_unowned_antigravity_files(tmp_path):
     assert Path(paths_active["session_dir"]).is_dir()
     assert {path: path.read_bytes() for path in authored} == authored
     assert (active_ws / "mcp_config.json").is_file()
+
+
+def _make_runtime_server(root, model_name, slot, *, store, monkeypatch, queue_timeout=1.0, tools=()):
+    token, paths = _connect(root, model_name, slot)
+    session = Path(paths["session_dir"])
+    identity = {"pid": os.getpid(), "process_start_ticks": process_start_ticks(os.getpid())}
+    write_json(session / "worker.json", identity)
+    write_json(session / "ready.json", {"token": token, **identity})
+    runtime = ProjectRuntime(SimpleNamespace(token=token), identity, paths, queue_timeout=queue_timeout)
+    runtime.workspace = Workspace(paths, store)
+    monkeypatch.setattr(runtime, "validate", lambda: None)
+    server = FastMCP(f"Test {model_name}")
+    for tool_name, handler in tools:
+        server.tool(name=tool_name)(handler)
+    server.add_middleware(runtime)
+    return token, paths, runtime, server
+
+
+def test_parallel_sessions_run_db_and_artifact_tools_concurrently(tmp_path, monkeypatch):
+    _, paths_seed = _connect(tmp_path, "Seed.3dm", "C")
+    store = AlmondStore(paths_seed["state_db"])
+    entered_a = asyncio.Event()
+    entered_b = asyncio.Event()
+
+    async def run_script_a() -> dict:
+        entered_a.set()
+        await asyncio.wait_for(entered_b.wait(), timeout=2.0)
+        plan = store.create_plan(goal="Concurrent plan from A")
+        return {"status": "executed", "plan_id": plan["plan_id"]}
+
+    async def capture_b() -> dict:
+        entered_b.set()
+        await asyncio.wait_for(entered_a.wait(), timeout=2.0)
+        plan = store.create_plan(goal="Concurrent plan from B")
+        return {"status": "executed", "plan_id": plan["plan_id"]}
+
+    _, paths_a, runtime_a, server_a = _make_runtime_server(
+        tmp_path, "Lobby.3dm", "A", store=store, monkeypatch=monkeypatch,
+        tools=[("script_02-run_rhino", run_script_a)],
+    )
+    _, paths_b, runtime_b, server_b = _make_runtime_server(
+        tmp_path, "Courtyard.3dm", "B", store=store, monkeypatch=monkeypatch,
+        tools=[("capture_02-inspection", capture_b)],
+    )
+    # Give each session an active working Plan so artifact_dir checks pass.
+    plan_id = store.create_plan(goal="Shared working plan")["plan_id"]
+    runtime_a.workspace.set_working(plan_id, artifact_name="261215_parallel")
+    runtime_b.workspace.set_working(plan_id)
+
+    async def run_both():
+        # Holding StoreGate (startup/shutdown lock) must not block normal tool calls.
+        with StoreGate(paths_a["storage"], timeout=0):
+            with pytest.raises(TimeoutError, match="shared DB"):
+                with StoreGate(paths_a["storage"], timeout=0):
+                    pytest.fail("StoreGate must remain exclusive for startup/shutdown")
+            async with Client(server_a) as client_a, Client(server_b) as client_b:
+                return await asyncio.gather(
+                    client_a.call_tool("script_02-run_rhino", {}),
+                    client_b.call_tool("capture_02-inspection", {}),
+                )
+
+    res_a, res_b = asyncio.run(run_both())
+    assert not res_a.is_error and not res_b.is_error
+    assert res_a.structured_content["plan_id"] != res_b.structured_content["plan_id"]
+    assert not (Path(paths_a["session_dir"]) / "artifact-write.json").exists()
+    assert not (Path(paths_b["session_dir"]) / "artifact-write.json").exists()
+
+
+def test_rename_artifact_folder_waits_exclusively_against_active_writers(tmp_path, monkeypatch):
+    _, paths_seed = _connect(tmp_path, "Seed.3dm", "C")
+    store = AlmondStore(paths_seed["state_db"])
+    writer_entered = asyncio.Event()
+    release_writer = asyncio.Event()
+    rename_entered = asyncio.Event()
+
+    async def slow_export() -> dict:
+        writer_entered.set()
+        await asyncio.wait_for(release_writer.wait(), timeout=3.0)
+        return {"status": "executed"}
+
+    async def rename_folder(name: str) -> dict:
+        rename_entered.set()
+        return {"status": "executed", "name": name}
+
+    _, paths_a, runtime_a, server_a = _make_runtime_server(
+        tmp_path, "Lobby.3dm", "A", store=store, monkeypatch=monkeypatch, queue_timeout=2.0,
+        tools=[("drawing_07-export_layouts_pdf", slow_export)],
+    )
+    _, paths_b, runtime_b, server_b = _make_runtime_server(
+        tmp_path, "Courtyard.3dm", "B", store=store, monkeypatch=monkeypatch, queue_timeout=2.0,
+        tools=[("plan_09-rename_artifact_folder", rename_folder)],
+    )
+    _, _, _, server_timeout = _make_runtime_server(
+        tmp_path, "Annex.3dm", "D", store=store, monkeypatch=monkeypatch, queue_timeout=0.1,
+        tools=[("plan_09-rename_artifact_folder", rename_folder)],
+    )
+    plan_id = store.create_plan(goal="Rename lock check")["plan_id"]
+    runtime_a.workspace.set_working(plan_id, artifact_name="261215_rename")
+    runtime_b.workspace.set_working(plan_id)
+
+    async def run_scenario():
+        async with Client(server_a) as client_a, Client(server_b) as client_b, Client(server_timeout) as client_t:
+            writer_task = asyncio.create_task(client_a.call_tool("drawing_07-export_layouts_pdf", {}))
+            await asyncio.wait_for(writer_entered.wait(), timeout=2.0)
+
+            # A short-timeout exclusive rename fails cleanly while the shared writer is active.
+            with pytest.raises(Exception):
+                await client_t.call_tool("plan_09-rename_artifact_folder", {"name": "261215_blocked"})
+            assert not rename_entered.is_set()
+
+            # A waiting rename stays blocked until the writer finishes, then succeeds.
+            rename_task = asyncio.create_task(
+                client_b.call_tool("plan_09-rename_artifact_folder", {"name": "261215_after"})
+            )
+            await asyncio.sleep(0.15)
+            assert not rename_entered.is_set()
+
+            release_writer.set()
+            writer_reply, rename_reply = await asyncio.gather(writer_task, rename_task)
+            return writer_reply, rename_reply
+
+    writer_reply, rename_reply = asyncio.run(run_scenario())
+    assert not writer_reply.is_error
+    assert not rename_reply.is_error
+    assert rename_entered.is_set()
+
+
+def test_unconfirmed_artifact_write_still_blocks_other_session(tmp_path, monkeypatch):
+    _, paths_seed = _connect(tmp_path, "Seed.3dm", "C")
+    store = AlmondStore(paths_seed["state_db"])
+    token_a, paths_a = _connect(tmp_path, "Lobby.3dm", "A")
+    identity = {"pid": os.getpid(), "process_start_ticks": process_start_ticks(os.getpid())}
+    session_a = Path(paths_a["session_dir"])
+    write_json(session_a / "worker.json", identity)
+    write_json(session_a / "ready.json", {"token": token_a, **identity})
+    write_json(session_a / "artifact-write.json", {
+        "schema": "almond-operation", "storage_protocol": STORAGE_PROTOCOL,
+        "token": token_a, "operation_id": uuid4().hex,
+        "worker_pid": identity["pid"], "worker_start_ticks": identity["process_start_ticks"],
+        "state": "unconfirmed", "artifact_write": True,
+    })
+
+    async def save_doc() -> dict:
+        return {"status": "executed"}
+
+    _, _, _, server_b = _make_runtime_server(
+        tmp_path, "Courtyard.3dm", "B", store=store, monkeypatch=monkeypatch,
+        tools=[("script_04-save_document", save_doc)],
+    )
+
+    async def call_save():
+        async with Client(server_b) as client_b:
+            await client_b.call_tool("script_04-save_document", {})
+
+    with pytest.raises(Exception):
+        asyncio.run(call_save())
+
+    from shared_store import validate_artifact_writers
+    with pytest.raises(RuntimeError, match="confirmed native drain"):
+        validate_artifact_writers(paths_a["storage"], exclusive=False)
+
+    # Confirm ArtifactGate shared/exclusive lease semantics directly.
+    storage = Path(paths_a["storage"])
+    with ArtifactGate(storage, shared=True, timeout=0):
+        with ArtifactGate(storage, shared=True, timeout=0):
+            with pytest.raises(TimeoutError, match="shared artifact folder"):
+                with ArtifactGate(storage, shared=False, timeout=0):
+                    pytest.fail("Exclusive ArtifactGate entered while shared leases were held")
+
+
+def test_workspace_dir_promotion_keeps_project_dir_and_storage_at_model_parent(tmp_path):
+    project_root = tmp_path / "PortfolioProject"
+    (project_root / "PROJECT_CONTEXT").mkdir(parents=True)
+    model_dir = project_root / "Projects" / "01_design" / "01_scheme"
+    model_dir.mkdir(parents=True)
+    model = model_dir / "Tower.3dm"
+    model.touch()
+
+    promoted = project_paths(model)
+    assert promoted["project_dir"] == str(model_dir.resolve())
+    assert promoted["storage"] == str((model_dir / ".almond").resolve())
+    assert promoted["workspace_dir"] == str(project_root.resolve())
+
+    kb_root = tmp_path / "DataAndKbProject"
+    (kb_root / "(data)").mkdir(parents=True)
+    (kb_root / "Knowledge-Base").mkdir(parents=True)
+    kb_model_dir = kb_root / "a" / "b"
+    kb_model_dir.mkdir(parents=True)
+    kb_model = kb_model_dir / "Site.3dm"
+    kb_model.touch()
+    assert project_paths(kb_model)["workspace_dir"] == str(kb_root.resolve())
+
+    too_deep_root = tmp_path / "TooDeep"
+    (too_deep_root / "PROJECT_CONTEXT").mkdir(parents=True)
+    deep_dir = too_deep_root / "1" / "2" / "3" / "4" / "5" / "6"
+    deep_dir.mkdir(parents=True)
+    deep_model = deep_dir / "Deep.3dm"
+    deep_model.touch()
+    deep_paths = project_paths(deep_model)
+    assert deep_paths["workspace_dir"] == str(deep_dir.resolve())
+    assert deep_paths["project_dir"] == str(deep_dir.resolve())

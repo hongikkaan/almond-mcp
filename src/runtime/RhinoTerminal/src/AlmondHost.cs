@@ -23,6 +23,7 @@ internal sealed class AlmondHost : IDisposable
     const string SupportedSlots = SessionFiles.Slots;
     const int StorageProtocol = 2;
     static readonly HashSet<AlmondHost> pendingCleanup = new(); // UI-thread only; retain failed stops.
+    static Eto.Forms.UITimer? cleanupTimer;
     public string PipeName { get; } = "RhinoTerminal-" + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N");
     public string AccessToken { get; } = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
     internal static string RuntimeDirectory => AlmondEngine.RuntimeEnvironment.RuntimeDirectory(typeof(AlmondHost).Assembly.Location);
@@ -287,6 +288,36 @@ internal sealed class AlmondHost : IDisposable
         return true;
     }
 
+    public static void RetryPendingCleanup()
+    {
+        if (pendingCleanup.Count == 0)
+        {
+            if (cleanupTimer != null)
+            {
+                cleanupTimer.Stop();
+                cleanupTimer.Dispose();
+                cleanupTimer = null;
+            }
+            return;
+        }
+        foreach (var host in pendingCleanup.ToArray())
+            host.Release();
+        if (pendingCleanup.Count == 0 && cleanupTimer != null)
+        {
+            cleanupTimer.Stop();
+            cleanupTimer.Dispose();
+            cleanupTimer = null;
+        }
+    }
+
+    static void EnsureCleanupTimer()
+    {
+        if (cleanupTimer != null || pendingCleanup.Count == 0) return;
+        cleanupTimer = new Eto.Forms.UITimer { Interval = 0.5 };
+        cleanupTimer.Elapsed += (_, _) => RetryPendingCleanup();
+        cleanupTimer.Start();
+    }
+
     public void Dispose()
     {
         if (disposed) return;
@@ -295,10 +326,17 @@ internal sealed class AlmondHost : IDisposable
         RhinoDoc.ActiveDocumentChanged -= DocumentChanged;
         RhinoDoc.EndSaveDocument -= AfterSave;
         RhinoDoc.CloseDocument -= BeforeClose;
-        if (!Release())
+        bool released = Release();
+        for (int attempt = 0; !released && attempt < 20; attempt++)
+        {
+            Thread.Sleep(25);
+            released = Release();
+        }
+        if (!released)
         {
             pendingCleanup.Add(this);
-            RhinoApp.WriteLine("Almond 브리지 종료가 지연돼 잠금을 유지합니다. Rhino 재시작이 필요할 수 있습니다.");
+            EnsureCleanupTimer();
+            RhinoApp.WriteLine("Almond 브리지 종료가 지연돼 백그라운드에서 잠금 해제를 재시도합니다.");
         }
     }
 }

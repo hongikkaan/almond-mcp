@@ -1,4 +1,5 @@
 """Project discovery for an explicitly selected Rhino connection."""
+import ntpath
 from pathlib import Path
 
 from pydantic import StrictBool, StrictInt
@@ -51,6 +52,28 @@ def _current_work(store, work, database, include_ids):
     return project_query(result, include_ids=include_ids, verbatim_fields=PLAN_HANDOFF_FIELDS)
 
 
+def _missing_required_attachments(required, worksession_files):
+    if worksession_files is None:
+        return None
+    if not required:
+        return []
+    attached_paths = set()
+    attached_names = set()
+    for row in worksession_files:
+        norm = row["file_path"].replace("\\", "/").casefold()
+        attached_paths.add(norm)
+        attached_names.add(ntpath.basename(norm).casefold())
+    missing = []
+    for item in required:
+        norm = item.replace("\\", "/").casefold()
+        if "/" in norm:
+            if norm not in attached_paths:
+                missing.append(item)
+        elif norm not in attached_names:
+            missing.append(item)
+    return missing
+
+
 def _query_project_info(option, include_ids, files_limit, files_offset, *,
                         binding_check, project_root, model_path, state_db, send,
                         get_store, get_selection, runtime_info):
@@ -99,11 +122,22 @@ def _query_project_info(option, include_ids, files_limit, files_offset, *,
                 for row in attachments]
         elif not any(str(warning).startswith("worksession_files:") for warning in warnings):
             warnings.append("worksession_files: Rhino did not return the attachment list.")
-        result["project"] = {"project_root": project_root, "file_name": document.get("name"),
+        doc_name = document.get("name")
+        current_record = store.get_project_file(doc_name) if isinstance(doc_name, str) and doc_name.strip() else None
+        missing_required = _missing_required_attachments(
+            current_record["required_attachments"] if current_record else [],
+            worksession_files,
+        )
+        if missing_required:
+            warnings.append(
+                f"missing_required_attachments: required worksession file(s) not attached: {', '.join(missing_required)}"
+            )
+        result["project"] = {"project_root": project_root, "file_name": doc_name,
             "file_path": relative_path(path, project_root),
             "is_bound_document": is_bound_document,
             "files": page["files"],
             "worksession_files": worksession_files,
+            "missing_required_attachments": missing_required,
             "files_page": {key: page[key] for key in ("total", "offset")}}
     if "document" in options:
         result["document"] = document_metadata(document, angle_key="angle_tolerance_radians")
@@ -144,13 +178,23 @@ def register(mcp, *, binding_check, project_root, model_path, state_db, send,
                                    get_store=get_store, get_selection=get_selection, runtime_info=runtime_info)
 
     @public_tool(mcp, "context_05-upsert_project_file", annotations={'readOnlyHint': False, 'destructiveHint': False})
-    def upsert_project_file(file_name: str, description: str | None = None) -> dict:
+    def upsert_project_file(
+        file_name: str,
+        description: str | None = None,
+        required_attachments: list[str] | None = None,
+        notes: str | None = None,
+    ) -> dict:
         try:
             binding_check()
             store = get_store()
             if store is None:
                 raise RuntimeError("The project workspace is not connected.")
-            record = store.upsert_project_file(file_name, description)
+            record = store.upsert_project_file(
+                file_name,
+                description,
+                required_attachments=required_attachments,
+                notes=notes,
+            )
             return {"status": "success", **record}
         except (ValueError, RuntimeError) as exc:
             return error_payload(str(exc))

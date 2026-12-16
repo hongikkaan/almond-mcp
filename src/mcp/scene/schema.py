@@ -268,7 +268,18 @@ def migrate_scene_file_keys(connection, replace):
         FROM ontological_holons c JOIN project_files f ON f.file_id=c.project_file_id""")
 
 
+def _initialize_project_file_columns(connection):
+    columns = {r['name'] for r in connection.execute('PRAGMA table_info(project_files)')}
+    if not columns:
+        return
+    if 'required_attachments_json' not in columns:
+        connection.execute("ALTER TABLE project_files ADD COLUMN required_attachments_json TEXT NOT NULL DEFAULT '[]'")
+    if 'notes' not in columns:
+        connection.execute('ALTER TABLE project_files ADD COLUMN notes TEXT')
+
+
 def initialize_file_views(connection):
+    _initialize_project_file_columns(connection)
     connection.execute("""CREATE TABLE IF NOT EXISTS scene_group_membership (
         scene_id TEXT NOT NULL REFERENCES scenes(scene_id) ON DELETE CASCADE,
         file_name TEXT NOT NULL REFERENCES project_files(file_name) ON DELETE RESTRICT,

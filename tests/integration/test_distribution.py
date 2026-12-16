@@ -168,8 +168,9 @@ def test_installed_wheel_policy(tmp_path, wheel_install):
 def test_installed_rhinobeyond_guides(tmp_path, wheel_install):
     sources = ROOT / "src/mcp/context/guides"
     cases = {"fundamental": ("drawing-analysis", "space-and-assembly"),
-             "framework": ("defining-goal", "about-rhino"),
-             "workflow": ("inspection", "drawing", "construction_detail", "feedback_reporting")}
+             "framework": ("defining-goal", "about-rhino", "glossary"),
+             "workflow": ("inspection", "drawing", "construction_detail", "feedback_reporting",
+                          "db_metadata_align", "document_align")}
     params = StdioServerParameters(command=sys.executable, args=["-I", "-B", "-X", "utf8", "-c", _ENTRY_POINT,
                                                                 str(wheel_install), "serve"], cwd=tmp_path,
                                    env=isolated_environment(tmp_path / "state"))

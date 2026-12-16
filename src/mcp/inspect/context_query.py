@@ -110,7 +110,26 @@ def project_discovery_section(section, value, warnings, *, format_layers=_format
         # Older menu-capable Bridges return identities only. Keep their modes selectable.
         fallback = "이 Bridge가 표시 설정을 반환하지 않아 대표 뷰에서 선과 면의 표현을 확인한다."
         return [{"description": fallback, **row} for row in rows]
+    if section == "layouts":
+        return [_compact_layout_summary(row) for row in rows]
     return rows
+
+
+def _compact_layout_summary(row):
+    """Keep Layout overview compact by replacing repetitive clipping_plane_ids arrays with counts."""
+    if not isinstance(row, dict) or not isinstance(row.get("details"), list):
+        return row
+    compact_details = []
+    for detail in row["details"]:
+        if not isinstance(detail, dict):
+            compact_details.append(detail)
+            continue
+        item = {k: v for k, v in detail.items() if k != "clipping_plane_ids"}
+        if "clipping_plane_count" not in item:
+            clips = detail.get("clipping_plane_ids")
+            item["clipping_plane_count"] = len(clips) if isinstance(clips, list) else 0
+        compact_details.append(item)
+    return {**row, "details": compact_details}
 
 
 def _observe(send, sections):

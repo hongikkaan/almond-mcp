@@ -1,9 +1,7 @@
 """Register Phase, Plan, and Version tools without owning server state."""
 import json
 
-from pydantic import StrictInt
-
-from almond_mcp.plan.output import REVISION_GROUPS, PHASE_GROUPS, encode, phase_detail, plan_detail, project, update_ack
+from almond_mcp.plan.output import PHASE_GROUPS, encode, phase_detail, plan_detail, project, update_ack
 from almond_mcp.plan.requests import CreateRequest, GetRequest, ListRequest, UpdateRequest
 from almond_mcp.query_output import InvalidFieldGroups, compact_ack, validate_field_groups
 from almond_mcp.scene.output import holon_output
@@ -12,7 +10,7 @@ from almond_mcp.tool_response import error_payload
 
 
 PHASE_ACK_FIELDS = {"phase_id"}
-PLAN_ACK_FIELDS = {"plan_id", "version_no", "revision"}
+PLAN_ACK_FIELDS = {"plan_id", "version_no"}
 
 
 def register(mcp, context):
@@ -59,10 +57,10 @@ def register(mcp, context):
                 if phase is None:
                     raise KeyError(f"Unknown phase_id: {request.phase_id}")
                 return encode(phase_detail(phase, request.include_details))
-            plan = store.get_plan(request.plan_id, request.revision, request.version_no)
+            plan = store.get_plan(request.plan_id, request.version_no)
             if plan is None:
                 raise KeyError(
-                    f"Unknown Plan/Version/revision: {request.plan_id}, {request.version_no}, {request.revision}"
+                    f"Unknown Plan/Version: {request.plan_id}, {request.version_no}"
                 )
             return encode(plan_detail(plan, request.include_details, historical=plan["read_only"]))
         except Exception as exc:
@@ -129,29 +127,7 @@ def register(mcp, context):
                 previous_id=request.previous_id,
                 parent_plan=request.parent_plan,
                 child_plan=request.child_plan,
-                expected_revision=request.expected_revision,
             )
             return json.dumps(update_ack(update, "plan"), ensure_ascii=False)
         except Exception as exc:
             return json.dumps(error_payload(str(exc)))
-
-    @public_tool(mcp, "plan_07-list_revisions", annotations={"readOnlyHint": True, "destructiveHint": False})
-    @holon_output
-    def list_plan_revisions(
-        plan_id: str,
-        limit: StrictInt = 50,
-        field_groups: list[str] | None = None,
-        version_no: StrictInt | None = None,
-    ) -> str:
-        try:
-            validate_field_groups(field_groups, REVISION_GROUPS)
-            return encode(
-                project(
-                    {"status": "success", **context.retrieval_store.list_plan_revisions(plan_id, limit, version_no)},
-                    field_groups,
-                )
-            )
-        except InvalidFieldGroups as exc:
-            return json.dumps(error_payload(str(exc), error_code="invalid_arguments"))
-        except Exception as exc:
-            return json.dumps(project(error_payload(str(exc)), field_groups))

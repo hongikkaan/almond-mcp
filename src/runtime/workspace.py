@@ -82,11 +82,25 @@ class Workspace:
     def set_working(
         self,
         plan_id: str,
-        mode: str = "continue",
+        mode: str = "start",
         feedback: str = "",
         artifact_name: str = "",
+        *,
+        grounding: str | None = None,
+        takeaways: str | None = None,
+        design_rationale: str | None = None,
+        output_refs: list[str] | None = None,
     ) -> dict:
-        plan = self.artifacts.set_working(plan_id, mode=mode, feedback=feedback, artifact_name=artifact_name)
+        plan = self.artifacts.set_working(
+            plan_id,
+            mode=mode,
+            feedback=feedback,
+            artifact_name=artifact_name,
+            grounding=grounding,
+            takeaways=takeaways,
+            design_rationale=design_rationale,
+            output_refs=output_refs,
+        )
         self._publish(plan)
         return plan
 
