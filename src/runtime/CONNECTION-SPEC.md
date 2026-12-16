@@ -80,7 +80,7 @@ Antigravity CLI(`almond agy` / `almond agy resume [UUID]` / `launch.ps1 -Client 
 저장된 모델의 폴더에서 공유 DB와 임시자료를 찾는다. 연결마다 token·session·call과 프로세스 identity를 확인한다. Runtime은 `ALMOND_PROJECT_ROOT`를 설정하고 managed 도구는 프로젝트 상대경로를 적용한다.
 Plan별 .almond/produced/YYMMDD_name 폴더는 재사용하며 plan_09-rename_artifact_folder tool는 현재 참조도 갱신한다.
 공개 Python/C# 코드는 공식 RhinoCode를 통해 연결된 Rhino에서 실행한다. Python worker가 시작한 CLI와 Rhino 안에서 실행되는 코드를 구분한다. 호출 scratch는 `.almond/tmp/python/<token>/<operation>`이며 그 아래 `rc-<request_id 앞 12자리>`에 원본 소스·wrapper·journal·완료 receipt를 기록한다. 산출물은 선택한 Plan 폴더에 두고, 완료가 미확정인 실행 파일과 근거는 보존한다. 언어별 실행·cwd·대기 한도는 [RhinoCode 실행 계약](../mcp/script/SPEC.md)을 따른다.
-로컬 조회는 scratch 폴더를 만들지 않는다. Native 요청은 Bridge 소유권 검증에 필요한 폴더를 전송 직전에 생성하고 완료 확인 후 회수한다. 결과가 불명확한 파일 쓰기는 별도 소유 기록으로 다른 연결의 쓰기·폴더 이름 변경을 차단한다. Worker 재시작이나 Plan 완료로 이 기록을 지우지 않는다.
+로컬 조회는 scratch 폴더를 만들지 않는다. Native 요청은 Bridge 소유권 검증에 필요한 폴더를 전송 직전에 생성하고 완료 확인 후 회수한다. Native drain이 불명확한 파일 쓰기는 별도 소유 기록으로 다른 연결의 쓰기·폴더 이름 변경을 차단한다. 첫 응답 대기 초과로 진행 중인 RhinoCode 단독 실행(`native_uncertain=false`)은 해당 연결 자체와 배타적 폴더 이름 변경(`plan_09-rename_artifact_folder` tool·`workspace-rename.json` 복구)만 완료 전까지 차단하고, 다른 `.3dm` 세션의 일반 병렬 파일 쓰기·저장은 막지 않는다. Worker 재시작이나 Plan 완료로 이 기록을 지우지 않는다.
 
 공유 DB 파일명은 `.almond/scene.sqlite3`다. 기존 확장자 없는 `DB`의 checkpoint·close 뒤 이름을 바꾸며, 다른 worker가 사용 중이거나 두 이름·sidecar가 충돌하면 원본을 보존하고 이전을 중단한다.
 호출마다 DB 사본을 만들지 않는다. 종료된 `.sessions` 정리는 프로세스·잠금·native 완료를 기준으로 하며 Plan/Step 상태와 무관하다. 고정 공유 잠금 파일은 삭제하지 않는다.
